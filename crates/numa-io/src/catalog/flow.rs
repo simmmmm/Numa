@@ -12,6 +12,11 @@ impl Catalog {
         open.conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0)).ok()
     }
 
+    pub fn has_library_setting(&self, library_id: i64, key: &str) -> bool {
+        let Ok(open) = self.library(library_id) else { return false };
+        open.conn.query_row("SELECT 1 FROM settings WHERE key = ?1 LIMIT 1", params![key], |_| Ok(())).is_ok()
+    }
+
     pub fn set_library_setting(&self, library_id: i64, key: &str, value: Option<&str>) -> Result<(), String> {
         let open = self.library(library_id)?;
         open.connected()?;

@@ -400,6 +400,12 @@ pub(super) fn strength_scale() -> gtk::Scale {
     scale
 }
 
+pub(super) fn signed_scale() -> gtk::Scale {
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0);
+    set_neutral(&scale, 0.0);
+    scale
+}
+
 pub(super) fn numa_slider(adjustment: &gtk::Adjustment, neutral: f64) -> gtk::Scale {
     let scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(adjustment));
     scale.add_css_class("numa-slider");

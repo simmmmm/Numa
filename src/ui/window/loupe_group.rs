@@ -4,12 +4,14 @@ const MOST: usize = 12;
 
 const GAP: i32 = 12;
 
+const DEEPEST: f64 = 8.0;
+
 struct Frame {
     at: usize,
 
     n: usize,
     frame: gtk::Overlay,
-    picture: gtk::Picture,
+    view: compare::view::View,
     mark: gtk::Label,
     note: gtk::Label,
 }
@@ -21,11 +23,18 @@ pub(super) struct State {
 
     shown: Rc<RefCell<Option<(Vec<usize>, usize)>>>,
 
-    one: Rc<Cell<bool>>,
+    comparing: Rc<Cell<Option<usize>>>,
+
+    zoom: Rc<Cell<f64>>,
+    centre: Rc<Cell<(f64, f64)>>,
+
+    button: gtk::ToggleButton,
 
     pill: gtk::Label,
 
     pub(super) plain: Rc<Cell<bool>>,
+
+    pages: gtk::Label,
 }
 
 impl State {
@@ -34,9 +43,13 @@ impl State {
             grid: gtk::Grid::new(),
             frames: Rc::default(),
             shown: Rc::default(),
-            one: Rc::new(Cell::new(false)),
+            comparing: Rc::new(Cell::new(None)),
+            zoom: Rc::new(Cell::new(1.0)),
+            centre: Rc::new(Cell::new((0.5, 0.5))),
+            button: gtk::ToggleButton::new(),
             pill: gtk::Label::new(None),
             plain: Rc::new(Cell::new(false)),
+            pages: gtk::Label::new(None),
         }
     }
 }
@@ -53,6 +66,18 @@ pub(super) fn build(state: &App) -> gtk::Grid {
     grid.set_margin_top(16);
     grid.set_margin_bottom(16);
     grid.set_visible(false);
+
+    let swipe = gtk::GestureSwipe::new();
+    swipe.set_touch_only(true);
+    swipe.connect_swipe(glib::clone!(
+        #[strong] state,
+        move |_, x, y| {
+            if x.abs() > y.abs() && x.abs() > 300.0 {
+                page(&state, x < 0.0);
+            }
+        }
+    ));
+    grid.add_controller(swipe);
     grid
 }
 
@@ -68,6 +93,13 @@ pub(super) fn build_pill(state: &App) -> gtk::Label {
 }
 
 fn members(state: &App, at: usize) -> Option<Vec<usize>> {
+    let all = series(state, at)?;
+    let here = all.iter().position(|index| *index == at)?;
+    let start = here / MOST * MOST;
+    Some(all[start..(start + MOST).min(all.len())].to_vec())
+}
+
+fn series(state: &App, at: usize) -> Option<Vec<usize>> {
     if state.loupe.group.plain.get() {
         return None;
     }
@@ -77,18 +109,42 @@ fn members(state: &App, at: usize) -> Option<Vec<usize>> {
     drop(few);
     chosen.sort_unstable();
     if chosen.len() >= 2 {
-        let here = chosen.iter().position(|index| *index == at)?;
-        let start = here / MOST * MOST;
-        return Some(chosen[start..(start + MOST).min(chosen.len())].to_vec());
+        return chosen.contains(&at).then_some(chosen);
     }
 
     let all: Vec<usize> = burst_run(state, at).filter(|index| in_reach(state, *index)).collect();
-    if all.len() < 2 {
+    (all.len() >= 2).then_some(all)
+}
+
+fn page_words(here: usize, total: usize) -> Option<String> {
+    if total <= MOST {
         return None;
     }
-    let here = all.iter().position(|index| *index == at)?;
     let start = here / MOST * MOST;
-    Some(all[start..(start + MOST).min(all.len())].to_vec())
+    Some(format!("Frames {}\u{2013}{} of {}", start + 1, (start + MOST).min(total), total))
+}
+
+pub(super) fn page(state: &App, forward: bool) -> bool {
+    let Some(at) = state.loupe.at.get() else { return false };
+    let Some(all) = series(state, at).filter(|all| all.len() > MOST && comparing(state)) else { return false };
+    let Some(here) = all.iter().position(|index| *index == at) else { return false };
+    let to = match forward {
+        true => (here + MOST).min(all.len() - 1),
+        false => here.saturating_sub(MOST),
+    };
+    if to / MOST != here / MOST {
+        go_to(state, all[to]);
+    }
+    true
+}
+
+pub(super) fn build_pages(state: &App) -> gtk::Label {
+    let pages = state.loupe.group.pages.clone();
+    pages.add_css_class("loupe-caption");
+    pages.add_css_class("numeric");
+    pages.set_tooltip_text(Some("Previous and next page: Page Up and Page Down"));
+    pages.set_visible(false);
+    pages
 }
 
 pub(super) fn active(state: &App) -> bool {
@@ -99,37 +155,73 @@ pub(super) fn wanted(state: &App) -> Vec<usize> {
     state.loupe.group.shown.borrow().as_ref().map_or_else(Vec::new, |(members, _)| members.clone())
 }
 
-pub(super) fn toggle_one(state: &App) {
-    let Some(at) = state.loupe.at.get() else { return };
-    if members(state, at).is_none() {
-        return;
+pub(super) fn build_button(state: &App) -> gtk::ToggleButton {
+    let button = state.loupe.group.button.clone();
+    button.set_label("Compare");
+    button.add_css_class("flat");
+    button.set_valign(gtk::Align::Center);
+    button.set_tooltip_text(Some("Compare the burst\u{2019}s frames side by side (C)"));
+    button.set_visible(false);
+    button.connect_clicked(glib::clone!(
+        #[strong] state,
+        move |button| {
+            if button.is_active() != comparing(&state) {
+                toggle(&state);
+            }
+        }
+    ));
+    button
+}
+
+pub(super) fn comparing(state: &App) -> bool {
+    state.loupe.group.comparing.get().is_some()
+}
+
+pub(super) fn toggle(state: &App) -> bool {
+    let Some(at) = state.loupe.at.get() else { return false };
+    let group = &state.loupe.group;
+    if comparing(state) {
+        group.comparing.set(None);
+    } else {
+        let Some(first) = series(state, at).and_then(|all| all.first().copied()) else { return false };
+        group.comparing.set(Some(first));
+        group.zoom.set(1.0);
+        group.centre.set((0.5, 0.5));
     }
-    state.loupe.group.one.set(!state.loupe.group.one.get());
-    if state.loupe.group.one.get() {
-        loupe_zoom::reset(state);
+
+    show_loupe(state, at);
+    true
+}
+
+pub(super) fn toggle_zoom(state: &App) {
+    let group = &state.loupe.group;
+    group.zoom.set(if group.zoom.get() > 1.0 { 1.0 } else { 3.0 });
+    if group.zoom.get() == 1.0 {
+        group.centre.set((0.5, 0.5));
     }
-    refresh(state);
-    paint(state);
+    show_view(state);
 }
 
 pub(super) fn reset(state: &App) {
-    state.loupe.group.one.set(false);
+    state.loupe.group.comparing.set(None);
+    state.loupe.group.button.set_visible(false);
     state.loupe.group.shown.replace(None);
     state.loupe.group.grid.set_visible(false);
     state.loupe.group.pill.set_visible(false);
+    state.loupe.group.pages.set_visible(false);
 }
 
 pub(super) fn refresh(state: &App) {
     let Some(at) = state.loupe.at.get() else { return };
     let group = &state.loupe.group;
-    let wanted = members(state, at);
 
-    let same = wanted.as_ref().is_some_and(|members| group.shown.borrow().as_ref().is_some_and(|(shown, _)| shown == members));
-    if !same {
-        group.one.set(false);
+    let all = series(state, at);
+    if group.comparing.get().is_some_and(|first| all.as_ref().and_then(|all| all.first()) != Some(&first)) {
+        group.comparing.set(None);
     }
-    let side_by_side = wanted.filter(|_| !group.one.get() && !loupe_zoom::zoomed(state));
-    match side_by_side {
+    group.button.set_visible(all.is_some() && !choosing::at_end(state));
+    group.button.set_active(comparing(state));
+    match members(state, at).filter(|_| comparing(state)) {
         Some(members) => {
             let columns = columns(state, members.len(), aspect_of(state, members[0]));
             let fresh = group.shown.borrow().as_ref() != Some(&(members.clone(), columns));
@@ -144,6 +236,11 @@ pub(super) fn refresh(state: &App) {
         }
     }
     let active = active(state);
+    let words = series(state, at)
+        .filter(|_| active)
+        .and_then(|all| page_words(all.iter().position(|index| *index == at)?, all.len()));
+    group.pages.set_visible(words.is_some());
+    group.pages.set_text(words.as_deref().unwrap_or_default());
     group.grid.set_visible(active);
     if let Some(photo) = state.loupe.stage.child() {
         photo.set_visible(!active);
@@ -184,10 +281,14 @@ fn lay_out(state: &App, members: &[usize], columns: usize) {
         group.grid.remove(&child);
     }
     let aspect = aspect_of(state, members[0]) as f32;
+
+    let offset = series(state, members[0]).and_then(|all| all.iter().position(|index| *index == members[0])).unwrap_or(0);
     let mut frames = Vec::new();
     for (n, &at) in members.iter().enumerate() {
-        let picture = gtk::Picture::new();
-        picture.set_content_fit(gtk::ContentFit::Cover);
+        let view = compare::view::View::default();
+        view.set_view(group.zoom.get(), group.centre.get());
+        let picture = gtk::Picture::for_paintable(&view);
+        picture.set_content_fit(gtk::ContentFit::Fill);
         picture.set_can_shrink(true);
         let frame = gtk::Overlay::new();
         frame.set_child(Some(&picture));
@@ -206,19 +307,22 @@ fn lay_out(state: &App, members: &[usize], columns: usize) {
         click.connect_pressed(glib::clone!(
             #[strong] state,
             move |_, presses, _, _| {
-                go_to(&state, at);
-                if presses == 2 {
-                    toggle_one(&state);
+                if state.loupe.at.get() != Some(at) {
+                    go_to(&state, at);
+                }
+                if presses == 2 && comparing(&state) {
+                    toggle(&state);
                 }
             }
         ));
         frame.add_controller(click);
+        link_zoom(state, &picture, &view);
         let shaped = gtk::AspectFrame::new(0.5, 0.5, aspect, false);
         shaped.set_child(Some(&frame));
         shaped.set_hexpand(true);
         shaped.set_vexpand(true);
         group.grid.attach(&shaped, (n % columns) as i32, (n / columns) as i32, 1, 1);
-        frames.push(Frame { at, n: n + 1, frame, picture, mark, note });
+        frames.push(Frame { at, n: offset + n + 1, frame, view, mark, note });
     }
     group.frames.replace(frames);
 }
@@ -305,16 +409,81 @@ pub(super) fn paint(state: &App) {
     let textures = state.loupe.textures.borrow();
     for frame in state.loupe.group.frames.borrow().iter() {
         let texture = id_at(state, frame.at).and_then(|id| textures.get(&id).cloned());
-        let now = frame.picture.paintable().and_then(|paintable| paintable.downcast::<gtk::gdk::Texture>().ok());
-        if now != texture {
-            frame.picture.set_paintable(texture.as_ref());
+        if frame.view.texture() != texture {
+            frame.view.set_texture(texture);
         }
     }
 }
 
+fn show_view(state: &App) {
+    let group = &state.loupe.group;
+    for frame in group.frames.borrow().iter() {
+        frame.view.set_view(group.zoom.get(), group.centre.get());
+    }
+}
+
+fn link_zoom(state: &App, picture: &gtk::Picture, view: &compare::view::View) {
+    let pane = |picture: &gtk::Picture| (picture.width() as f64, picture.height() as f64);
+    let pointer: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.0, 0.0)));
+    let follow = gtk::EventControllerMotion::new();
+    follow.connect_motion(glib::clone!(
+        #[strong] pointer,
+        move |_, x, y| pointer.set((x, y))
+    ));
+    picture.add_controller(follow);
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.connect_scroll(glib::clone!(
+        #[strong] state,
+        #[weak] picture,
+        #[weak] view,
+        #[upgrade_or] glib::Propagation::Proceed,
+        move |_, _, dy| {
+            let Some(size) = view.size() else { return glib::Propagation::Stop };
+            let group = &state.loupe.group;
+            let zoom = (group.zoom.get() * ZOOM_PER_NOTCH.powf(-dy)).clamp(1.0, DEEPEST);
+            let before = compare::span(size, pane(&picture), group.zoom.get());
+            let after = compare::span(size, pane(&picture), zoom);
+            let centre = compare::centre_about(group.centre.get(), pane(&picture), before, after, pointer.get());
+            group.zoom.set(zoom);
+            group.centre.set(compare::kept_centre(centre, pane(&picture), after));
+            show_view(&state);
+            glib::Propagation::Stop
+        }
+    ));
+    picture.add_controller(wheel);
+    let drag = gtk::GestureDrag::new();
+    let from: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.5, 0.5)));
+    drag.connect_drag_begin(glib::clone!(
+        #[strong] state,
+        #[strong] from,
+        move |_, _, _| from.set(state.loupe.group.centre.get())
+    ));
+    drag.connect_drag_update(glib::clone!(
+        #[strong] state,
+        #[weak] picture,
+        #[weak] view,
+        move |_, dx, dy| {
+            let group = &state.loupe.group;
+            let Some(size) = view.size().filter(|_| group.zoom.get() > 1.0) else { return };
+            let span = compare::span(size, pane(&picture), group.zoom.get());
+            let (x, y) = from.get();
+            group.centre.set(compare::kept_centre((x - dx / span.0, y - dy / span.1), pane(&picture), span));
+            show_view(&state);
+        }
+    ));
+    picture.add_controller(drag);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::sentence;
+    use super::{page_words, sentence};
+
+    #[test]
+    fn a_long_burst_says_which_page() {
+        assert_eq!(page_words(0, 12), None);
+        assert_eq!(page_words(18, 38).as_deref(), Some("Frames 13\u{2013}24 of 38"));
+        assert_eq!(page_words(37, 38).as_deref(), Some("Frames 37\u{2013}38 of 38"));
+    }
 
     #[test]
     fn a_note_starts_a_sentence() {

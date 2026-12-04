@@ -278,6 +278,10 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
     if basic_now.effects.mist != 0.0 {
         return Err("mist");
     }
+
+    if document.masks().iter().any(|mask| mask.unrecognisable != 0.0 && !mask.is_idle()) {
+        return Err("unrecognisable");
+    }
     let (geometry, (width, height)) = geometry_stage(document, source.width, source.height);
 
     let mut basic = basic_now;

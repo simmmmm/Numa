@@ -47,7 +47,7 @@ button, a, input, select { touch-action: manipulation; }
 .round svg { width: 20px; height: 20px; }
 .round.chosen { background: var(--accent); color: var(--on-accent); }
 
-input[type=text], input[type=password], input[type=search], select {
+input[type=text], input[type=password], input[type=search], input[type=date], input[type=time], select {
   height: 36px; border-radius: 8px; border: 1px solid var(--rule); background: var(--ground-view); padding: 0 12px; min-width: 0;
 }
 input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
@@ -157,9 +157,10 @@ main { padding: 0 var(--edge) 48px; }
 .tile img.in { opacity: 1; }
 /* UX-081: what is set on a photograph, said on it as every client says it
    (TileMarks): small dark pills at its corners, 11/700 in tabular figures —
-   the judgement bottom left, the edited dot bottom right, a burst's count top
+   the judgement bottom left, the edited sliders bottom right, a burst's count top
    right; what Numa noticed is said in the loupe only. A reject is its cross in the
-   reject red and the photograph dimmed; red is nowhere else on a tile. */
+   reject red and the photograph dimmed; red is nowhere else on a tile but a
+   red colour label's dot (LIB-066). */
 .tile .mark { position: absolute; display: inline-flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-6); border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--surround-black) 62%, transparent); color: var(--ink); font-size: 11px; line-height: 14px; font-weight: 700;
   font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; transition: opacity var(--quick); }
@@ -172,7 +173,16 @@ main { padding: 0 var(--edge) 48px; }
 .tile .judged.rejected { color: var(--reject); }
 .tile .judged.rejected svg { fill: none; stroke-width: 2.6; }
 .tile .edited { right: var(--space-6); bottom: var(--space-6); width: 14px; height: 14px; padding: 0; justify-content: center; }
-.tile .edited i { width: 6px; height: 6px; border-radius: 50%; background: var(--edited); }
+.tile .edited svg { width: 10px; height: 10px; color: var(--label); }
+/* LIB-066: a colour label, a dot in the colour its word says; on a tile at
+   the end of the judgement's pill, in the design system's colour-label
+   tokens. */
+.label-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.label-dot.red { background: var(--colour-label-red); }
+.label-dot.yellow { background: var(--colour-label-yellow); }
+.label-dot.green { background: var(--colour-label-green); }
+.label-dot.blue { background: var(--colour-label-blue); }
+.labelled { display: inline-flex; align-items: center; gap: var(--space-8); }
 .tile .burst { right: var(--space-6); top: var(--space-6); }
 .tile .burst svg { stroke-width: 2.2; }
 .tile .rate { display: none; position: absolute; left: var(--space-6); bottom: var(--space-6); padding: 0 var(--space-4); border-radius: var(--radius-pill);
@@ -266,8 +276,9 @@ main { padding: 0 var(--edge) 48px; }
   font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .hud .value { font-size: 26px; line-height: 30px; font-weight: 300; font-variant-numeric: tabular-nums; }
 /* Edit: in the info panel's place, the sliders slim — a hairline, filled in
-   white from nought to the value, with a white dot. */
-.edit .tools { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+   white from nought to the value, with a white dot once moved. */
+.edit .tools { display: flex; align-items: center; gap: var(--gap); margin-top: 10px; }
+.info.edit .chips { gap: var(--gap); }
 .edit .tools.foot { margin-top: 22px; }
 .edit .chips + .caption { margin-top: 6px; }
 .edit .slider { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; margin-top: 6px; cursor: default; }
@@ -280,6 +291,9 @@ main { padding: 0 var(--edge) 48px; }
 .edit .slider input::-webkit-slider-thumb, .filters .size input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -6px; border-radius: 999px; background: var(--accent); border: 0; }
 .edit .slider input::-moz-range-thumb, .filters .size input::-moz-range-thumb { width: 14px; height: 14px; border-radius: 999px; background: var(--accent); border: 0; }
 .edit .slider input:focus-visible, .filters .size input:focus-visible { outline-offset: 0; }
+/* At rest an Edit slider's dot is an empty ring, filled once it moves (UX-003). */
+.edit .slider input:not(.moved)::-webkit-slider-thumb { background: var(--ground-window); box-shadow: inset 0 0 0 1.5px var(--label); }
+.edit .slider input:not(.moved)::-moz-range-thumb { background: var(--ground-window); box-shadow: inset 0 0 0 1.5px var(--label); }
 .filters .size input { width: 120px; }
 
 /* Crop & Straighten: the whole frame on the photo ground, the box over it
@@ -319,6 +333,12 @@ main { padding: 0 var(--edge) 48px; }
 .loupe-bar .star.set { color: var(--star); opacity: 1; }
 .loupe-bar .star.set svg, .round.flag-pick.chosen svg { fill: currentColor; }
 .loupe-bar .round.small { background: none; }
+/* LIB-066: the four labels beside the stars, quiet until one is set. */
+.loupe-bar .labels { display: flex; margin-right: 6px; }
+.loupe-bar .label { background: none; border: 0; padding: 6px; opacity: 0.4; cursor: pointer; display: grid; place-items: center; transition: opacity var(--quick); }
+.loupe-bar .label .label-dot { width: 12px; height: 12px; }
+.loupe-bar .label.set { opacity: 1; }
+.loupe-bar .label.set .label-dot { box-shadow: 0 0 0 2px var(--ink); }
 .loupe-bar .round.small.chosen { background: var(--accent); }
 /* UX-082: the flag and the cross quiet until set, as the stars are and the
    desktop's bar has them; set, white (chosen is white). */
@@ -348,10 +368,12 @@ main { padding: 0 var(--edge) 48px; }
 /* A caption: the photograph's own words, larger than its facts, on a rule
    that turns to the accent while it is written. It grows with its lines. */
 .info .words { margin: 4px 0 0; font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.info textarea.words { width: 100%; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent; color: var(--ink);
+.info :is(textarea, input).words { width: 100%; padding: 0 0 8px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: transparent; color: var(--ink);
   font-family: inherit; resize: none; overflow: hidden; caret-color: var(--accent); transition: border-color var(--quick); }
-.info textarea.words:focus, .info textarea.words:focus-visible { outline: none; border-bottom-color: var(--accent); }
-.info textarea.words::placeholder { color: var(--label); }
+.info :is(textarea, input).words:focus, .info :is(textarea, input).words:focus-visible { outline: none; border-bottom-color: var(--accent); }
+.info :is(textarea, input).words::placeholder { color: var(--label); }
+/* LIB-067: the info's one-line fields, as the caption's rule. */
+.info input.words { display: block; height: auto; }
 
 /* HOME-010: the header's ring, and the Activity page. */
 header .activity { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px 0 8px; max-width: 180px; }
@@ -551,9 +573,21 @@ body.picking .tile .check, body.picking .place .check, .place.picked .check { op
 .selection a { text-decoration: none; color: var(--ink); }
 .menu .rule { height: 1px; background: var(--rule); margin: 4px 6px; }
 .menu.floating { position: fixed; right: auto; max-height: calc(100vh - 16px); overflow-y: auto; z-index: 12; }
-.menu .star-row { display: flex; gap: 2px; padding: 0 4px; }
-.menu .star-row button { padding: 8px 6px; display: inline-flex; gap: 1px; }
-.menu .star-row svg { width: 12px; height: 12px; fill: currentColor; }
+/* The marks as rows in a menu, as the apps' bars: quiet until set. */
+.menu .mark-row { display: flex; gap: 2px; padding: 0 4px; }
+.menu .mark-row button { padding: 8px 6px; display: inline-flex; align-items: center; color: var(--label); }
+.menu .mark-row button svg { width: 16px; height: 16px; }
+.menu .mark-row button.set { color: var(--star); }
+.menu .mark-row button.pick.set { color: var(--pick); }
+.menu .mark-row button.reject.set { color: var(--reject); }
+.menu .mark-row .label-dot { width: 12px; height: 12px; }
+.menu .mark-row button.set .label-dot { box-shadow: 0 0 0 2px var(--ink); }
+.menu .submenu { display: flex; align-items: center; }
+.menu .copy-split { display: flex; align-items: stretch; }
+.menu .copy-split > button:first-child { flex: 1; }
+.menu .copy-split > .sizes { padding: 0 var(--space-12); border-left: 1px solid var(--rule); border-radius: 0 var(--radius-action) var(--radius-action) 0; color: var(--label); }
+.menu .submenu::after { content: '\203A'; margin-left: auto; padding-left: var(--space-16); color: var(--label); }
+.menu .mark-row button.set svg { fill: currentColor; }
 /* A drag across the photographs: the box it draws, and no text chosen meanwhile. */
 .marquee { position: fixed; z-index: 7; border: 1px solid var(--accent); background: var(--rule-sheet); border-radius: 2px; pointer-events: none; }
 /* HOME-059: Copy while Numa Home renders the photo. */
@@ -569,6 +603,8 @@ body.dragging { user-select: none; cursor: crosshair; }
    (the script moves both there), centred on the photograph as its bar, its
    value and its badge are, above the bar. */
 .toasts { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 11; display: grid; justify-items: center; pointer-events: none; }
+/* Its own width, not half the window's: from the centre a box would only get the right half to fill. */
+.toasts { width: max-content; max-width: calc(100vw - 2 * var(--edge)); }
 .stage > .toasts, .stage > .loader { position: absolute; left: 50%; bottom: 84px; }
 .toast { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-radius: var(--radius-hud); background: var(--ground-raised); color: var(--ink); pointer-events: auto;
   animation: toast-in var(--standard); transition: opacity var(--standard-out); }
@@ -799,7 +835,7 @@ dialog.ask .year { width: 80px; margin-left: auto; }
    on after a tap. */
 @media (hover: hover) {
   .menu button:not(.chosen):hover, .menu a:hover { background: var(--ground-chip); }
-  .loupe-bar .star:not(.set):hover, .loupe-bar .flag-pick:not(.chosen):hover, .loupe-bar .flag-reject:not(.chosen):hover { opacity: 0.85; }
+  .loupe-bar .star:not(.set):hover, .loupe-bar .label:not(.set):hover, .loupe-bar .flag-pick:not(.chosen):hover, .loupe-bar .flag-reject:not(.chosen):hover { opacity: 0.85; }
   .loupe-bar .round.small:not(.chosen):hover { background: var(--ground-chip); }
   .viewer .stage:hover .step { opacity: 1; }
   .scrubber:hover .scrub-track { transform: scaleX(1.3333); }
@@ -827,16 +863,16 @@ dialog.ask .year { width: 80px; margin-left: auto; }
   .chip, .primary, .round, .mark-link, .safe-pill, .token .x { position: relative; }
   .chip::before, .primary::before, .round::before, .mark-link::before, .safe-pill::before, .token .x::before { content: ''; position: absolute; left: 50%; top: 50%;
     width: max(100%, var(--space-44)); height: max(100%, var(--space-44)); transform: translate(-50%, -50%); }
-  input[type=text], input[type=password], input[type=search], select, .filters select, .info .by-pick { height: var(--space-44); }
+  input[type=text], input[type=password], input[type=search], input[type=date], input[type=time], select, .filters select, .info .by-pick { height: var(--space-44); }
   .info .words { font-size: 17px; line-height: 24px; }
-  .info textarea.words { min-height: var(--space-44); }
+  .info :is(textarea, input).words { min-height: var(--space-44); }
   input[type=checkbox], .import-page .tick input { width: 22px; height: 22px; }
   label.check, .import-page .tick { min-height: var(--space-44); }
   .edit .slider input, .filters .size input { height: var(--space-44); }
   .menu button, .menu a { min-height: var(--space-44); display: flex; align-items: center; }
   header .field { height: var(--space-44); border-radius: var(--radius-hud); }
   .suggest .key { display: none; }
-  .menu .star-row button { min-width: var(--space-44); justify-content: center; }
+  .menu .mark-row button { min-width: var(--space-44); justify-content: center; }
   .place-link, .place-entry { height: var(--space-44); border-radius: var(--radius-hud); }
   .place-fold { width: var(--space-44); height: var(--space-44); top: 0; right: 0; border-radius: var(--radius-hud); }
   .night .needs a, .today a.caption, .safe a.caption { display: inline-flex; align-items: center; min-height: var(--space-44); }
@@ -848,7 +884,8 @@ dialog.ask .year { width: 80px; margin-left: auto; }
   /* The bars: the controls are 44 themselves, and a narrow bar breaks between its groups. */
   .loupe-bar { flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 2 * var(--edge)); padding: 4px 8px; gap: 0 var(--space-4); }
   .loupe-bar .stars { margin-right: 0; }
-  .loupe-bar .star { width: var(--space-44); height: var(--space-44); padding: 0; }
+  .loupe-bar .star, .loupe-bar .label { width: var(--space-44); height: var(--space-44); padding: 0; }
+  .loupe-bar .labels { margin-right: 0; }
   .loupe-bar .round.small, .selection .round.small, .collection-head .round.small { width: var(--space-44); height: var(--space-44); border-radius: var(--radius-hud); }
   .selection { padding: 4px 8px; }
   .stage > .toasts, .stage > .loader { bottom: 132px; }
@@ -1053,7 +1090,7 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-more:hover { color: var(--ink); }
 @media (hover: hover) {
   .album-more { opacity: 0; }
-  .album-chapter:hover .album-more, .album-more:focus-visible, .album-more[aria-expanded=true] { opacity: 1; }
+  .album-chapter:hover .album-title .album-more, .album-day:hover .album-more, .album-more:focus-visible, .album-more[aria-expanded=true] { opacity: 1; }
 }
 @media (pointer: coarse) { .album-more { width: var(--hit-touch); height: var(--hit-touch); } }
 
@@ -1176,8 +1213,11 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-day + .album-day { margin-top: var(--space-16); padding-top: var(--space-16); border-top: 1px solid var(--rule); }
 .album-days { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
 .album-days > .album-day:first-child { padding-top: 0; }
-.album-day-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-8); }
-.album-day-head h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+.album-day-head { display: flex; align-items: baseline; gap: var(--space-8); }
+/* One line with its + and ⋯ at the end. */
+.album-day-head h3 { margin: 0; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+.album-day-head > .caption { flex: none; }
+.album-day-head .album-more { align-self: center; }
 .album-add-day { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-8); margin-top: var(--space-20); min-height: var(--hit-pointer); padding: 0; border: 0; background: none; color: var(--name); font-size: 13px; line-height: 18px; cursor: pointer; }
 .album-add-day svg { width: 16px; height: 16px; }
 .album-add-day:hover { color: var(--ink); }
@@ -1209,11 +1249,85 @@ dialog.ask .trip-links .section-label { margin: var(--space-6) 0; }
 .place-entry .route-mark { flex: none; width: 16px; height: 16px; margin: 0 var(--space-4) 0 var(--space-2); vertical-align: baseline; }
 .place-entry.chosen .route-mark { color: inherit; }
 
+/* Add Photos… at a chapter's head (beside its ⋯) and at the end of a day's
+   head: flat, a plus and its words, a finger's 44 under touch. */
+.album-add-photos { flex: none; display: inline-flex; align-items: center; gap: var(--space-6); min-height: var(--hit-pointer); padding: 0 var(--space-8); border: 0; border-radius: var(--radius-chip);
+  background: none; color: var(--name); font-size: 13px; line-height: 18px; cursor: pointer; }
+.album-add-photos svg { width: 16px; height: 16px; }
+.album-add-photos:hover { color: var(--ink); }
+.album-title .album-add-photos { margin-left: auto; }
+.album-day-head .album-add-photos { margin-left: auto; align-self: center; min-width: var(--hit-pointer); justify-content: center; padding: 0; }
+@media (pointer: coarse) { .album-add-photos { min-height: var(--hit-touch); } }
+/* A phone's day head: the name over its count, its Add Photos… the plus alone (named for the day) and its ⋯ at the right. */
+@media (max-width: 719px) {
+  .album-day-head .album-add-photos { min-width: var(--hit-touch); justify-content: center; padding: 0; }
+  .album-day-head .album-add-photos span { display: none; }
+  .album-day-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: var(--space-8); align-items: center; }
+  .album-day-head > .caption { grid-row: 2; grid-column: 1; }
+  .album-day-head .album-add-photos { grid-row: 1 / span 2; grid-column: 2; margin-left: 0; }
+  .album-day-head .album-more { grid-row: 1 / span 2; grid-column: 3; }
+}
+/* A chapter's dates under its name, and a quiet day's date: quiet buttons
+   that open the browser's own dialog and date fields. */
+.album-range { align-self: flex-start; margin-top: var(--space-2); padding: 0; border: 0; background: none; color: var(--label); font-size: 13px; line-height: 18px; text-align: left; font-variant-numeric: tabular-nums; }
+button.album-range { cursor: pointer; }
+.album-day-date { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { button.album-range:hover, .album-day-date:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
+@media (pointer: coarse) {
+  .album-range, .album-day-date { position: relative; }
+  .album-range::before, .album-day-date::before { content: ''; position: absolute; left: 0; top: 50%; width: 100%; height: var(--space-44); transform: translateY(-50%); }
+}
+.album-when { flex: 0 1 auto; min-width: 0; display: flex; gap: var(--space-8); }
+.album-when input { flex: 0 1 auto; min-width: 0; }
+dialog.ask .chips { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+dialog.ask .buttons .clear { margin-right: auto; }
+.album-offered > .album-offer:first-child { margin-top: 0; }
+/* A chapter dragged by its head or its row: the line where it goes. */
+.album-title[draggable=true], .album-stop[draggable=true], .album-row[draggable=true] { cursor: grab; }
+.album-drop-before { box-shadow: 0 -2px var(--accent); }
+.album-drop-after { box-shadow: 0 2px var(--accent); }
+/* An empty chapter's one line on how photographs come in. */
+.album-hint { margin: var(--space-12) 0 0; }
+/* A chapter, or its row at the side, while photographs are dragged over it. */
+.album-drop { outline: 2px solid var(--accent); outline-offset: var(--space-4); border-radius: var(--radius-card); }
+.album-line .album-chapter.album-drop { outline-offset: 0; }
+.album-stop.album-drop, .album-row.album-drop { outline-offset: -2px; }
+
+/* Add Photos…: the caption with Select All at its right, the prints to tick
+   (the white ring and the tick at the top right), Cancel and the white Add. */
+.add-photos-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); }
+.add-photos-all { flex: none; min-height: var(--hit-pointer); padding: 0 var(--space-8); margin-right: calc(var(--space-8) * -1); border: 0; border-radius: var(--radius-chip);
+  background: none; color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer; }
+.add-photos-all[hidden] { display: none; }
+dialog.ask.add-photos .grid.review .tile { border-radius: var(--radius-print); }
+dialog.ask.add-photos .grid.review { padding: var(--space-4); }
+dialog.ask.add-photos .grid.review .tile.ticked:not(:focus-visible) { outline: 0; }
+dialog.ask.add-photos .tile .check { left: auto; right: var(--space-6); opacity: 1; }
+dialog.ask.add-photos .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+dialog.ask.add-photos .grid.bare { display: block; }
+dialog.ask.add-photos .empty { padding: var(--space-32) 0; }
+dialog.ask .said:empty { display: none; }
+@media (pointer: coarse) { .add-photos-all { min-height: var(--hit-touch); } }
+
+/* Make a Trip: the name, the facts, and the chapters as the trip page's rail. */
+dialog.ask.trip-make { width: min(560px, calc(100vw - 32px)); }
+.trip-name { display: grid; gap: var(--space-6); }
+.trip-facts { margin: 0; font-variant-numeric: tabular-nums; }
+.trip-chapters { display: grid; gap: var(--space-16); max-height: 50vh; overflow-y: auto; margin: 0; padding: var(--space-2); list-style: none; }
+.trip-chapter { display: flex; gap: var(--space-12); align-items: flex-start; min-width: 0; }
+.trip-chapter .album-mark { margin-top: var(--space-6); }
+.trip-chapter-words { flex: 1 1 auto; display: grid; gap: var(--space-6); min-width: 0; }
+.trip-chapter-words .caption { font-variant-numeric: tabular-nums; }
+.trip-prints { display: flex; gap: var(--space-4); min-width: 0; overflow: hidden; }
+.trip-prints img { flex: 0 1 56px; min-width: 0; width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius-print); background: var(--ground-raised); display: block; }
+.trip-reading { display: flex; align-items: center; justify-content: center; gap: var(--space-10); min-height: 120px; color: var(--label); }
+.trip-reading .ring { flex: none; animation: turning 0.9s linear infinite; }
+
 /* Reduced motion (README, Motion): every movement is a 150 ms crossfade, and
    a spinner is the word it already carries, Working… or Loading…. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-property: opacity, color, background-color, border-color !important; transition-duration: 150ms !important;
     animation-duration: 150ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
-  .loader .ring, .map-stage .coming .ring { display: none; }
+  .loader .ring, .map-stage .coming .ring, .trip-reading .ring { display: none; }
   .loader { padding: 8px 16px; }
 }

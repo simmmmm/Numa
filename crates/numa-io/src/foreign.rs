@@ -17,13 +17,13 @@ pub struct Translated {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Value {
+pub(crate) enum Value {
     Number(f32),
     Text(String),
     List(Vec<f32>),
 }
 
-type Settings = HashMap<String, Value>;
+pub(crate) type Settings = HashMap<String, Value>;
 
 pub fn is_foreign(path: &Path) -> bool {
     matches!(extension(path).as_str(), "lrtemplate" | "xmp" | "costyle")
@@ -202,7 +202,7 @@ fn lua_table_has_content(tokens: &[Token], open: usize) -> bool {
     !matches!(tokens.get(open + 1), Some(Token::Close))
 }
 
-fn read_xmp(text: &str) -> Result<(Settings, Option<String>, bool), String> {
+pub(crate) fn read_xmp(text: &str) -> Result<(Settings, Option<String>, bool), String> {
     if !text.contains("camera-raw-settings") {
         return Err("not a preset Numa can read".to_string());
     }
@@ -350,7 +350,7 @@ fn detail(parts: &mut EditParts) {
 
 const LIGHTROOM_BANDS: [&str; 8] = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
 
-fn from_lightroom(settings: &Settings) -> Translated {
+pub(crate) fn from_lightroom(settings: &Settings) -> Translated {
     let mut b = Builder::new(settings);
 
     for (key, set) in [

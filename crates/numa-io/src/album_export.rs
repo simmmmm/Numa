@@ -267,7 +267,8 @@ impl Catalog {
             .filter(|photo| !crate::video::is_video(&photo.path))
             .map(|photo| Shot { id: photo.id, taken: photo.taken.unwrap_or(photo.mtime), path: photo.path })
             .collect();
-        let (chapters, chapter_of, days, text) = (self.chapters(key)?, self.chapter_of(key)?, self.album_days(key)?, self.album_text(key)?);
+        let (chapters, chapter_of, mut days, text) = (self.chapters(key)?, self.chapter_of(key)?, self.album_days(key)?, self.album_text(key)?);
+        days.retain(|day| !crate::album_page::is_left_over(day, &chapters));
         Ok(plan(&Album { name: &name, text: &text, chapters: &chapters, chapter_of: &chapter_of, shots: &shots, days: &days }, folders, texts))
     }
 }
@@ -280,7 +281,7 @@ mod tests {
     const DAY: i64 = 86_400;
 
     fn chapter(key: &str, name: &str, words: &str) -> AlbumChapter {
-        AlbumChapter { key: key.into(), album: "a".into(), name: name.into(), words: words.into(), place: None, days: None }
+        AlbumChapter { key: key.into(), album: "a".into(), name: name.into(), words: words.into(), place: None, days: None, times: None }
     }
 
     fn report(chapter: Option<&str>, day: i64, text: &str) -> AlbumDay {

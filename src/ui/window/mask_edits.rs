@@ -327,7 +327,7 @@ pub(super) fn remove_mask_now(state: &App, index: usize) {
     schedule_history_push(state);
 }
 
-pub(super) fn show_selection(state: &App, target: Basic, mask_colour: numa::core::mask::Tint) {
+pub(super) fn show_selection(state: &App, target: Basic, mask_colour: numa::core::mask::Tint, unrecognisable: f32) {
     state.applying.set(true);
     state.sliders.write(target);
     state.mask_overlay.sliders_hold.set(state.mask_overlay.selected_mask.get());
@@ -339,6 +339,7 @@ pub(super) fn show_selection(state: &App, target: Basic, mask_colour: numa::core
     state.light.curve_area.queue_draw();
     state.colour.mask_hue.set_value(mask_colour.hue as f64);
     state.colour.mask_colour_strength.set_value(mask_colour.saturation as f64);
+    state.panel.mask_unrecognisable.set_value(unrecognisable as f64);
     refresh_slider_marks(state);
     state.applying.set(false);
 
@@ -354,21 +355,21 @@ pub(super) fn select_mask(state: &App, index: Option<usize>) {
 pub(super) fn select_mask_now(state: &App, index: Option<usize>) {
     state.mask_overlay.selected_mask.set(index);
 
-    let (target, mask_colour) = {
+    let (target, mask_colour, unrecognisable) = {
         let open = state.open.borrow();
         let Some(photo) = open.as_ref() else { return };
         match index.and_then(|index| photo.document.masks().get(index).cloned()) {
-            Some(mask) => (mask.basic, mask.colour),
+            Some(mask) => (mask.basic, mask.colour, mask.unrecognisable),
             None => {
 
                 state.mask_overlay.selected_mask.set(None);
-                (photo.document.basic(), Default::default())
+                (photo.document.basic(), Default::default(), 0.0)
             }
         }
     };
 
     let selected = state.mask_overlay.selected_mask.get();
-    show_selection(state, target, mask_colour);
+    show_selection(state, target, mask_colour, unrecognisable);
 
     if selected != state.mask_overlay.brush_owner.get() {
         state.mask_overlay.brush_owner.set(selected);

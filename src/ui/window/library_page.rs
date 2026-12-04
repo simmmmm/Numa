@@ -30,7 +30,7 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     words::install_search_action(state, window);
     install_place_back(state, window);
 
-    let head = build_head(state);
+    let head = build_head(state, window);
     state.grid.welcome.bind_property("visible", &head, "visible").invert_boolean().sync_create().build();
 
     state.libraries.head_slot.append(&head);
@@ -38,6 +38,8 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
 
     state.grid.welcome.bind_property("visible", &bar, "visible").invert_boolean().sync_create().build();
     page.append(&bar);
+
+    page.append(&head_strip::build(state, window));
     let keys = "hint-library-keys";
     let hint = key_hint(
         state,
@@ -65,15 +67,28 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
             bar.set_reveal_child(!choosing);
             head.set_visible(!choosing && !state.grid.welcome.is_visible());
             hint.set_visible(!choosing && !state.grid.welcome.is_visible());
+            head_strip::follow(&state);
 
             state.grid.header_end.set_visible(!choosing && !state.grid.welcome.is_visible());
         }
     ));
     page.append(&state.grid.offline);
 
+    state.grid.offline.set_button_label(Some("Find Folder\u{2026}"));
+    state.grid.offline.connect_button_clicked(glib::clone!(
+        #[strong] state,
+        move |_| {
+            let Some(library) = state.libraries.current.borrow().clone() else { return };
+            let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
+            find_library_folder(&state, &window, &library, || {});
+        }
+    ));
+
     state.grid.clock_offer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     state.grid.clock_offer.set_transition_duration(200);
     page.append(&state.grid.clock_offer);
+
+    page.append(&sidecars::offer_place(state));
 
     state.grid.empty.set_vexpand(true);
     page.append(&state.grid.empty);
@@ -99,6 +114,7 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     over.add_overlay(&build_loupe(state));
 
     over.add_overlay(&build_compare(state));
+    nothing_under_covers(state, &row);
 
     let bar = cullbar::build(state);
     bar.add_css_class("floating-bar");
@@ -106,6 +122,7 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     bar.set_valign(gtk::Align::End);
     bar.set_margin_bottom(16);
     over.add_overlay(&bar);
+    compare::clear_of(state, &bar);
     page.append(&over);
 
     let loupe_keys = gtk::EventControllerKey::new();
@@ -137,6 +154,18 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     page
 }
 
+fn nothing_under_covers(state: &App, row: &gtk::Box) {
+    let covers = [state.loupe.reveal.clone(), state.compare.reveal.clone()];
+    for reveal in &covers {
+        let update = glib::clone!(#[weak] row, #[strong] covers, move |_: &gtk::Revealer| {
+            let covered = covers.iter().any(|reveal| reveal.reveals_child() && reveal.is_child_revealed());
+            row.set_opacity(if covered { 0.0 } else { 1.0 });
+        });
+        reveal.connect_child_revealed_notify(update.clone());
+        reveal.connect_reveal_child_notify(update);
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Head {
     back: gtk::Button,
@@ -145,15 +174,12 @@ pub(super) struct Head {
 
     tokens: gtk::Label,
 
-    more: gtk::MenuButton,
-
     kinds: gtk::Box,
     rename: gtk::Button,
     files: gtk::Button,
-    stop: gtk::Button,
     tidy: gtk::Button,
 
-    sync: gtk::Button,
+    trip: gtk::Button,
 
     pencil: gtk::Button,
     edit: gtk::Entry,
@@ -192,28 +218,11 @@ impl Head {
         };
         let rename = item("Rename…");
         let files = item("Show in Files");
-        let stop = item("Stop Syncing…");
+        let trip = item("Make a Trip…");
+        trip.set_tooltip_text(Some("A trip of this library's photos, by place and day"));
         let tidy = item("Tidy Up");
         tidy.set_tooltip_text(Some("Copies, runs of the same frame and photographs past use, in this library"));
-        let sync = gtk::Button::new();
-        sync.set_valign(gtk::Align::Center);
-
-        sync.add_css_class("flat");
-        sync.add_css_class("circular");
-        let more = gtk::MenuButton::new();
-        more.set_icon_name("view-more-symbolic");
-        more.set_valign(gtk::Align::Center);
-        more.set_tooltip_text(Some("More"));
         let kinds = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        for (label, action) in [("Add a Chapter…", "album.add-chapter"), ("Make a Trip", "album.make-trip"), ("Make a Wedding", "album.make-wedding"), ("Export…", "album.export")] {
-            let button = item(label);
-            button.set_action_name(Some(action));
-            button.connect_clicked(glib::clone!(
-                #[weak] more,
-                move |_| more.popdown()
-            ));
-            kinds.append(&button);
-        }
         let pencil = gtk::Button::from_icon_name("document-edit-symbolic");
         pencil.add_css_class("flat");
         pencil.add_css_class("circular");
@@ -230,11 +239,11 @@ impl Head {
 
         titles_stack.set_vhomogeneous(false);
         let editing = Rc::new(Cell::new(false));
-        Self { back, title, caption, tokens, more, kinds, rename, files, stop, tidy, sync, pencil, edit, titles_stack, editing, owner: Rc::new(Cell::new("libraries")) }
+        Self { back, title, caption, tokens, kinds, rename, files, tidy, trip, pencil, edit, titles_stack, editing, owner: Rc::new(Cell::new("libraries")) }
     }
 }
 
-fn build_head(state: &App) -> gtk::Box {
+fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     let head = &state.libraries.head;
 
     head.back.connect_clicked(glib::clone!(
@@ -319,28 +328,7 @@ fn build_head(state: &App) -> gtk::Box {
             }
         }
     ));
-    head.sync.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| {
-            if let Place::Library(library) = current_place(&state) {
-                home_pair::run(&state, &library);
-            }
-        }
-    ));
-    row.append(&head.sync);
-
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    list.append(&head.kinds);
-    for button in [&head.tidy, &head.rename, &head.files, &head.stop] {
-        list.append(button);
-        button.connect_clicked(glib::clone!(
-            #[weak(rename_to = more)] head.more,
-            move |_| more.popdown()
-        ));
-    }
-    let popover = gtk::Popover::new();
-    popover.set_child(Some(&list));
-    head.more.set_popover(Some(&popover));
+    trip_make::of_library(state, &head.trip);
     head.rename.connect_clicked(glib::clone!(
         #[strong] state,
         move |_| start_rename(&state)
@@ -361,17 +349,34 @@ fn build_head(state: &App) -> gtk::Box {
             }
         }
     ));
-    head.stop.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| {
-            if let Place::Library(library) = current_place(&state) {
-                home_pair::run(&state, &library);
-            }
-        }
-    ));
-    row.append(&head.more);
+    place_entries(state, window);
     cullbar::keep_focus(row.upcast_ref());
     row
+}
+
+fn place_entries(state: &App, window: &adw::ApplicationWindow) {
+    let head = &state.libraries.head;
+    let entry = |name: &str, shown: &gtk::Widget, press: Box<dyn Fn()>| {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(move |_, _| press());
+        shown.bind_property("visible", &action, "enabled").sync_create().build();
+        window.add_action(&action);
+    };
+    for (name, button) in [("place-trip", &head.trip), ("place-tidy", &head.tidy), ("place-rename", &head.rename), ("place-files", &head.files)] {
+        let pressed = button.clone();
+        entry(name, button.upcast_ref(), Box::new(move || pressed.emit_clicked()));
+    }
+
+    let to = |action: &'static str| {
+        let window = window.clone();
+        Box::new(move || {
+            let _ = WidgetExt::activate_action(&window, action, None);
+        }) as Box<dyn Fn()>
+    };
+    entry("place-lightroom", head.tidy.upcast_ref(), to("win.read-lightroom"));
+    for (name, action) in [("place-add-chapter", "album.add-chapter"), ("place-make-trip", "album.make-trip"), ("place-make-wedding", "album.make-wedding"), ("place-export", "album.export")] {
+        entry(name, head.kinds.upcast_ref(), to(action));
+    }
 }
 
 fn start_rename(state: &App) {
@@ -428,6 +433,12 @@ pub(super) fn show_head(state: &App) {
         None => places::photos(read.count as usize),
     };
 
+    let library = match (&place, searched.is_some()) {
+        (Place::Library(library), false) => Some(library),
+        _ => None,
+    };
+    head_strip::show(state, library);
+
     let synced = match &place {
         Place::Library(library) if searched.is_none() => home_sync::sync_said(state, library.id).map(|said| (library.id, said)),
         _ => None,
@@ -455,31 +466,15 @@ pub(super) fn show_head(state: &App) {
     head.kinds.set_visible(kinds);
     let here = matches!(&place, Place::Library(library) if !home_sync::is_home(state, library.id));
     head.tidy.set_visible(here);
+    head.trip.set_visible(matches!(&place, Place::Library(_)));
     head.rename.set_visible(here);
     head.pencil.set_visible(here);
 
     head.editing.set(false);
     head.titles_stack.set_visible_child_name("title");
-    let commands = match &place {
-        Place::Library(library) => Some(home_pair::commands(state, library)),
-        _ => None,
-    };
 
-    let offer = commands.filter(|commands| commands.here || commands.home);
-    let said = offer.and_then(home_pair::label);
-    head.sync.set_icon_name(match offer {
-        Some(home_pair::Commands { here: true, .. }) => "folder-download-symbolic",
-        _ => "network-server-symbolic",
-    });
-    head.sync.set_tooltip_text(said);
-    head.sync.update_property(&[gtk::accessible::Property::Label(said.unwrap_or_default())]);
-    head.sync.set_visible(said.is_some());
-    let stop = commands.is_some_and(|commands| commands.stop && !commands.here && !commands.home);
-    head.stop.set_visible(stop);
     let on_disk = matches!(&place, Place::Library(library) if !home_sync::is_home(state, library.id));
     head.files.set_visible(on_disk);
-
-    head.more.set_visible(kinds || here || stop || on_disk);
 
     head.tokens.set_visible(false);
 }
@@ -591,9 +586,28 @@ pub(super) fn debug_assert_missing_actions(menu: &gio::Menu, window: &adw::Appli
 }
 
 pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
-    let menu = photo_menu_model(state);
+    let menu = photo_menu(state);
     let (edit, rate, flag, delete_photos) = photo_actions(state, window);
     install_canvas_and_mask_actions(state, window);
+
+    let label = gio::SimpleAction::new("photo-label", Some(&String::static_variant_type()));
+    label.connect_activate(glib::clone!(
+        #[strong] state,
+        move |_, which| {
+            let label = Label::from_name(&which.and_then(|value| value.get::<String>()).unwrap_or_default());
+            let ids = match state.stack.visible_child_name().as_deref() == Some("editor") {
+                true => audit::open_id(&state).into_iter().collect(),
+                false => selected_ids(&state),
+            };
+            let action = match label {
+                Label::None => Action::Label(Label::None),
+                _ => toggled(&state, &ids, Action::Label(label)),
+            };
+            rate_here(&state, action);
+            refresh_loupe_bar(&state);
+        }
+    ));
+    window.add_action(&label);
 
     let export = gio::SimpleAction::new("photo-export", None);
     export.connect_activate(glib::clone!(
@@ -624,6 +638,7 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
     }
     install_preset_actions(state, window);
     install_client_actions(state, window);
+    install_sidecar_action(state, window);
     install_copy_action(state, window);
 
     debug_assert_missing_actions(&menu, window);
@@ -632,30 +647,16 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
 }
 
 pub(super) fn photo_menu_model(state: &App) -> gio::Menu {
+    photo_menu(state)
+}
+
+fn photo_menu(state: &App) -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Edit"), Some("win.photo-edit"));
 
-    let rating = gio::Menu::new();
-    for stars in 0..=5i32 {
-        let label = match stars {
-            0 => "No Rating".to_string(),
-            n => "★".repeat(n as usize),
-        };
-        let item = gio::MenuItem::new(Some(&label), None);
-        item.set_action_and_target_value(Some("win.photo-rate"), Some(&stars.to_variant()));
-        rating.append_item(&item);
-    }
-    menu.append_submenu(Some("Rating"), &rating);
+    menu.append_section(None, &menu_marks::section());
 
-    let flags = gio::Menu::new();
-    for (label, which) in [("Pick", "pick"), ("Reject", "reject"), ("Clear Flag", "none")] {
-        let item = gio::MenuItem::new(Some(label), None);
-        item.set_action_and_target_value(Some("win.photo-flag"), Some(&which.to_variant()));
-        flags.append_item(&item);
-    }
-    menu.append_section(None, &flags);
-
-    menu.append_section(Some("Copy"), &copy_menu());
+    menu.append_section(None, &menu_marks::copy_section());
 
     let settings = gio::Menu::new();
     settings.append(Some("Export…"), Some("win.photo-export"));
@@ -819,26 +820,69 @@ fn install_photo_menu_popover(state: &App, menu: gio::Menu) {
     rows_popover.set_parent(&state.grid.wall);
     rows_popover.set_has_arrow(false);
     rows_popover.set_halign(gtk::Align::Start);
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_SECONDARY);
-    click.connect_pressed(glib::clone!(
+    let marks = menu_marks::build(state, &rows_popover);
+    menu_marks::copy_row(state, &rows_popover);
+    let open_at = Rc::new(glib::clone!(
         #[strong] state,
         #[weak] rows_popover,
-        move |_, _, x, y| {
-            let Some(index) = state.grid.wall.index_at_point(x, y) else { return };
-            if !state.grid.wall.is_selected(index) {
-                state.grid.wall.select_only(index);
-            }
+        move |x: f64, y: f64| {
 
             state.export.copy.set_enabled(state.grid.wall.chosen() == 1);
+            marks.paint(&state);
+
+            hush_card_tooltips(&state, true);
             rows_popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
             rows_popover.popup();
         }
     ));
+    right_click(&state.grid.wall, glib::clone!(
+        #[strong] state,
+        #[strong] open_at,
+        move |x, y| {
+            let Some(index) = state.grid.wall.index_at_point(x, y) else { return };
+            if !state.grid.wall.is_selected(index) {
+                state.grid.wall.select_only(index);
+            }
+            open_at(x, y);
+        }
+    ));
+    pass_right_clicks(&rows_popover);
+
+    let keys = gtk::ShortcutController::new();
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Menu|<Shift>F10"),
+        Some(gtk::CallbackAction::new(glib::clone!(
+            #[strong] state,
+            #[strong] open_at,
+            move |_, _| {
+                let wall = &state.grid.wall;
+                let Some(card) = wall.selected().first().and_then(|index| wall.card(*index)) else { return glib::Propagation::Proceed };
+                let Some(bounds) = card.compute_bounds(wall) else { return glib::Propagation::Proceed };
+                open_at(f64::from(bounds.x() + 12.0), f64::from(bounds.y() + 12.0));
+                glib::Propagation::Stop
+            }
+        ))),
+    ));
+    state.grid.wall.add_controller(keys);
 
     let copy = state.export.copy.clone();
-    rows_popover.connect_closed(move |_| copy.set_enabled(true));
-    state.grid.wall.add_controller(click);
+    rows_popover.connect_closed(glib::clone!(
+        #[strong] state,
+        move |_| {
+            copy.set_enabled(true);
+            hush_card_tooltips(&state, false);
+        }
+    ));
+}
+
+fn hush_card_tooltips(state: &App, hush: bool) {
+    let mut card = state.grid.wall.first_child();
+    while let Some(widget) = card {
+        if !widget.is::<gtk::Popover>() {
+            widget.set_has_tooltip(!hush);
+        }
+        card = widget.next_sibling();
+    }
 }
 
 pub(super) fn selected_ids(state: &App) -> Vec<i64> {

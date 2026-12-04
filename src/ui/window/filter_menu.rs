@@ -13,6 +13,8 @@ pub(super) struct Narrow {
     pub(super) camera: Option<String>,
 
     pub(super) date: Option<String>,
+
+    pub(super) keyword: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -24,13 +26,14 @@ enum Section {
     Dates,
     Flag,
     Rating,
+    Label,
     Things,
     Analyse,
     Type,
     Folder,
 }
 
-const HOME: [(Section, &str); 8] = [
+const HOME: [(Section, &str); 9] = [
     (Section::Library, "Library"),
     (Section::People, "People"),
     (Section::Places, "Places"),
@@ -38,6 +41,7 @@ const HOME: [(Section, &str); 8] = [
     (Section::Dates, "Dates"),
     (Section::Flag, "Flag"),
     (Section::Rating, "Rating"),
+    (Section::Label, "Colour Label"),
     (Section::Things, "Things Numa Saw"),
 ];
 
@@ -57,6 +61,8 @@ struct Seen {
     people: HashMap<i64, Vec<String>>,
     cameras: HashMap<i64, String>,
     saw: Option<HashMap<i64, Vec<usize>>>,
+
+    infos: HashMap<i64, Info>,
 
     root: Option<PathBuf>,
 }
@@ -83,6 +89,15 @@ fn people_of(state: &App, photos: &[Photo]) -> HashMap<i64, Vec<String>> {
     named
 }
 
+fn infos_of(state: &App, photos: &[Photo]) -> HashMap<i64, Info> {
+    let libraries: std::collections::BTreeSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    libraries.into_iter().flat_map(|library| state.catalog.infos(library).unwrap_or_default()).map(|(id, (info, _))| (id, info)).collect()
+}
+
+fn filed(infos: &HashMap<i64, Info>, photo: &Photo, keyword: &str) -> bool {
+    infos.get(&photo.id).is_some_and(|info| info.filed_under(keyword))
+}
+
 fn cameras_of(state: &App, photos: &[Photo]) -> HashMap<i64, String> {
     let libraries: std::collections::BTreeSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
     libraries
@@ -107,8 +122,9 @@ fn keeps(state: &App, seen: &Seen, photo: &Photo, own: Section) -> bool {
     let narrow = state.libraries.narrow.borrow();
     let folder = state.libraries.folder.borrow();
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    let tests: [(Section, bool); 9] = [
+    let tests: [(Section, bool); 10] = [
         (Section::Rating, photo.rating >= filter.min_rating),
+        (Section::Label, filter.label.is_none_or(|label| photo.label == label)),
         (Section::Flag, filter.flag.is_none_or(|flag| photo.flag == flag)),
         (Section::Type, filter.file_type.admits(&photo.path)),
         (Section::Folder, folder.as_ref().zip(seen.root.as_ref()).is_none_or(|(folder, root)| photo.path.starts_with(root.join(folder)))),
@@ -118,7 +134,9 @@ fn keeps(state: &App, seen: &Seen, photo: &Photo, own: Section) -> bool {
         (Section::Dates, narrow.date.as_ref().is_none_or(|date| dated(photo, date))),
         (Section::Things, words::thing(state).is_none_or(|thing| seen.saw.as_ref().is_some_and(|saw| saw.get(&photo.id).is_some_and(|things| things.contains(&thing))))),
     ];
-    tests.iter().all(|(section, passes)| *section == own || *passes)
+
+    let keyword = narrow.keyword.as_ref().is_none_or(|keyword| filed(&seen.infos, photo, keyword));
+    keyword && tests.iter().all(|(section, passes)| *section == own || *passes)
 }
 
 pub(super) fn narrow(state: &App, photos: &mut Vec<Photo>) {
@@ -128,12 +146,14 @@ pub(super) fn narrow(state: &App, photos: &mut Vec<Photo>) {
     }
     let people = narrow.person.as_ref().map(|_| people_of(state, photos)).unwrap_or_default();
     let cameras = narrow.camera.as_ref().map(|_| cameras_of(state, photos)).unwrap_or_default();
+    let infos = narrow.keyword.as_ref().map(|_| infos_of(state, photos)).unwrap_or_default();
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     photos.retain(|photo| {
         narrow.person.as_ref().is_none_or(|person| people.get(&photo.id).is_some_and(|names| names.iter().any(|name| same(name, person))))
             && narrow.place.as_ref().is_none_or(|place| spots::town_of(photo).is_some_and(|town| spots::named(town, place)))
             && narrow.camera.as_ref().is_none_or(|camera| cameras.get(&photo.id).is_some_and(|name| same(name, camera)))
             && narrow.date.as_ref().is_none_or(|date| dated(photo, date))
+            && narrow.keyword.as_ref().is_none_or(|keyword| filed(&infos, photo, keyword))
     });
 }
 
@@ -172,6 +192,11 @@ pub(super) fn suggestions(state: &App, ready: Rc<dyn Fn()>) -> Vec<tokens::Sugge
     }
     for (name, n) in tally(within(Section::People).iter().flat_map(|photo| seen.people.get(&photo.id).into_iter().flatten().map(String::as_str))) {
         all.push(suggest(Token::Person(name.to_string()), name, String::new(), n));
+    }
+
+    let levels: Vec<Vec<String>> = seen.photos.iter().filter(|photo| keeps(state, &seen, photo, Section::Library)).filter_map(|photo| seen.infos.get(&photo.id)).map(|info| info.every_level().into_iter().chain(info.keywords.iter().filter(|keyword| keyword.contains('|')).cloned()).collect()).collect();
+    for (keyword, n) in tally(levels.iter().flatten().map(String::as_str)) {
+        all.push(suggest(Token::Keyword(keyword.to_string()), keyword, String::new(), n));
     }
     for (camera, n) in tally(within(Section::Cameras).iter().filter_map(|photo| seen.cameras.get(&photo.id).map(String::as_str))) {
         all.push(suggest(Token::Camera(camera.to_string()), camera, String::new(), n));
@@ -258,7 +283,7 @@ fn seen_now(state: &App, ready: impl Fn() + 'static) -> Seen {
     let photos = pipeline(state, &filter);
     let saw = words::seen_in(state, &photos, ready);
     let root = (!filter.spans_libraries()).then(|| state.libraries.current.borrow().as_ref().map(|library| library.path.clone())).flatten();
-    Seen { people: people_of(state, &photos), cameras: cameras_of(state, &photos), saw, root, photos }
+    Seen { people: people_of(state, &photos), cameras: cameras_of(state, &photos), infos: infos_of(state, &photos), saw, root, photos }
 }
 
 fn again(menu: &Menu) {
@@ -340,6 +365,7 @@ fn said(state: &App, section: Section) -> String {
         Section::Flag => FLAGS.iter().find(|(_, flag)| filter.flag == Some(*flag)).map(|(label, _)| label.to_string()).unwrap_or_default(),
         Section::Rating if filter.min_rating > 0 => rated(filter.min_rating),
         Section::Rating => String::new(),
+        Section::Label => filter.label.map(Label::word).unwrap_or_default().to_string(),
         Section::Things => words::thing(state).map(|thing| numa::io::words::THINGS[thing].to_string()).unwrap_or_default(),
         Section::Analyse => match (filter.only_questionable, filter.best_of_burst) {
             (true, true) => "Both".to_string(),
@@ -496,6 +522,13 @@ fn options(menu: &Menu, section: Section, seen: &Seen, within: &[&Photo]) -> (Ve
                 let on = filter.flag == Some(flag);
                 let n = within.iter().filter(|photo| photo.flag == flag).count();
                 rows.push((line(label, &count(n), Some(on), false, false), filtering(menu, move |filter| filter.flag = (!on).then_some(flag))));
+            }
+        }
+        Section::Label => {
+            for label in Label::ALL.into_iter().chain([Label::None]) {
+                let on = filter.label == Some(label);
+                let n = within.iter().filter(|photo| photo.label == label).count();
+                rows.push((line(label.word(), &count(n), Some(on), false, false), filtering(menu, move |filter| filter.label = (!on).then_some(label))));
             }
         }
         Section::Rating => {

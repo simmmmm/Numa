@@ -13,6 +13,17 @@ pub struct PageAsked {
     pub outside: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct RemovedDay {
+    pub chapter: Option<String>,
+    pub day: i64,
+
+    pub text: Option<String>,
+    pub photos: Vec<i64>,
+    pub days: Option<(i64, i64)>,
+    pub times: Option<(i64, i64)>,
+}
+
 pub struct AlbumPage {
     pub key: String,
     pub name: String,
@@ -31,11 +42,11 @@ pub struct AlbumPage {
     pub unread: Vec<i64>,
 }
 
-fn when(photo: &Photo) -> i64 {
+pub(super) fn when(photo: &Photo) -> i64 {
     photo.taken.unwrap_or(photo.mtime)
 }
 
-type Memo = HashMap<(u32, u32), Option<Town>>;
+pub(super) type Memo = HashMap<(u32, u32), Option<Town>>;
 
 impl Catalog {
 
@@ -55,14 +66,14 @@ impl Catalog {
         })
     }
 
-    fn album_photos(&self, key: &str, asked: &PageAsked) -> Result<Vec<Photo>, String> {
+    pub(super) fn album_photos(&self, key: &str, asked: &PageAsked) -> Result<Vec<Photo>, String> {
         let filter = Filter { album: Some(key.to_string()), flag: asked.picks_only.then_some(Flag::Picked), min_rating: asked.min_rating, ..Filter::default() };
         let mut photos = self.photos_everywhere(&filter)?;
         photos.sort_by_key(|photo| (when(photo), photo.id));
         Ok(photos)
     }
 
-    fn outside_album(&self, inside: &HashSet<i64>) -> Result<Vec<Photo>, String> {
+    pub(super) fn outside_album(&self, inside: &HashSet<i64>) -> Result<Vec<Photo>, String> {
         let mut outside = Vec::new();
         for library in self.libraries()? {
 
@@ -72,7 +83,7 @@ impl Catalog {
         Ok(outside)
     }
 
-    fn shots(&self, photos: &[Photo], captions: &HashMap<i64, String>, memo: &mut Memo, unread: &mut HashSet<i64>) -> Result<Vec<Shot>, String> {
+    pub(super) fn shots(&self, photos: &[Photo], captions: &HashMap<i64, String>, memo: &mut Memo, unread: &mut HashSet<i64>) -> Result<Vec<Shot>, String> {
         let (spots, waiting) = self.where_taken(photos)?;
         unread.extend(waiting.iter().map(|photo| photo.id));
         let shot = |photo: &Photo| Shot {
@@ -95,7 +106,7 @@ impl Catalog {
         let whole = if filtered { &all } else { &photos };
         let times: Vec<i64> = whole.iter().map(when).collect();
         if is_grid(kind, chapters.len(), &times) {
-            let layout = Layout { count: photos.len(), picks: 0, first: times.iter().min().copied(), last: times.iter().max().copied(), chapters: Vec::new(), days: Vec::new(), loose: 0, places: Vec::new() };
+            let layout = Layout { count: photos.len(), picks: 0, first: times.iter().min().copied(), last: times.iter().max().copied(), chapters: Vec::new(), days: Vec::new(), loose: 0, places: Vec::new(), times: Vec::new() };
             let text = self.album_text(key)?;
             return Ok(AlbumPage { key: key.to_string(), name, kind, text, grid: true, photos, captions: HashMap::new(), chapters, layout, unread: Vec::new() });
         }
@@ -112,6 +123,8 @@ impl Catalog {
         let others = self.shots(&outside, &HashMap::new(), &mut memo, &mut unread)?;
         let days = self.album_days(key)?;
         let layout = lay_out(&Facts { shots: &shots, chapter_of: &chapter_of, chapters: &chapters, days: &days, outside: &others, unread: &unread, trip: kind == AlbumKind::Trip, may_change: true, filtered });
+        let mut chapters = chapters;
+        crate::album_page::widen_days(&mut chapters, &layout);
         let mut unread: Vec<i64> = unread.into_iter().collect();
         unread.sort_unstable();
         Ok(AlbumPage { key: key.to_string(), name, kind, text: self.album_text(key)?, grid: false, photos, captions, chapters, layout, unread })
@@ -127,6 +140,94 @@ impl Catalog {
             made.push(chapter);
         }
         Ok(made)
+    }
+
+    pub fn add_next_day(&self, album: &str, chapter: Option<&str>) -> Result<i64, String> {
+        let page = self.album_page(album, &PageAsked::default())?;
+        let at = chapter.map(|key| page.chapters.iter().position(|have| have.key == key).ok_or("That chapter is not in this album.")).transpose()?;
+        let today = crate::chapters::day_of(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64));
+        let day = crate::album_page::next_day(&page.layout, at, today);
+        match at {
+
+            Some(at) => {
+                let first = page.chapters[at].days.map(|(first, _)| first).or_else(|| page.layout.chapters[at].by_day.first().map(|day| day.day)).unwrap_or(day);
+                self.set_chapter_days(&page.chapters[at].key, Some((first.min(day), day)))?;
+            }
+            None => self.add_day(album, None, day)?,
+        }
+        Ok(day)
+    }
+
+    pub fn take_day(&self, album: &str, chapter: Option<&str>, day: i64) -> Result<RemovedDay, String> {
+        let page = self.album_page(album, &PageAsked::default())?;
+        let laid = match chapter {
+            Some(key) => page.chapters.iter().position(|have| have.key == key).map(|at| &page.layout.chapters[at].by_day).ok_or("That chapter is not in this album.")?,
+            None => &page.layout.days,
+        };
+
+        let laid = laid.iter().find(|have| have.day == day);
+        if laid.is_some_and(|laid| !laid.removable) {
+            return Err("A day between the chapter's first and last stays; change its dates instead.".into());
+        }
+        let text = self.album_days(album)?.into_iter().find(|have| have.chapter.as_deref() == chapter && have.day == day).map(|have| have.text);
+        let kept = chapter.map(|key| self.chapter_named(key)).transpose()?;
+        let removed = RemovedDay {
+            chapter: chapter.map(str::to_string),
+            day,
+            text,
+            photos: laid.filter(|_| chapter.is_some()).map(|laid| laid.shown.clone()).unwrap_or_default(),
+            days: kept.as_ref().and_then(|kept| kept.days),
+            times: kept.as_ref().and_then(|kept| kept.times),
+        };
+        self.remove_day(album, chapter, day)?;
+        if let Some(key) = chapter {
+            self.take_from_chapter(key, &removed.photos)?;
+            if removed.times.is_none() && crate::album_page::without_day(removed.days, day) != removed.days {
+                self.set_chapter_days(key, crate::album_page::without_day(removed.days, day))?;
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn put_back_day(&self, album: &str, removed: &RemovedDay) -> Result<(), String> {
+        let chapter = removed.chapter.as_deref();
+        if let Some(key) = chapter {
+            self.set_chapter_span(key, removed.days, removed.times)?;
+            self.put_in_chapter(album, Some(key), &removed.photos)?;
+        }
+        if let Some(text) = &removed.text {
+            self.add_day(album, chapter, removed.day)?;
+            self.set_day_report(album, chapter, removed.day, text)?;
+        }
+        Ok(())
+    }
+
+    pub fn move_day(&self, album: &str, chapter: Option<&str>, from: i64, to: i64) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        let page = self.album_page(album, &PageAsked::default())?;
+        let laid = match chapter {
+            Some(key) => page.chapters.iter().position(|have| have.key == key).map(|at| &page.layout.chapters[at].by_day).ok_or("That chapter is not in this album.")?,
+            None => &page.layout.days,
+        };
+        if laid.iter().any(|have| have.day == from && have.count > 0) {
+            return Err("A day with photos keeps the date they were taken.".into());
+        }
+        if let Some(row) = self.album_days(album)?.into_iter().find(|have| have.chapter.as_deref() == chapter && have.day == from) {
+            self.remove_day(album, chapter, from)?;
+            self.add_day(album, chapter, to)?;
+            let there = self.album_days(album)?.into_iter().find(|have| have.chapter.as_deref() == chapter && have.day == to).map(|have| have.text).unwrap_or_default();
+            self.set_day_report(album, chapter, to, &super::joined(&there, &row.text))?;
+        } else if chapter.is_none() {
+            self.add_day(album, None, to)?;
+        }
+        if let Some(key) = chapter {
+            let days = self.chapter_named(key)?.days;
+            let days = crate::album_page::without_day(days, from).map_or((to, to), |(first, last)| (first.min(to), last.max(to)));
+            self.set_chapter_days(key, Some(days))?;
+        }
+        Ok(())
     }
 
     fn chapter_named(&self, chapter: &str) -> Result<AlbumChapter, String> {
@@ -235,6 +336,76 @@ mod tests {
     }
 
     #[test]
+    fn chapters_move_and_days_are_added_dated_and_removed_with_undo() {
+        let (catalog, ids, dir) = trip("day-ops");
+        let album = catalog.create_album("Japan").unwrap();
+        catalog.set_in_album(&album, &ids, true).unwrap();
+        catalog.set_album_kind(&album, AlbumKind::Trip).unwrap();
+        catalog.take_places(&album).unwrap();
+        let keys = |catalog: &Catalog| -> Vec<String> { catalog.chapters(&album).unwrap().into_iter().map(|chapter| chapter.name).collect() };
+        let kyoto = catalog.chapters(&album).unwrap()[1].key.clone();
+        catalog.move_chapter(&kyoto, 0).unwrap();
+        assert_eq!(keys(&catalog), ["Kyoto", "Tokyo"], "moved by hand, and the page keeps it");
+        let tokyo = catalog.chapters(&album).unwrap()[1].key.clone();
+        let first = START / DAY;
+        let days = |catalog: &Catalog| -> Vec<(i64, usize, bool)> {
+            let page = catalog.album_page(&album, &asked()).unwrap();
+            page.layout.chapters[1].by_day.iter().map(|day| (day.day - first, day.count, day.removable)).collect()
+        };
+        assert_eq!(days(&catalog), [(0, 2, true), (1, 1, true)]);
+
+        assert_eq!(catalog.add_next_day(&album, Some(&tokyo)).unwrap(), first + 2);
+        assert_eq!(catalog.chapter(&tokyo).unwrap().unwrap().days, Some((first, first + 2)));
+
+        catalog.move_day(&album, Some(&tokyo), first + 2, first + 4).unwrap();
+        assert_eq!(days(&catalog), [(0, 2, true), (1, 1, true), (2, 0, false), (3, 0, false), (4, 0, true)]);
+        assert!(catalog.take_day(&album, Some(&tokyo), first + 2).is_err(), "a quiet day between would stay");
+        assert!(catalog.move_day(&album, Some(&tokyo), first, first + 9).is_err(), "a day with photos keeps its date");
+
+        let removed = catalog.take_day(&album, Some(&tokyo), first + 1).unwrap();
+        assert_eq!(removed.photos, [ids[2]]);
+        let page = catalog.album_page(&album, &asked()).unwrap();
+        assert_eq!((page.layout.chapters[1].count, page.layout.count), (2, 6), "out of the chapter, in the album");
+        catalog.put_back_day(&album, &removed).unwrap();
+        assert_eq!(catalog.album_page(&album, &asked()).unwrap().layout.chapters[1].count, 3);
+
+        catalog.set_day_report(&album, Some(&tokyo), first, "Arrived in rain.").unwrap();
+        let removed = catalog.take_day(&album, Some(&tokyo), first).unwrap();
+        assert_eq!(catalog.chapter(&tokyo).unwrap().unwrap().days, Some((first + 1, first + 4)));
+        assert!(catalog.album_days(&album).unwrap().is_empty());
+        catalog.put_back_day(&album, &removed).unwrap();
+        assert_eq!(catalog.chapter(&tokyo).unwrap().unwrap().days, Some((first, first + 4)));
+        assert_eq!(catalog.album_days(&album).unwrap()[0].text, "Arrived in rain.");
+        assert_eq!(days(&catalog)[0], (0, 2, true));
+
+        catalog.take_day(&album, Some(&tokyo), first + 4).unwrap();
+        assert_eq!(catalog.chapter(&tokyo).unwrap().unwrap().days, Some((first, first + 3)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_weddings_chapters_are_offered_times_and_a_time_offers_what_was_taken_in_it() {
+        let (catalog, ids, dir) = trip("times");
+        let album = catalog.create_album("Wedding").unwrap();
+        catalog.set_in_album(&album, &ids[..2], true).unwrap();
+        catalog.set_album_kind(&album, AlbumKind::Wedding).unwrap();
+        let page = catalog.album_page(&album, &asked()).unwrap();
+        let ready = page.chapters[0].key.clone();
+        assert_eq!(page.layout.times, [(ready.clone(), START, START + 959)], "the run of photos before the first pause, at least a pause long");
+        catalog.set_chapter_times(&ready, Some((START - 3600, START + 3600))).unwrap();
+        let chapter = catalog.chapter(&ready).unwrap().unwrap();
+        assert_eq!((chapter.times, chapter.days), (Some((START - 3600, START + 3600)), Some((START / DAY, START / DAY))));
+        let page = catalog.album_page(&album, &asked()).unwrap();
+        let offer = &page.layout.chapters[0].offers[0];
+        assert_eq!((offer.why, offer.ids.clone(), offer.first), ("times", ids[..2].to_vec(), START - 3600));
+        assert!(page.layout.chapters[0].by_day.is_empty(), "clock times lay out no empty days");
+        assert!(!page.layout.times.iter().any(|(key, _, _)| *key == ready), "a chapter with times is offered none");
+        catalog.set_chapter_days(&ready, Some((START / DAY, START / DAY + 1))).unwrap();
+        assert_eq!(catalog.chapter(&ready).unwrap().unwrap().times, None, "dates take the clock times' place");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_trip_offers_its_places_and_taking_them_makes_the_chapters() {
         let (catalog, ids, dir) = trip("places");
         let album = catalog.create_album("Japan").unwrap();
@@ -323,7 +494,7 @@ mod tests {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
             let library = catalog.add_library(&dir.join(folder)).unwrap();
             let rows: Vec<AtHome> = (0..7_500i64)
-                .map(|n| AtHome { path: format!("{folder}{n:05}.JPG"), id: format!("{folder}{n}"), size: 1, mtime: START + n * 600, taken: Some(START + n * 600), rating: 0, flag: Flag::None, caption: String::new() })
+                .map(|n| AtHome { path: format!("{folder}{n:05}.JPG"), id: format!("{folder}{n}"), size: 1, mtime: START + n * 600, taken: Some(START + n * 600), rating: 0, flag: Flag::None, caption: String::new(), label: Default::default(), info: Default::default() })
                 .collect();
             catalog.add_at_home(library.id, &rows).unwrap();
             let photos = catalog.photos(library.id, &Filter::default()).unwrap();

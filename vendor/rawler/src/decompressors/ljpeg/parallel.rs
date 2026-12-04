@@ -95,6 +95,8 @@ struct Part<'a> {
   join: Option<(usize, usize)>,
   /// A code that read no bits, which a stream never has.
   stuck: bool,
+  /// A code the table cannot read.
+  failed: bool,
 }
 
 impl<'a> Part<'a> {
@@ -112,7 +114,11 @@ impl<'a> Part<'a> {
       if self.diffs.len() >= limit {
         return false;
       }
-      let diff = table.huff_decode(&mut self.pump).unwrap_or(0);
+      // An error is the single reader's to report.
+      let Ok(diff) = table.huff_decode(&mut self.pump) else {
+        self.failed = true;
+        return false;
+      };
       self.diffs.push(diff as i16);
       let now = self.at();
       if now == at {
@@ -149,6 +155,7 @@ pub(crate) fn decode(bits: &[u8], end: usize, table: &HuffTable, total: usize) -
         noted: Vec::with_capacity(RECORD),
         join: None,
         stuck: false,
+        failed: false,
       }
     })
     .collect();
@@ -204,7 +211,7 @@ pub(crate) fn decode(bits: &[u8], end: usize, table: &HuffTable, total: usize) -
       }
     }
   });
-  if parts.iter().any(|part| part.stuck) {
+  if parts.iter().any(|part| part.stuck || part.failed) {
     return None;
   }
 
@@ -244,7 +251,7 @@ pub(crate) fn decode(bits: &[u8], end: usize, table: &HuffTable, total: usize) -
     let mut pump = last?;
     diffs.truncate(*to);
     while have < total {
-      diffs.push(table.huff_decode(&mut pump).unwrap_or(0) as i16);
+      diffs.push(table.huff_decode(&mut pump).ok()? as i16);
       have += 1;
     }
     *to = diffs.len();
@@ -348,20 +355,23 @@ pub(crate) fn unstuff(src: &[u8]) -> (Vec<u8>, usize) {
 /// `None` when the frame is not that, or its stream does not split.
 fn predictor_one(ljpeg: &super::LjpegDecompressor, width: usize, height: usize) -> Option<(Diffs, Vec<u16>)> {
   let ncomp = ljpeg.components();
-  let table = ljpeg.sof.components.first()?.dc_tbl_num;
+  let table = ljpeg.htable(0).ok()?;
   if ljpeg.predictor != 1
+    // Restart markers, subsampling: the single reader's
+    || ljpeg.restart_interval != 0
+    || ljpeg.sof.components.iter().any(|component| component.super_h != 1 || component.super_v != 1)
     || ljpeg.sof.width * ncomp != width
     || ljpeg.sof.height < height
     || width <= ncomp
     || height == 0
     // Canon writes a table per component, the same one each time; with
     // different ones a part would have to know which component it starts on.
-    || ljpeg.sof.components.iter().any(|component| !ljpeg.dhts[component.dc_tbl_num].same_code(&ljpeg.dhts[table]))
+    || (0..ncomp).any(|c| ljpeg.htable(c).map_or(true, |other| !other.same_code(table)))
   {
     return None;
   }
   let (bits, end) = unstuff(ljpeg.buffer);
-  let diffs = decode(&bits, end, &ljpeg.dhts[table], width * height)?;
+  let diffs = decode(&bits, end, table, width * height)?;
   drop(bits);
 
   // The first samples of a row are predicted from the row above: that

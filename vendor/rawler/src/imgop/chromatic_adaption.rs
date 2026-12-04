@@ -55,10 +55,15 @@ fn illuminant_to_XYZ_tristimulus(illuminant: &Illuminant) -> [f32; 3] {
     Illuminant::D75 => CIE_1931_TRISTIMULUS_D75,
     Illuminant::D50 => CIE_1931_TRISTIMULUS_D50,
     Illuminant::IsoStudioTungsten => todo!(),
+    // Callers only adapt illuminants of D65_PREFERENCE
+    Illuminant::Other => unreachable!("Custom illuminant has no standard white point"),
   }
 }
 
-// See http://www.brucelindbloom.com/index.html?Eqn_RGB_XYZ_Matrix.html
+/// Bradford adaptation matrix M for XYZ values: XYZ_dst = M · XYZ_src maps XYZ
+/// values relative to the white of `src_illu` to the white of `dst_illu`.
+///
+/// See http://www.brucelindbloom.com/index.html?Eqn_RGB_XYZ_Matrix.html
 pub fn bradford_adaption_matrix(src_illu: &Illuminant, dst_illu: &Illuminant) -> [[f32; 3]; 3] {
   let tristimulus_src = illuminant_to_XYZ_tristimulus(src_illu);
   let tristimulus_dst = illuminant_to_XYZ_tristimulus(dst_illu);
@@ -75,9 +80,23 @@ pub fn bradford_adaption_matrix(src_illu: &Illuminant, dst_illu: &Illuminant) ->
   multiply(&multiply(&BRADFORD_ADAPTION_INVERSE, &diag), &BRADFORD_ADAPTION)
 }
 
-pub fn adapt_bradford(src_illu: &Illuminant, dst_illu: &Illuminant, src_matrix: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
-  let adaption = bradford_adaption_matrix(src_illu, dst_illu);
-  multiply(src_matrix, &adaption)
+/// Adapt an XYZ to camera matrix (DNG ColorMatrix) for illuminant `src_illu`
+/// to illuminant `dst_illu`.
+///
+/// The matrix converts XYZ values to camera values, so the adaptation is applied
+/// to its input: XYZ values relative to `dst_illu` are converted to `src_illu`,
+/// where the matrix is valid.
+///
+///   cam = xyz2cam_src · XYZ_src = xyz2cam_src · M(dst → src) · XYZ_dst
+///
+/// This is why `bradford_adaption_matrix()` is called with `dst_illu` and
+/// `src_illu` swapped: the matrix is adapted from `src_illu` to `dst_illu`,
+/// but its input is adapted the opposite way, from `dst_illu` to `src_illu`.
+pub fn adapt_xyz2cam_bradford<const N: usize>(src_illu: &Illuminant, dst_illu: &Illuminant, xyz2cam: &[[f32; 3]; N]) -> [[f32; 3]; N] {
+  // Arguments swapped on purpose: converts XYZ values relative to `dst_illu`
+  // back to `src_illu`, where `xyz2cam` is valid
+  let dst_to_src = bradford_adaption_matrix(dst_illu, src_illu);
+  multiply(xyz2cam, &dst_to_src)
 }
 
 #[cfg(test)]
@@ -87,6 +106,23 @@ mod tests {
   use crate::imgop::matrix::transform_2d;
 
   use super::*;
+
+  /// An adapted XYZ to camera matrix must map the white of the destination
+  /// illuminant to the camera neutral of the source illuminant white.
+  #[test]
+  fn adapted_color_matrix_keeps_neutral() {
+    // ColorMatrix for illuminant A of the Canon EOS 5D Mark IV
+    let xyz2cam = [[0.6515, -0.0927, -0.0634], [-0.4068, 1.1151, 0.3359], [-0.0641, 0.1839, 0.7328]];
+    for (src, dst, src_white, dst_white) in [
+      (Illuminant::A, Illuminant::D65, CIE_1931_TRISTIMULUS_A, CIE_1931_TRISTIMULUS_D65),
+      (Illuminant::D65, Illuminant::A, CIE_1931_TRISTIMULUS_D65, CIE_1931_TRISTIMULUS_A),
+      (Illuminant::D50, Illuminant::D65, CIE_1931_TRISTIMULUS_D50, CIE_1931_TRISTIMULUS_D65),
+    ] {
+      let neutral = multiply_row1(&xyz2cam, &src_white);
+      let adapted = adapt_xyz2cam_bradford(&src, &dst, &xyz2cam);
+      assert_relative_eq!(multiply_row1(&adapted, &dst_white).as_slice(), neutral.as_slice(), epsilon = 1e-4);
+    }
+  }
 
   #[test]
   fn adaption_test() -> std::result::Result<(), Box<dyn std::error::Error>> {

@@ -3,8 +3,10 @@
 
 use std::convert::TryFrom;
 
+use serde::{Deserialize, Serialize};
+
 /// Illuminants for XYZ
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Illuminant {
   Unknown = 0,
   Daylight = 1,
@@ -26,9 +28,9 @@ pub enum Illuminant {
   D75 = 22,
   D50 = 23,
   IsoStudioTungsten = 24,
+  /// Custom illuminant, described by DNG IlluminantData
+  Other = 255,
 }
-
-pub type FlatColorMatrix = Vec<f32>;
 
 impl TryFrom<u16> for Illuminant {
   type Error = String;
@@ -55,6 +57,7 @@ impl TryFrom<u16> for Illuminant {
       22 => Self::D75,
       23 => Self::D50,
       24 => Self::IsoStudioTungsten,
+      255 => Self::Other,
       _ => {
         return Err(format!("Unknown illuminant value: {}", v));
       }
@@ -91,6 +94,7 @@ impl Illuminant {
       "D75" => Ok(Self::D75),
       "D50" => Ok(Self::D50),
       "IsoStudioTungsten" => Ok(Self::IsoStudioTungsten),
+      "Other" => Ok(Self::Other),
       _ => Err(format!("Unknown illuminant name: '{}'", s)),
     }
   }
@@ -103,6 +107,13 @@ pub const SRGB_TO_XYZ_D65: [[f32; 3]; 3] = [
   [0.4124564, 0.3575761, 0.1804375],
   [0.2126729, 0.7151522, 0.0721750],
   [0.0193339, 0.1191920, 0.9503041],
+];
+
+#[allow(clippy::excessive_precision)]
+pub const ADOBERGB_TO_XYZ_D65: [[f32; 3]; 3] = [
+  [0.5767309, 0.1855540, 0.1881852],
+  [0.2973769, 0.6273491, 0.0752741],
+  [0.0270343, 0.0706872, 0.9911085],
 ];
 
 #[allow(clippy::excessive_precision)]
@@ -131,6 +142,37 @@ pub const XYZ_TO_SRGB_D65: [[f32; 3]; 3] = [
   [3.2404542, -1.5371385, -0.4985314],
   [-0.9692660, 1.8760108, 0.0415560],
   [0.0556434, -0.2040259, 1.0572252],
+];
+
+// Display P3 primaries (DCI-P3 with D65 white)
+#[allow(clippy::excessive_precision)]
+pub const DISPLAYP3_TO_XYZ_D65: [[f32; 3]; 3] = [
+  [0.4865709, 0.2656677, 0.1982173],
+  [0.2289746, 0.6917385, 0.0792869],
+  [0.0000000, 0.0451134, 1.0439444],
+];
+
+// Rec. 2020 / Rec. 2100 primaries, inverse of XYZ_TO_REC2020_D65
+#[allow(clippy::excessive_precision)]
+pub const REC2020_TO_XYZ_D65: [[f32; 3]; 3] = [
+  [0.6369580, 0.1446169, 0.1688810],
+  [0.2627002, 0.6779981, 0.0593017],
+  [0.0000000, 0.0280727, 1.0609851],
+];
+
+// Rec. 2020 / Rec. 2100 primaries, same white point as SRGB_TO_XYZ_D65
+#[allow(clippy::excessive_precision)]
+pub const XYZ_TO_REC2020_D65: [[f32; 3]; 3] = [
+  [1.7165107, -0.3556417, -0.2533455],
+  [-0.6666930, 1.6165022, 0.0157688],
+  [0.0176436, -0.0427798, 0.9423051],
+];
+
+#[allow(clippy::excessive_precision)]
+pub const PROPHOTORGB_TO_XYZ_D50: [[f32; 3]; 3] = [
+  [0.7976749, 0.1351917, 0.0313534],
+  [0.2880402, 0.7118741, 0.0000857],
+  [0.0000000, 0.0000000, 0.8252100],
 ];
 
 #[allow(clippy::excessive_precision)]

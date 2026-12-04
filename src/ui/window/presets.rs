@@ -615,7 +615,7 @@ pub(super) fn forget_cards(state: &App) {
 fn source_key(source: &Source) -> String {
     match source {
         Source::Photo { id, .. } => format!("photo:{id}"),
-        Source::Bracket { paths } => format!("bracket:{}", paths.len()),
+        Source::Bracket { paths, burst } => format!("bracket:{}:{burst:?}", paths.len()),
     }
 }
 

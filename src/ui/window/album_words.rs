@@ -72,8 +72,10 @@ pub(super) fn figures(page: &AlbumPage, today: i64) -> Vec<Figure> {
     }
     let filled = layout.chapters.iter().filter(|chapter| chapter.count > 0).count();
     if page.kind == AlbumKind::Trip {
+
+        let label = if page.chapters.iter().any(|chapter| chapter.place.is_some()) { "Places" } else { "Chapters" };
         if !page.chapters.is_empty() {
-            all.push(figure("Places", places::grouped(filled as i64), &format!("of {}", places::grouped(page.chapters.len() as i64))));
+            all.push(figure(label, places::grouped(filled as i64), &format!("of {}", places::grouped(page.chapters.len() as i64))));
         }
 
         let been: Vec<(f64, f64)> = page.chapters.iter().zip(&layout.chapters).filter(|(_, laid)| laid.count > 0).filter_map(|(chapter, _)| chapter.place.as_ref()).map(|place| (place.latitude, place.longitude)).collect();
@@ -113,19 +115,32 @@ pub(super) fn leg(from: &AlbumChapter, to: &AlbumChapter) -> Option<String> {
 }
 
 pub(super) fn chapter_line(chapter: &AlbumChapter, laid: &ChapterLayout) -> String {
+
     if let Some((first, last)) = chapter.days {
-        let span = days_span(first, last, false);
-        let mut line = if last > first { format!("{span} · {}", nights(last - first)) } else { span };
-        if laid.count > 0 {
-            line = format!("{line} · {}", places::photos(laid.count));
-        }
-        return line;
+        let parts: Vec<String> = (last > first && chapter.times.is_none()).then(|| nights(last - first)).into_iter().chain((laid.count > 0).then(|| places::photos(laid.count))).collect();
+        return if parts.is_empty() { "No photos yet".to_string() } else { parts.join(" · ") };
     }
     match (laid.first, laid.last) {
         (Some(first), Some(last)) if first.div_euclid(DAY) == last.div_euclid(DAY) => format!("{} · {}", hours(first, last), places::photos(laid.count)),
         (Some(first), Some(last)) => format!("{} · {}", days_span(first.div_euclid(DAY), last.div_euclid(DAY), false), places::photos(laid.count)),
         _ => "No photos yet".to_string(),
     }
+}
+
+pub(super) fn range(chapter: &AlbumChapter) -> Option<String> {
+    const WEEKDAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let named = |day: i64| {
+        let (_, month, date) = date(day);
+        format!("{} {date} {}", WEEKDAYS[day.rem_euclid(7) as usize], MONTHS[month - 1])
+    };
+    if let Some((starts, ends)) = chapter.times {
+        let (first, last) = (starts.div_euclid(DAY), ends.div_euclid(DAY));
+        return Some(match first == last {
+            true => format!("{} · {}", named(first), hours(starts, ends)),
+            false => format!("{} {} – {} {}", named(first), clock(starts), named(last), clock(ends)),
+        });
+    }
+    chapter.days.map(|(first, last)| days_span(first, last, false))
 }
 
 pub(super) fn route_line(chapter: &AlbumChapter, laid: &ChapterLayout, here: bool) -> String {
@@ -149,7 +164,10 @@ pub(super) fn offer_lines(page: &AlbumPage, chapter: &AlbumChapter, has_photos: 
             let line = if has_photos { format!("{n} more taken here") } else { format!("{n} taken here") };
             (line, format!("Taken in {}", chapter.place.as_ref().map_or(chapter.name.as_str(), |place| place.name.as_str())))
         }
+
+        "days" if chapter.place.is_none() => (format!("{n} from those days"), "Taken on its days".to_string()),
         "days" => (format!("{n} from those days"), "Without a place, on its days".to_string()),
+        "times" => (format!("{n} taken {}", hours(offer.first, offer.last)), "Taken in its times".to_string()),
         _ => {
             let after = offer.after.as_ref().and_then(|key| page.chapters.iter().find(|one| &one.key == key));
             let first = page.chapters.first().is_some_and(|one| one.key == chapter.key);
@@ -169,6 +187,19 @@ pub(super) fn place_line(first_day: i64, last_day: i64, count: usize) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chapters_range_says_its_dates_or_its_clock_times() {
+        let mut chapter = AlbumChapter { key: String::new(), album: String::new(), name: String::new(), words: String::new(), place: None, days: Some((20_708, 20_711)), times: None };
+        assert_eq!(range(&chapter).as_deref(), Some("12–15 Sep"));
+        chapter.times = Some((20_708 * DAY + 39_600, 20_708 * DAY + 50_459));
+        assert_eq!(range(&chapter).as_deref(), Some("Sat 12 Sep · 11:00–14:00"));
+        chapter.times = Some((20_708 * DAY + 39_600, 20_709 * DAY + 3_600));
+        assert_eq!(range(&chapter).as_deref(), Some("Sat 12 Sep 11:00 – Sun 13 Sep 01:00"));
+        chapter.days = None;
+        chapter.times = None;
+        assert_eq!(range(&chapter), None);
+    }
+
     use super::*;
 
     #[test]
@@ -195,13 +226,13 @@ mod tests {
 
     fn chapter(place: Option<(f64, f64)>, days: Option<(i64, i64)>) -> AlbumChapter {
         let place = place.map(|(latitude, longitude)| ChapterPlace { name: "A place".into(), latitude, longitude });
-        AlbumChapter { key: String::new(), album: "a".into(), name: "A chapter".into(), words: String::new(), place, days }
+        AlbumChapter { key: String::new(), album: "a".into(), name: "A chapter".into(), words: String::new(), place, days, times: None }
     }
 
     fn page(kind: AlbumKind, chapters: Vec<AlbumChapter>, counts: &[usize], count: usize, taken: Option<(i64, i64)>) -> AlbumPage {
         let laid = counts.iter().map(|&count| ChapterLayout { count, first: None, last: None, days: Vec::new(), shown: Vec::new(), offers: Vec::new(), by_day: Vec::new() }).collect();
         let (first, last) = taken.unzip();
-        let layout = Layout { count, picks: 0, first, last, chapters: laid, days: Vec::new(), loose: 0, places: Vec::new() };
+        let layout = Layout { count, picks: 0, first, last, chapters: laid, days: Vec::new(), loose: 0, places: Vec::new(), times: Vec::new() };
         AlbumPage { key: "a".into(), name: "A".into(), kind, text: String::new(), grid: false, photos: Vec::new(), captions: Default::default(), chapters, layout, unread: Vec::new() }
     }
 
@@ -242,6 +273,12 @@ mod tests {
         trip.layout.chapters[1].count = 0;
         let labels: Vec<&str> = figures(&trip, FRI).iter().map(|figure| figure.label).collect();
         assert_eq!(labels, ["Day", "Places", "Photos"], "one place been to is no distance");
+    }
+
+    #[test]
+    fn a_trip_without_gps_counts_its_chapters_not_places() {
+        let days = page(AlbumKind::Trip, vec![chapter(None, Some((FRI, FRI + 1))), chapter(None, Some((FRI + 4, FRI + 4)))], &[5, 2], 7, Some((FRI * DAY, (FRI + 4) * DAY)));
+        assert_eq!(said(&days, FRI + 30), [one("Days", "5", ""), one("Chapters", "2", "of 2"), one("Photos", "7", "")]);
     }
 
     #[test]

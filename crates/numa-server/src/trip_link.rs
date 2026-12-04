@@ -407,7 +407,10 @@ mod tests {
         assert!((350..400).contains(&trip["km"].as_i64().unwrap()), "{trip}");
         let chapters = trip["chapters"].as_array().unwrap();
         assert_eq!(chapters.len(), 2);
-        assert_eq!((chapters[0]["name"].as_str(), chapters[0]["words"].as_str(), chapters[0]["days"].clone(), chapters[0]["count"].as_i64()), (Some("Kyoto"), Some("Four days of walking."), json!([20_548, 20_550]), Some(1)));
+        assert_eq!((chapters[0]["name"].as_str(), chapters[0]["words"].as_str(), chapters[0]["count"].as_i64()), (Some("Kyoto"), Some("Four days of walking."), Some(1)));
+
+        let days = chapters[0]["days"].as_array().unwrap();
+        assert!(days[0] == 20_548 && days[1].as_i64().unwrap() >= 20_550, "{days:?}");
         assert_eq!((chapters[0]["place"]["name"].as_str(), chapters[0]["place"]["position"].clone()), (Some("Kyoto"), json!(KYOTO)));
         assert_eq!((chapters[0]["photos"][0]["n"].as_i64(), chapters[0]["photos"][0]["aspect"].is_number()), (Some(0), true));
         assert_eq!((chapters[1]["photos"].clone(), chapters[1]["count"].as_i64()), (json!([]), Some(0)), "what is ahead is listed");
@@ -419,8 +422,9 @@ mod tests {
         assert_eq!(json_of("PUT", &format!("/api/v1/albums/{key}/text"), &fixture.sam, json!({ "text": "Two **cities**." })).0, 200);
         let day = chapters[0]["by_day"][0]["day"].as_str().unwrap().to_string();
         let page = json_of("GET", &format!("/api/v1/albums/{key}/page"), &fixture.sam, Value::Null).1;
-        let (kyoto, first) = (page["chapters"][0]["key"].as_str().unwrap().to_string(), page["chapters"][0]["by_day"][0]["number"].as_i64().unwrap());
-        assert_eq!(page["chapters"][0]["by_day"][0]["day"].as_str(), Some(day.as_str()));
+
+        let photo_day = page["chapters"][0]["by_day"].as_array().unwrap().iter().find(|have| have["day"].as_str() == Some(day.as_str())).expect("the guest's day is on the page");
+        let (kyoto, first) = (page["chapters"][0]["key"].as_str().unwrap().to_string(), photo_day["number"].as_i64().unwrap());
         assert_eq!(json_of("PUT", &format!("/api/v1/albums/{key}/days/{first}"), &fixture.sam, json!({ "chapter": kyoto, "text": "Gardens, *all morning*." })).0, 200);
         assert_eq!(json_of("POST", &format!("/api/v1/albums/{key}/days"), &fixture.sam, json!({ "chapter": kyoto, "day": first + 1 })).0, 204);
         let told = get(&format!("/api/v1/t/{token}")).json();
@@ -480,7 +484,8 @@ mod tests {
             assert!(chapter["place"].is_null(), "{chapter}");
         }
         assert_eq!(trip["chapters"][0]["name"], "Kyoto", "a chapter made from a place is still called by it");
-        assert_eq!(trip["chapters"][0]["days"], json!([20_548, 20_550]), "its days are dates");
+        let days = trip["chapters"][0]["days"].as_array().unwrap();
+        assert!(days[0] == 20_548 && days[1].as_i64().unwrap() >= 20_550, "its days are dates, widened to its photographs': {days:?}");
         for day in trip["days"].as_array().unwrap() {
             assert_eq!(day["places"], json!([]));
         }

@@ -297,7 +297,9 @@ pub(super) fn refresh_found(state: &App) {
     groups.sort_by_key(|thing| !matches!(thing.name.as_str(), "Sky" | "Water"));
     things.extend(groups.into_iter().map(|thing| (thing, false, false)));
     if things.is_empty() {
-        note("Nothing it could name");
+        let nothing = gtk::Label::new(Some("Nothing Found"));
+        empty_line(&nothing);
+        row.append(&nothing);
         return;
     }
 
@@ -846,6 +848,33 @@ pub(super) fn point_at(state: &App, u: f32, v: f32, subtract: bool) {
     refresh_masks(state);
     request_render(state);
     show_coverage(state);
+    schedule_history_push(state);
+}
+
+pub(super) fn add_face_masks(state: &App) {
+    let (found, pending) = {
+        let open = state.open.borrow();
+        let Some(photo) = open.as_ref() else { return };
+        (photo.document.faces(), photo.faces_pending)
+    };
+    if found.is_empty() {
+        state.masks.faces_wanted.set(Some(state.open_generation.get()));
+        if !pending {
+            ensure_faces(state);
+        }
+        return;
+    }
+    let first = {
+        let mut open = state.open.borrow_mut();
+        let Some(photo) = open.as_mut() else { return };
+        let mut masks = photo.document.masks();
+        let first = masks.len();
+        masks.extend(found.iter().map(|face| Mask::over_face(face.at)));
+        photo.document.set_masks(masks);
+        photo.view = None;
+        first
+    };
+    select_mask(state, Some(first));
     schedule_history_push(state);
 }
 

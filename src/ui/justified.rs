@@ -357,6 +357,10 @@ impl Justified {
         self.index_at(x, y)
     }
 
+    pub fn cursor(&self) -> Option<usize> {
+        self.imp().cursor.get()
+    }
+
     pub fn is_selected(&self, index: usize) -> bool {
         self.imp().selected.borrow().get(index).copied().unwrap_or(false)
     }
@@ -731,10 +735,22 @@ impl Justified {
         Some((adjustment, top, top + self.height() as f32))
     }
 
+    pub fn card_view(&self, index: usize) -> Option<(f32, f32, f32, f32)> {
+        let (_, top, bottom) = self.view()?;
+        let rect = self.imp().layout.borrow().rects.get(index).copied()?;
+        Some((rect.y, rect.y + rect.height, top + PAD, bottom - PAD))
+    }
+
     fn scroll_to(&self, index: usize) {
         let Some((adjustment, top, bottom)) = self.view() else { return };
         self.layout_for(self.inner_width(self.width()));
         let Some(rect) = self.imp().layout.borrow().rects.get(index).copied() else { return };
+        if std::env::var_os("NUMA_STRIP_CHECK").is_some() {
+            eprintln!(
+                "grid-scroll index={index} w={} h={} mapped={} value={:.0} card={:.0}..{:.0} view={top:.0}..{bottom:.0}",
+                self.width(), self.height(), self.is_mapped(), adjustment.value(), rect.y, rect.y + rect.height
+            );
+        }
 
         if rect.y < top {
             adjustment.set_value(adjustment.value() - (top - rect.y + PAD) as f64);

@@ -125,7 +125,11 @@ fn develop_one(mut job: ExportJob, settings: &export::ExportSettings, work: &Wor
     let inputs = render_inputs(&document);
 
     work.doing(Doing::Develop);
-    let image = export::develop(&document, linear, &inputs, settings);
+    let image = match &job.source {
+
+        Source::Bracket { paths, .. } => export::develop_merge(&document, linear, &paths[0], &inputs, settings),
+        Source::Photo { .. } => export::develop(&document, linear, &inputs, settings),
+    };
     if settings.size == export::Size::Double {
         work.doing(Doing::Enlarge);
     }
@@ -160,7 +164,9 @@ fn follow(text: &gtk::Label, bar: &gtk::ProgressBar, work: &Work, title: String,
             move || {
                 match work.describe() {
                     Some((doing, part)) => {
-                        text.set_text(&format!("{} — {doing}", title.trim_end_matches('…')));
+
+                        let note = crate::ui::power::pass_note().map(|note| format!(". {note}")).unwrap_or_default();
+                        text.set_text(&format!("{} — {doing}{note}", title.trim_end_matches('…')));
                         bar.set_fraction((index as f64 + part) / total as f64);
                     }
                     None => text.set_text(&title),
@@ -172,16 +178,37 @@ fn follow(text: &gtk::Label, bar: &gtk::ProgressBar, work: &Work, title: String,
 }
 
 pub(super) fn run_export(state: &App, jobs: Vec<ExportJob>, settings: export::ExportSettings, directory: PathBuf) {
-    run_export_then(state, jobs, settings, directory, exported);
+    let folder = directory.clone();
+    run_export_then(state, jobs, settings, directory, move |state, written, failures, last| exported(state, written, failures, last, &folder));
 }
 
-pub(super) fn exported(state: &App, written: usize, failures: &[String], last: &str) {
-    state.toast(&match (written, failures) {
+pub(super) fn exported(state: &App, written: usize, failures: &[String], last: &str, folder: &Path) {
+    let said = match (written, failures) {
         (1, []) => format!("Exported {last}"),
         (n, []) => format!("Exported {n} photographs"),
         (0, [only]) => format!("Export failed: {only}"),
-        (n, many) => format!("Exported {n}, {} failed", many.len()),
+        (n, [first, ..]) => format!("Exported {n}, {} failed: {first}", failures.len()),
+    };
+    match written {
+        0 => state.toast(&said),
+        _ => show_in_files(state, &said, folder),
+    }
+}
+
+pub(super) fn show_in_files(state: &App, said: &str, folder: &Path) {
+    self_test::told(said);
+    let toast = adw::Toast::new(&glib::markup_escape_text(said));
+    toast.set_button_label(Some("Show in Files"));
+    let window = state.stack.root().and_downcast::<gtk::Window>();
+    let folder = folder.to_path_buf();
+    toast.connect_button_clicked(move |_| {
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&folder))).launch(window.as_ref(), None::<&gio::Cancellable>, |result| {
+            if let Err(err) = result {
+                log::warn!("could not open the export's folder: {err}");
+            }
+        });
     });
+    state.toasts.add_toast(toast);
 }
 
 pub(super) fn run_export_then(

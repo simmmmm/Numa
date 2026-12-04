@@ -1,7 +1,7 @@
 use super::*;
 
 fn remote(id: &str, path: &str, updated: i64) -> Remote {
-    Remote { id: id.into(), path: path.into(), size: 10, mtime: 0, taken: None, rating: 0, flag: "none".into(), edited: false, updated, albums: None, caption: None, deleted: None }
+    Remote { id: id.into(), path: path.into(), size: 10, mtime: 0, taken: None, rating: 0, flag: "none".into(), edited: false, updated, albums: None, caption: None, label: None, info: None, deleted: None }
 }
 
 fn local(path: &str, edits: Option<&str>, rating: u8) -> Local {
@@ -31,13 +31,13 @@ fn new_on_the_server_comes_down_and_new_here_goes_up() {
     assert_eq!(plan(&sent, &[remote("7", "2026/b.raf", 5)], &[local("2026/b.RAF", None, 0)]), vec![]);
 }
 
-const NONE: Parts = Parts { edits: false, marks: false, albums: false, caption: false };
+const NONE: Parts = Parts { edits: false, marks: false, albums: false, caption: false, info: false };
 const EDITS: Parts = Parts { edits: true, ..NONE };
 const MARKS: Parts = Parts { marks: true, ..NONE };
 const BOTH: Parts = Parts { edits: true, marks: true, ..NONE };
 
 fn both(path: &str, id: &str, theirs: Option<Remote>, down: Parts, up: Parts) -> Step {
-    Step::Both { path: path.into(), id: id.into(), theirs, down, up, albums: None, caption: None }
+    Step::Both { path: path.into(), id: id.into(), theirs, down, up, albums: None, caption: None, info: None }
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn the_command_lines_keep_the_token_off_them() {
         list_photos("nas", "1", 5),
         original("nas", "3", Path::new("/tmp/a.part")),
         get_edits("nas", "3"),
-        put_marks("nas", "3", 4, "pick"),
+        put_marks("nas", "3", 4, "pick", "red"),
         super::super::send_into("nas", Path::new("/tmp/a.raf"), "ab", "1", "2026/03 Rome"),
         put_caption("nas", "3", "The harbour at six."),
     ];
@@ -263,7 +263,7 @@ fn a_photograph_put_back_comes_back_on_the_other_side() {
     assert_eq!(plan(&asked, &[], &[local("a.raf", None, 0)]), vec![]);
 
     let steps = plan(&after_here, &[back.clone()], &[local("a.raf", None, 3)]);
-    assert_eq!(steps, vec![Step::Both { path: "a.raf".into(), id: "7".into(), theirs: Some(back), down: EDITS, up: Parts::ALL, albums: None, caption: None }]);
+    assert_eq!(steps, vec![Step::Both { path: "a.raf".into(), id: "7".into(), theirs: Some(back), down: EDITS, up: Parts::ALL, albums: None, caption: None, info: None }]);
 }
 
 #[test]
@@ -312,17 +312,17 @@ fn albums_go_both_ways_by_name() {
 
     let best = Local { albums: names(&["Rome", "Best"]), ..a.clone() };
     let up = Parts { albums: true, ..NONE };
-    assert_eq!(plan(&kept, &[], &[best]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: None, down: NONE, up, albums: Some(names(&["Best", "Rome"])), caption: None }]);
+    assert_eq!(plan(&kept, &[], &[best]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: None, down: NONE, up, albums: Some(names(&["Best", "Rome"])), caption: None, info: None }]);
 
     let theirs = Remote { albums: Some(vec![]), ..remote("1", "a.raf", 120) };
     let down = Parts { edits: true, albums: true, ..NONE };
-    assert_eq!(plan(&kept, &[theirs.clone()], &[a.clone()]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: Some(theirs), down, up: NONE, albums: Some(vec![]), caption: None }]);
+    assert_eq!(plan(&kept, &[theirs.clone()], &[a.clone()]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: Some(theirs), down, up: NONE, albums: Some(vec![]), caption: None, info: None }]);
 
     assert_eq!(plan(&kept, &[remote("1", "a.raf", 50)], &[a.clone()]), vec![]);
 
     let before = link(&[("1", &a, 50)]);
     let said = Remote { albums: Some(names(&["Rome"])), ..remote("1", "a.raf", 50) };
-    assert_eq!(plan(&before, &[said.clone()], &[a]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: Some(said), down: NONE, up: NONE, albums: Some(names(&["Rome"])), caption: None }]);
+    assert_eq!(plan(&before, &[said.clone()], &[a]), vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs: Some(said), down: NONE, up: NONE, albums: Some(names(&["Rome"])), caption: None, info: None }]);
 }
 
 #[test]
@@ -439,7 +439,7 @@ fn agreed_on(ours: &Local, caption: &str) -> Link {
 }
 
 fn worded(theirs: Option<Remote>, down: Parts, up: Parts, caption: &str) -> Vec<Step> {
-    vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs, down, up, albums: None, caption: Some(caption.into()) }]
+    vec![Step::Both { path: "a.raf".into(), id: "1".into(), theirs, down, up, albums: None, caption: Some(caption.into()), info: None }]
 }
 
 const WORDS: Parts = Parts { caption: true, ..NONE };
@@ -507,7 +507,10 @@ fn a_caption_waits_for_a_home_that_knows_captions() {
 
     let said = Remote { caption: Some(String::new()), ..remote("1", "a.raf", 50) };
     assert_eq!(plan(&before, &[said.clone()], &[ours.clone()]), worded(Some(said.clone()), NONE, WORDS, "The harbour at six."));
-    assert_eq!(rules_after(&before, &[said.clone()]), RULES);
+    assert_eq!(rules_after(&before, &[said.clone()]), CAPTIONS);
+
+    let knows_all = Remote { info: Some(Default::default()), ..said.clone() };
+    assert_eq!(rules_after(&before, &[knows_all]), RULES);
 
     assert_eq!(rules_after(&Link { rules: RULES, ..before.clone() }, &[]), RULES);
     assert_eq!(rules_after(&Link::default(), &[deleted("1", "a.raf", 60)]), ALBUMS);
@@ -551,4 +554,68 @@ fn words_here_win_over_a_delete_and_an_arrival_is_kept_with_its_words() {
 
     let before: Link = serde_json::from_str(r#"{"address":"nas","library":"2","name":"Garden","since":9,"photos":{"a.raf":{"id":"1","edits":"","rating":0,"flag":"none","updated":5}}}"#).unwrap();
     assert_eq!(before.photos["a.raf"].caption, None);
+}
+
+fn labelled(path: &str, label: &str) -> Local {
+    Local { label: label.into(), ..local(path, None, 0) }
+}
+
+#[test]
+fn a_label_goes_the_way_it_changed() {
+    let ours = labelled("a.raf", "red");
+    let mut kept = link(&[("1", &labelled("a.raf", "none"), 50)]);
+    kept.photos.get_mut("a.raf").unwrap().label = Some("none".into());
+    assert_eq!(plan(&kept, &[], &[ours.clone()]), vec![both("a.raf", "1", None, NONE, MARKS)], "given here: up");
+
+    let agreed = Link { photos: [("a.raf".to_string(), Kept { label: Some("red".into()), ..ours.kept("1", 50) })].into(), ..kept.clone() };
+    let blue = Remote { label: Some("blue".into()), ..remote("1", "a.raf", 120) };
+    assert_eq!(plan(&agreed, &[blue.clone()], &[ours.clone()]), vec![both("a.raf", "1", Some(blue), BOTH, NONE)], "given there: down, Home's edits looked at");
+
+    let before = link(&[("1", &labelled("a.raf", "none"), 50)]);
+    assert_eq!(plan(&before, &[remote("1", "a.raf", 50)], &[ours.clone()]), vec![]);
+    assert!(Local { label: String::new(), ..ours.clone() }.label() == "none", "no word is no label");
+}
+
+#[test]
+fn a_first_label_comes_from_the_side_that_has_one() {
+    let before = link(&[("1", &labelled("a.raf", "none"), 50)]);
+    let says_none = Remote { label: Some("none".into()), ..remote("1", "a.raf", 50) };
+    assert_eq!(plan(&before, &[says_none.clone()], &[labelled("a.raf", "red")]), vec![both("a.raf", "1", Some(says_none.clone()), NONE, MARKS)]);
+    let says_green = Remote { label: Some("green".into()), ..remote("1", "a.raf", 50) };
+    assert_eq!(plan(&before, &[says_green.clone()], &[labelled("a.raf", "none")]), vec![both("a.raf", "1", Some(says_green), MARKS, NONE)]);
+    assert_eq!(plan(&before, &[says_none.clone()], &[labelled("a.raf", "none")]), vec![both("a.raf", "1", Some(says_none), NONE, NONE)], "the same: only kept");
+}
+
+#[test]
+fn keywords_go_the_way_they_changed_and_both_sides_are_kept() {
+    use crate::catalog::Info;
+    let filed = |keywords: &[&str], title: &str| Info { title: title.into(), keywords: keywords.iter().map(|keyword| keyword.to_string()).collect(), ..Info::default() };
+    let was = filed(&["Boats"], "Harbour");
+    let ours = Local { info: filed(&["Boats", "Places|Coast"], "Harbour"), info_changed: 90, ..local("a.raf", None, 0) };
+    let mut kept = link(&[("1", &ours, 50)]);
+    kept.photos.get_mut("a.raf").unwrap().info = Some(was.clone());
+    let up = Parts { info: true, ..NONE };
+    let step = |theirs: Option<Remote>, down: Parts, up: Parts, info: Info| Step::Both { path: "a.raf".into(), id: "1".into(), theirs, down, up, albums: None, caption: None, info: Some(info) };
+    assert_eq!(plan(&kept, &[], &[ours.clone()]), vec![step(None, NONE, up, ours.info.clone())]);
+
+    let theirs = Remote { info: Some(filed(&["Sunset"], "Harbour at six")), ..remote("1", "a.raf", 120) };
+    let merged = filed(&["Sunset", "Boats", "Places|Coast"], "Harbour at six");
+    let down = Parts { edits: true, info: true, ..NONE };
+    assert_eq!(plan(&kept, &[theirs.clone()], &[ours.clone()]), vec![step(Some(theirs), down, up, merged)], "Home's later: its title, both keywords");
+    assert_eq!(info(None, &Info::default(), &was, false), was, "the side with none takes the other's");
+}
+
+#[test]
+fn a_star_here_keeps_homes_first_label() {
+    let ours = Local { rating: 3, ..labelled("a.raf", "none") };
+    let home = Remote { label: Some("blue".into()), ..remote("1", "a.raf", 50) };
+    assert_eq!(label_up(None, &ours, Some(&home)), "blue");
+    let agreed = Kept { label: Some("none".into()), ..ours.kept("1", 50) };
+    assert_eq!(label_up(Some(&agreed), &ours, Some(&home)), "none", "agreed: this side's goes");
+    assert_eq!(label_up(None, &labelled("a.raf", "red"), Some(&home)), "red");
+
+    let none = Remote { label: Some("none".into()), ..remote("1", "a.raf", 50) };
+    assert_eq!(label_down(None, &labelled("a.raf", "red"), &none), None);
+    assert_eq!(label_down(Some(&agreed), &labelled("a.raf", "red"), &none), Some(crate::catalog::Label::None));
+    assert_eq!(label_down(None, &labelled("a.raf", "none"), &home), Some(crate::catalog::Label::Blue));
 }

@@ -14,7 +14,33 @@ pub struct CameraProfile {
     pub xyz_to_cam: [[f32; 3]; 3],
 
     pub cam_to_srgb: [[f32; 3]; 3],
+
+    pub second: Option<SecondCalibration>,
+
+    pub calibration: Option<Calibration>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Calibration {
+
+    pub camera: [[[f32; 3]; 3]; 2],
+
+    pub forward: Option<[[[f32; 3]; 3]; 2]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SecondCalibration {
+
+    pub xyz_to_cam: [[f32; 3]; 3],
+
+    pub kelvin: [f32; 2],
+}
+
+const SRGB_TO_XYZ_D65: [[f32; 3]; 3] = [
+    [0.4124564, 0.3575761, 0.1804375],
+    [0.2126729, 0.7151522, 0.0721750],
+    [0.0193339, 0.1191920, 0.9503041],
+];
 
 pub const MIN_KELVIN: f32 = 2000.0;
 pub const MAX_KELVIN: f32 = 25000.0;
@@ -28,7 +54,7 @@ impl CameraProfile {
         let (x, y) = white_point_xy(balance);
 
         let xyz = [x / y, 1.0, (1.0 - x - y) / y];
-        let camera = multiply_vector(&self.xyz_to_cam, xyz);
+        let camera = multiply_vector(&self.xyz_to_cam_at(balance.temperature), xyz);
 
         let green = camera[1];
         let safe = |value: f32| {
@@ -42,7 +68,11 @@ impl CameraProfile {
     }
 
     pub fn neutral_balance(&self, srgb: [f32; 3]) -> Option<WhiteBalance> {
-        let balanced = multiply_vector(&invert(&self.cam_to_srgb)?, srgb);
+        if self.calibration.is_some_and(|calibration| calibration.forward.is_some()) {
+            return self.neutral_of_camera(multiply_vector(&invert(&self.transform(None))?, srgb));
+        }
+        let kelvin = self.second.map_or(0.0, |_| self.as_shot_white_balance().temperature);
+        let balanced = multiply_vector(&invert(&self.cam_to_srgb_at(kelvin))?, srgb);
         if balanced.iter().any(|value| *value <= 1e-6) {
             return None;
         }
@@ -104,14 +134,78 @@ impl CameraProfile {
             Some(balance) => self.multipliers(balance),
             None => normalise_green(self.as_shot),
         };
+        let kelvin = match (self.second, balance) {
+            (None, _) => 0.0,
+            (Some(_), Some(balance)) => balance.temperature,
+            (Some(_), None) => self.as_shot_white_balance().temperature,
+        };
 
-        let mut matrix = self.cam_to_srgb;
+        if let Some(forward) = self.forward_to_srgb(kelvin, multipliers) {
+            return forward;
+        }
+        let mut matrix = self.cam_to_srgb_at(kelvin);
         for row in matrix.iter_mut() {
             for (column, value) in row.iter_mut().enumerate() {
                 *value *= multipliers[column];
             }
         }
         matrix
+    }
+}
+
+impl CameraProfile {
+
+    fn second_weight(&self, kelvin: f32) -> f32 {
+        self.second.map_or(0.0, |second| crate::profile::mired_mix(second.kelvin[0], second.kelvin[1], kelvin))
+    }
+
+    pub fn xyz_to_cam_at(&self, kelvin: f32) -> [[f32; 3]; 3] {
+        let weight = self.second_weight(kelvin);
+        let matrix = match self.second {
+            Some(second) if weight > 0.0 => {
+                crate::profile::mix_matrix(Some(self.xyz_to_cam), Some(second.xyz_to_cam), weight).unwrap_or(self.xyz_to_cam)
+            }
+            _ => self.xyz_to_cam,
+        };
+        match self.calibration {
+            Some(calibration) => crate::profile::multiply_matrix(&mix(calibration.camera, weight), &matrix),
+            None => matrix,
+        }
+    }
+
+    fn forward_to_srgb(&self, kelvin: f32, multipliers: [f32; 3]) -> Option<[[f32; 3]; 3]> {
+        let calibration = self.calibration?;
+        let weight = self.second_weight(kelvin);
+        let to_reference = invert(&mix(calibration.camera, weight))?;
+        let neutral = multiply_vector(&to_reference, multipliers.map(|value| 1.0 / value));
+        if neutral.iter().any(|value| !(*value > 1e-6)) {
+            return None;
+        }
+        let balance = [[1.0 / neutral[0], 0.0, 0.0], [0.0, 1.0 / neutral[1], 0.0], [0.0, 0.0, 1.0 / neutral[2]]];
+        use crate::profile::multiply_matrix;
+        let to_xyz = multiply_matrix(&multiply_matrix(&mix(calibration.forward?, weight), &balance), &to_reference);
+        Some(multiply_matrix(&crate::profile::XYZ_D50_TO_SRGB, &to_xyz))
+    }
+
+    pub fn cam_to_srgb_at(&self, kelvin: f32) -> [[f32; 3]; 3] {
+        if self.second_weight(kelvin) <= 0.0 {
+            return self.cam_to_srgb;
+        }
+        let mut rgb_to_cam = crate::profile::multiply_matrix(&self.xyz_to_cam_at(kelvin), &SRGB_TO_XYZ_D65);
+        for row in rgb_to_cam.iter_mut() {
+            let sum: f32 = row.iter().sum();
+            if sum != 0.0 {
+                row.iter_mut().for_each(|value| *value /= sum);
+            }
+        }
+        invert(&rgb_to_cam).unwrap_or(self.cam_to_srgb)
+    }
+}
+
+fn mix(pair: [[[f32; 3]; 3]; 2], weight: f32) -> [[f32; 3]; 3] {
+    match weight > 0.0 {
+        true => crate::profile::mix_matrix(Some(pair[0]), Some(pair[1]), weight).unwrap_or(pair[0]),
+        false => pair[0],
     }
 }
 
@@ -242,6 +336,8 @@ mod tests {
             as_shot: [1.85, 1.0, 1.52],
             xyz_to_cam,
             cam_to_srgb: [[1.6, -0.5, -0.1], [-0.2, 1.5, -0.3], [0.0, -0.4, 1.4]],
+            second: None,
+            calibration: None,
         }
     }
 
@@ -362,5 +458,139 @@ mod tests {
             let (rx, ry) = uv_to_xy(u, v);
             assert!((rx - x).abs() < 1e-4 && (ry - y).abs() < 1e-4);
         }
+    }
+
+    fn dual() -> CameraProfile {
+        let a = [[0.8950195, -0.3205566, 0.0493164], [-0.5830078, 1.6098633, -0.0021973], [-0.0837402, 0.2768555, 0.7937012]];
+        let d65 = [[0.8059082, -0.2783203, -0.0605469], [-0.5290527, 1.4416504, 0.0551758], [-0.0935059, 0.3002930, 0.6367188]];
+        let single = CameraProfile { as_shot: [1.0; 3], xyz_to_cam: d65, cam_to_srgb: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], second: None, calibration: None };
+        let mut profile = CameraProfile { second: Some(SecondCalibration { xyz_to_cam: a, kelvin: [6504.0, 2856.0] }), ..single };
+
+        profile.cam_to_srgb = { let mut p = profile; p.second = Some(SecondCalibration { xyz_to_cam: d65, kelvin: [6504.0, 2856.0] }); p.cam_to_srgb_at(2856.0) };
+        profile
+    }
+
+    fn off_grey(rgb: [f32; 3]) -> f32 {
+        let xyz = multiply_vector(&SRGB_TO_XYZ_D65, rgb);
+        let f = |t: f32| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let (fx, fy, fz) = (f(xyz[0] / 0.95047), f(xyz[1]), f(xyz[2] / 1.08883));
+        (500.0 * (fx - fy)).hypot(200.0 * (fy - fz))
+    }
+
+    #[test]
+    fn a_grey_under_tungsten_is_grey_at_tungsten() {
+        let dual = dual();
+        let single = CameraProfile { second: None, ..dual };
+        for kelvin in [2856.0, 4000.0, 6504.0] {
+            let light = WhiteBalance { temperature: kelvin, tint: 0.0 };
+            let (x, y) = white_point_xy(light);
+            let camera = multiply_vector(&dual.xyz_to_cam_at(kelvin), [x / y * 0.18, 0.18, (1.0 - x - y) / y * 0.18]);
+            let shown = |profile: &CameraProfile| off_grey(multiply_vector(&profile.transform(Some(light)), camera));
+            let (before, after) = (shown(&single), shown(&dual));
+            println!("{kelvin} K: grey is ΔE {before:.2} off with one matrix, {after:.2} with both");
+            assert!(after < 0.05, "{kelvin}: {after}");
+            if kelvin < 6000.0 {
+                assert!(before > after, "{kelvin}: {before} against {after}");
+            }
+        }
+
+        let light = WhiteBalance { temperature: 2856.0, tint: 0.0 };
+        let shot = CameraProfile { as_shot: dual.multipliers(light), ..dual };
+        let found = shot.as_shot_white_balance();
+        let alone = CameraProfile { second: None, ..shot }.as_shot_white_balance();
+        println!("as shot under A: {:.0} K with both matrices, {:.0} K with D65 alone", found.temperature, alone.temperature);
+        assert!((found.temperature - 2856.0).abs() < 40.0, "{found:?}");
+    }
+
+    #[test]
+    fn one_matrix_is_untouched() {
+        let dual = dual();
+        assert_eq!(dual.cam_to_srgb_at(6504.0), dual.cam_to_srgb);
+        assert_eq!(dual.cam_to_srgb_at(9000.0), dual.cam_to_srgb);
+        let single = CameraProfile { second: None, ..dual };
+        assert_eq!(single.cam_to_srgb_at(2856.0), single.cam_to_srgb);
+        assert_eq!(single.xyz_to_cam_at(2856.0), single.xyz_to_cam);
+    }
+
+    #[test]
+    fn camera_calibration_blends_apart_from_the_matrix() {
+        let cm_a = [[1.1356, -0.7859, -0.1995], [-0.4186, 0.8515, -0.003], [0.0622, -0.1463, 1.3165]];
+        let cm_d65 = [[2.7546, -1.3066, -0.4238], [-0.824, 1.5947, 0.0354], [0.0473, -0.1734, 0.8987]];
+        let diagonal = |r: f32, b: f32| [[r, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, b]];
+        let (cc_a, cc_d65) = (diagonal(0.8594, 0.3408), diagonal(0.6162, 0.5703));
+        let profile = CameraProfile {
+            as_shot: [1.556, 1.0, 1.789],
+            xyz_to_cam: cm_d65,
+            cam_to_srgb: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            second: Some(SecondCalibration { xyz_to_cam: cm_a, kelvin: [6504.0, 2856.0] }),
+            calibration: Some(Calibration { camera: [cc_d65, cc_a], forward: None }),
+        };
+        let kelvin = 4000.0;
+        let weight = crate::profile::mired_mix(6504.0, 2856.0, kelvin);
+        let blend = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| crate::profile::mix_matrix(Some(a), Some(b), weight).unwrap();
+        let want = crate::profile::multiply_matrix(&blend(cc_d65, cc_a), &blend(cm_d65, cm_a));
+        let folded = blend(crate::profile::multiply_matrix(&cc_d65, &cm_d65), crate::profile::multiply_matrix(&cc_a, &cm_a));
+        let got = profile.xyz_to_cam_at(kelvin);
+        for row in 0..3 {
+            for column in 0..3 {
+                assert!((got[row][column] - want[row][column]).abs() < 1e-6, "{got:?} against {want:?}");
+            }
+        }
+
+        assert!((got[0][0] - folded[0][0]).abs() > 0.01, "{} against {}", got[0][0], folded[0][0]);
+
+        let d65 = profile.xyz_to_cam_at(6504.0);
+        assert_eq!(d65, crate::profile::multiply_matrix(&cc_d65, &cm_d65));
+    }
+
+    #[test]
+    fn analog_balance_moves_the_multipliers() {
+        let plain = CameraProfile {
+            as_shot: [1.0; 3],
+            xyz_to_cam: [[0.6058, -0.1889, -0.0645], [-0.4797, 1.2681, 0.2447], [-0.0665, 0.0873, 0.6779]],
+            cam_to_srgb: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            second: None,
+            calibration: None,
+        };
+        let balanced = CameraProfile { calibration: Some(Calibration { camera: [[[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; 2], forward: None }), ..plain };
+        let light = WhiteBalance { temperature: 5000.0, tint: 0.0 };
+        let (before, after) = (plain.multipliers(light), balanced.multipliers(light));
+        assert!((after[0] * 2.0 - before[0]).abs() < 1e-5 && (after[2] - before[2]).abs() < 1e-6, "{before:?} {after:?}");
+    }
+
+    #[test]
+    fn forward_matrix_maps_the_neutral_to_white() {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let forward = crate::profile::SRGB_TO_XYZ_D50;
+        let plain = CameraProfile {
+            as_shot: [1.8, 1.0, 1.4],
+            xyz_to_cam: [[0.6058, -0.1889, -0.0645], [-0.4797, 1.2681, 0.2447], [-0.0665, 0.0873, 0.6779]],
+            cam_to_srgb: identity,
+            second: None,
+            calibration: Some(Calibration { camera: [identity; 2], forward: Some([forward; 2]) }),
+        };
+        let matrix = plain.transform(None);
+        let want = [1.8, 1.0, 1.4];
+        for row in 0..3 {
+            for column in 0..3 {
+                let expected = if row == column { want[row] } else { 0.0 };
+                assert!((matrix[row][column] - expected).abs() < 2e-4, "{matrix:?}");
+            }
+        }
+
+        let mixing = [[0.9, 0.08, 0.02], [0.05, 1.0, -0.05], [0.0, 0.1, 0.8]];
+        let mixed = CameraProfile { calibration: Some(Calibration { camera: [mixing; 2], forward: Some([forward; 2]) }), ..plain };
+        let matrix = mixed.transform(None);
+        let neutral = [1.0 / 1.8, 1.0, 1.0 / 1.4];
+        let white = multiply_vector(&matrix, neutral);
+        assert!(white.iter().all(|value| (value - 1.0).abs() < 1e-3), "{white:?}");
+
+        let reference = multiply_vector(&invert(&mixing).unwrap(), neutral);
+        let red = multiply_vector(&mixing, [reference[0] * 2.0, reference[1], reference[2]]);
+        let shown = multiply_vector(&matrix, red);
+        assert!((shown[0] - 2.0).abs() < 2e-3 && (shown[1] - 1.0).abs() < 2e-3 && (shown[2] - 1.0).abs() < 2e-3, "{shown:?}");
+
+        let found = mixed.neutral_balance(white).unwrap();
+        assert!((found.temperature - mixed.as_shot_white_balance().temperature).abs() < 30.0, "{found:?}");
     }
 }

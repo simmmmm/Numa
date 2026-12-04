@@ -452,13 +452,11 @@ fn entry_row(state: &App, place: &Place, look: Look) -> gtk::ListBoxRow {
 }
 
 fn album_menu(state: &App, row: &gtk::ListBoxRow, album: &str) {
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_SECONDARY);
     let album = album.to_string();
-    click.connect_pressed(glib::clone!(
+    right_click(row, glib::clone!(
         #[strong] state,
         #[weak] row,
-        move |_, _, x, y| {
+        move |x, y| {
             let kind = state.catalog.album_kind(&album).unwrap_or(numa::io::catalog::AlbumKind::Album);
             let photos = places::row(&state, &Place::Album(album.clone())).count.max(0) as usize;
             let chapters = state.catalog.chapters(&album).map_or(0, |chapters| chapters.len());
@@ -472,10 +470,10 @@ fn album_menu(state: &App, row: &gtk::ListBoxRow, album: &str) {
                 let popover = popover.clone();
                 glib::idle_add_local_once(move || popover.unparent());
             });
+            pass_right_clicks(&popover);
             popover.popup();
         }
     ));
-    row.add_controller(click);
 }
 
 fn new_album_row() -> gtk::ListBoxRow {

@@ -134,6 +134,17 @@ pub(super) async fn waiting(state: &App) -> usize {
     look(state, false).await.map_or(0, |found| found.cards.len())
 }
 
+pub(super) async fn exact_copies(state: &App, library: i64) -> (usize, usize) {
+    let Some(found) = look(state, false).await else { return (0, 0) };
+    let count = found
+        .cards
+        .iter()
+        .filter(|card| card.kind == "copies")
+        .flat_map(|card| card.photos.iter().filter(|photo| numa::io::catalog::library_of(photo.id) == library && !card.keep.contains(&photo.id)))
+        .count();
+    (count, found.pending)
+}
+
 pub(super) fn show(state: &App) {
     OPEN.set((None, None));
     fill(state);
@@ -141,7 +152,15 @@ pub(super) fn show(state: &App) {
 }
 
 pub(super) fn show_library(state: &App, library: i64) {
-    OPEN.set((Some(library), None));
+    show_kind_of(state, library, None);
+}
+
+pub(super) fn show_kind(state: &App, library: i64, kind: &'static str) {
+    show_kind_of(state, library, Some(kind));
+}
+
+fn show_kind_of(state: &App, library: i64, kind: Option<&'static str>) {
+    OPEN.set((Some(library), kind));
     fill(state);
     state.stack.set_visible_child_name("tidy");
 }
@@ -349,7 +368,7 @@ fn library_sets(state: &App, column: &gtk::Box, library: &Library, found: Found)
     }
     let sets = gtk::Box::new(gtk::Orientation::Vertical, 32);
     for card in shown {
-        sets.append(&set(state, Rc::new(card), twins.clone()));
+        sets.append(&set(state, Rc::new(card), twins.clone(), None));
     }
     column.append(&sets);
 }
@@ -367,13 +386,18 @@ fn going_words(card: &Card, keep: &std::collections::BTreeSet<i64>) -> Option<St
     }
 }
 
-fn set(state: &App, card: Rc<Card>, twins: Rc<HashMap<i64, Vec<(i64, PathBuf)>>>) -> gtk::Box {
+pub(super) type Settled = Rc<dyn Fn(&App)>;
+
+pub(super) fn set(state: &App, card: Rc<Card>, twins: Rc<HashMap<i64, Vec<(i64, PathBuf)>>>, settled: Option<Settled>) -> gtk::Box {
     let (_, title, _) = shared::KINDS.iter().find(|(key, ..)| *key == card.kind).copied().unwrap_or(("", "", ""));
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let label = section_header(&format!("{title} \u{b7} {}", card.photos.len()));
-    label.set_margin_top(0);
-    box_.append(&label);
-    box_.append(&body(&card.why));
+
+    if settled.is_none() {
+        let label = section_header(&format!("{title} \u{b7} {}", card.photos.len()));
+        label.set_margin_top(0);
+        box_.append(&label);
+        box_.append(&body(&card.why));
+    }
     let keep = Rc::new(RefCell::new(card.keep.iter().copied().collect::<std::collections::BTreeSet<i64>>()));
     let frames = gtk::FlowBox::new();
     frames.add_css_class("tidy-frames");
@@ -399,7 +423,7 @@ fn set(state: &App, card: Rc<Card>, twins: Rc<HashMap<i64, Vec<(i64, PathBuf)>>>
     ));
     let ids: Vec<i64> = card.photos.iter().map(|photo| photo.id).collect();
     for (at, photo) in card.photos.iter().enumerate() {
-        frames.append(&frame(state, &card, photo, at, &ids, &keep, &paint));
+        frames.append(&frame(state, &card, photo, at, (&ids, settled.is_none()), &keep, &paint));
     }
     box_.append(&frames);
     let foot = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -413,22 +437,24 @@ fn set(state: &App, card: Rc<Card>, twins: Rc<HashMap<i64, Vec<(i64, PathBuf)>>>
         #[strong] card,
         #[strong] keep,
         #[strong] twins,
+        #[strong] settled,
         #[weak] box_,
         #[weak] said,
         move |_| {
             let keep: Vec<i64> = keep.borrow().iter().copied().collect();
-            act(&state, &card, &keep, &twins, &box_, &said);
+            act(&state, &card, &keep, &twins, (&box_, &settled), &said);
         }
     ));
     all.connect_clicked(glib::clone!(
         #[strong] state,
         #[strong] card,
         #[strong] twins,
+        #[strong] settled,
         #[weak] box_,
         #[weak] said,
         move |_| {
             let keep: Vec<i64> = card.photos.iter().map(|photo| photo.id).collect();
-            act(&state, &card, &keep, &twins, &box_, &said);
+            act(&state, &card, &keep, &twins, (&box_, &settled), &said);
         }
     ));
     box_
@@ -439,14 +465,14 @@ fn frame(
     card: &Card,
     photo: &Photo,
     at: usize,
-    ids: &[i64],
+    (ids, closer): (&[i64], bool),
     keep: &Rc<RefCell<std::collections::BTreeSet<i64>>>,
     paint: &Rc<impl Fn() + 'static>,
 ) -> gtk::Box {
     let width = (FRAME as f32 * photo.aspect.unwrap_or(1.5).clamp(0.5, 2.5)) as i32;
     let picture = gtk::Picture::new();
     picture.set_content_fit(gtk::ContentFit::Cover);
-    picture.set_size_request(width, FRAME);
+    picture.set_can_shrink(true);
     let edits = state.catalog.edits_json(photo.id).ok().flatten();
     let (wanted, shown) = (picture.downgrade(), picture.downgrade());
     crate::ui::thumbnail::load_thumbnail_while(
@@ -462,8 +488,12 @@ fn frame(
             }
         },
     );
+
+    let size = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    size.set_size_request(width, FRAME);
     let over = gtk::Overlay::new();
-    over.set_child(Some(&picture));
+    over.set_child(Some(&size));
+    over.add_overlay(&picture);
     let tick = gtk::Image::from_icon_name("object-select-symbolic");
     tick.add_css_class("chosen-tick");
     tick.set_halign(gtk::Align::Start);
@@ -513,7 +543,9 @@ fn frame(
     ));
     let lifted = gtk::Overlay::new();
     lifted.set_child(Some(&pick));
-    lifted.add_overlay(&look);
+    if closer {
+        lifted.add_overlay(&look);
+    }
     let mut notes = card.notes.get(&photo.id).cloned().unwrap_or_default();
     if let (Some(stars), "bursts") = (photo.suggested, card.kind) {
         notes.push(format!("~{stars:.1} stars"));
@@ -521,8 +553,10 @@ fn frame(
     let caption = gtk::Label::new(Some(&notes.join(" \u{b7} ")));
     caption.set_visible(!notes.is_empty());
     caption.set_xalign(0.0);
-    caption.set_wrap(true);
+
+    caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
     caption.set_max_width_chars(1);
+    caption.set_tooltip_text(Some(&notes.join("\n")));
     caption.add_css_class("caption");
     let file = gtk::Label::new(photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).as_deref());
     file.set_xalign(0.0);
@@ -538,20 +572,21 @@ fn frame(
     frame
 }
 
-fn act(state: &App, card: &Card, keep: &[i64], twins: &HashMap<i64, Vec<(i64, PathBuf)>>, set: &gtk::Box, said: &gtk::Label) {
+fn act(state: &App, card: &Card, keep: &[i64], twins: &HashMap<i64, Vec<(i64, PathBuf)>>, (set, settled): (&gtk::Box, &Option<Settled>), said: &gtk::Label) {
     let going = shared::going(card, keep);
+    let settle = shared::settle_for(card, keep, |id| state.libraries.all.borrow().iter().find(|library| library.id == id).cloned());
     let mut doomed: Vec<(i64, PathBuf)> = card.photos.iter().filter(|photo| going.contains(&photo.id)).map(|photo| (photo.id, photo.path.clone())).collect();
     doomed.extend(going.iter().filter_map(|id| twins.get(id)).flatten().cloned());
     if doomed.is_empty() {
-        state.catalog.settle(&card.settle);
+        state.catalog.settle(&settle);
         state.toast("Kept; not asked again");
-        drop_set(state, set);
+        drop_set(state, set, settled);
         return;
     }
     if refused_offline(state, doomed.iter().map(|(id, _)| *id), "moving to the trash") {
         return;
     }
-    let (state, settle, set, said, count) = (state.clone(), card.settle.clone(), set.clone(), said.clone(), going.len());
+    let (state, set, said, count, settled) = (state.clone(), set.clone(), said.clone(), going.len(), settled.clone());
     glib::spawn_future_local(async move {
         let paths: Vec<PathBuf> = doomed.iter().map(|(_, path)| path.clone()).collect();
         let Ok(results) = busy(&state, "Moving them to the trash…", move || {
@@ -584,11 +619,15 @@ fn act(state: &App, card: &Card, keep: &[i64], twins: &HashMap<i64, Vec<(i64, Pa
         }
         state.catalog.settle(&settle);
         state.toast(&format!("Moved {} to Trash", places::photos(count)));
-        drop_set(&state, &set);
+        drop_set(&state, &set, &settled);
     });
 }
 
-fn drop_set(state: &App, set: &gtk::Box) {
+fn drop_set(state: &App, set: &gtk::Box, settled: &Option<Settled>) {
+    if let Some(settled) = settled {
+        settled(state);
+        return;
+    }
     let Some(sets) = set.parent().and_downcast::<gtk::Box>() else { return };
     sets.remove(set);
     if sets.first_child().is_none() {
@@ -602,7 +641,7 @@ mod tests {
 
     fn card(photos: usize, keep: &[i64]) -> Card {
         let photo = |id: i64| Photo {
-            id, path: PathBuf::from(format!("/p/{id}.raf")), mtime: 0, taken: None, rating: 0, flag: Flag::None, sharpness: None, blown: None,
+            id, path: PathBuf::from(format!("/p/{id}.raf")), mtime: 0, taken: None, rating: 0, flag: Flag::None, label: Label::None, sharpness: None, blown: None,
             best_of_burst: false, burst: None, echo: None, exposure: None, focal35: None, raw_clipped: None, raw_dark: None, eyes_closed: None,
             faces: None, face_sharpness: None, brightness: None, contrast: None, suggested: None, edited: false, aspect: None,
         };

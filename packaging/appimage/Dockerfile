@@ -61,7 +61,7 @@ RUN mkdir -p /opt/adwaita && curl -sSfL \
     | tar -xJ -C /opt/adwaita --strip-components=1
 
 RUN mkdir -p /opt/onnxruntime \
- && curl -sSfL https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-linux-x64-1.28.0.tgz -o /tmp/ort.tgz \
+ && curl -sSfL https://github.com/simmmmm/Numa/releases/download/onnxruntime-1.28.0/onnxruntime-linux-x64-1.28.0.tgz -o /tmp/ort.tgz \
  && echo "a3e1b79d7bb1bf09696ce675f49e4064e6c81f6202b8225624fff0e93f8d6407  /tmp/ort.tgz" | sha256sum -c \
  && tar -xzf /tmp/ort.tgz --strip-components=1 -C /opt/onnxruntime \
  && rm /tmp/ort.tgz

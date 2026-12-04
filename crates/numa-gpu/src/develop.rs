@@ -638,7 +638,8 @@ fn level_tables(m: &Mosaic, balance: [f32; 3], table: &mut Vec<u32>) -> [u32; 4]
             None => {
                 let start = table.len() as u32;
                 let clip = |v: f32| if v.is_sign_negative() { 0.0 } else { v };
-                table.extend((0..=u16::MAX).map(|count| ((clip(count as f32 - black) / range) * factor).to_bits()));
+
+                table.extend((0..=u16::MAX).map(|count| ((clip(count as f32 - black) * (1.0 / range)) * factor).to_bits()));
                 made.push(([black, range, factor], start));
                 start
             }

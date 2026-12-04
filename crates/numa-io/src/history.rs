@@ -119,26 +119,36 @@ pub struct History {
     pub position: usize,
 
     pub names: Vec<Option<String>>,
+
+    kept: std::cell::RefCell<Option<(Vec<EditState>, usize)>>,
 }
 
 pub const HISTORY_KEPT: usize = 100;
 
 impl History {
     pub fn new(initial: EditState) -> Self {
-        Self { states: vec![initial], position: 0, names: vec![None] }
+        Self { states: vec![initial], position: 0, names: vec![None], kept: Default::default() }
     }
 
     pub fn resumed(saved: Option<(Vec<EditState>, usize)>, now: EditState) -> Self {
         let mut history = match saved {
             Some((states, position)) if !states.is_empty() => {
                 let position = position.min(states.len() - 1);
-                Self { names: vec![None; states.len()], states, position }
+                Self { names: vec![None; states.len()], kept: Some((states.clone(), position)).into(), states, position }
             }
             _ if now != EditState::untouched() => Self::new(EditState::untouched()),
             _ => Self::new(now.clone()),
         };
         history.push(now);
         history
+    }
+
+    pub fn is_kept(&self) -> bool {
+        self.kept.borrow().as_ref().is_some_and(|(states, position)| *position == self.position && *states == self.states)
+    }
+
+    pub fn mark_kept(&self) {
+        self.kept.replace(Some((self.states.clone(), self.position)));
     }
 
     pub fn push(&mut self, state: EditState) {
@@ -527,6 +537,22 @@ mod tests {
         assert_eq!(weaker.changes_from(&added), [Change::Mask(MaskDone::SetStrength, radial_one)]);
         assert_eq!(weaker.difference_from(&added), "Set the strength of Radial");
         assert_eq!(before.difference_from(&added), "Removed a mask");
+    }
+
+    #[test]
+    fn a_history_knows_when_the_catalog_has_it() {
+        let crop = state(|d| d.set_crop([0.1, 0.1, 0.8, 0.8], 0.0));
+        let saved = vec![EditState::untouched(), crop.clone()];
+        let mut history = History::resumed(Some((saved.clone(), 1)), crop.clone());
+        assert!(history.is_kept(), "opened and left alone");
+        history.undo();
+        assert!(!history.is_kept(), "the position moved");
+        history.mark_kept();
+        assert!(history.is_kept());
+        history.states[1].crop = None;
+        assert!(!history.is_kept(), "a step changed in place");
+        assert!(!History::resumed(Some((saved, 1)), EditState::untouched()).is_kept(), "an edit from outside is a new step");
+        assert!(!History::resumed(None, crop).is_kept(), "nothing saved yet");
     }
 
     #[test]

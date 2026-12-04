@@ -307,11 +307,63 @@ pub(super) fn pin_foot(scroller: &gtk::ScrolledWindow, foot: &gtk::Box) {
     adjustment.connect_changed(rule);
 }
 
+pub(super) const GROUP_GAP: u32 = 12;
+
+pub(super) fn empty_line(label: &gtk::Label) {
+    label.set_xalign(0.0);
+    label.remove_css_class("note");
+    label.add_css_class("empty-line");
+}
+
 pub(super) fn chip_row() -> gtk::Box {
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("chip-row");
     row
+}
+
+thread_local! {
+
+    static MENUS: RefCell<Vec<(glib::WeakRef<gtk::Widget>, Rc<dyn Fn(f64, f64)>)>> = RefCell::default();
+}
+
+pub(super) fn right_click(widget: &impl IsA<gtk::Widget>, open: impl Fn(f64, f64) + 'static) {
+    let open: Rc<dyn Fn(f64, f64)> = Rc::new(open);
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let on = open.clone();
+    click.connect_pressed(move |_, _, x, y| on(x, y));
+    widget.add_controller(click);
+    MENUS.with_borrow_mut(|menus| {
+        menus.retain(|(widget, _)| widget.upgrade().is_some());
+        menus.push((widget.upcast_ref::<gtk::Widget>().downgrade(), open));
+    });
+}
+
+pub(super) fn pass_right_clicks(popover: &impl IsA<gtk::Popover>) {
+
+    popover.upcast_ref::<gtk::Popover>().connect_closed(|popover| {
+        let Some(root) = popover.root().map(|root| root.upcast::<gtk::Widget>()) else { return };
+        let Some(native) = root.native() else { return };
+        let Some(surface) = native.surface() else { return };
+        let Some(pointer) = root.display().default_seat().and_then(|seat| seat.pointer()) else { return };
+        let Some((x, y, held)) = surface.device_position(&pointer) else { return };
+        if !held.contains(gtk::gdk::ModifierType::BUTTON3_MASK) {
+            return;
+        }
+        let (dx, dy) = native.surface_transform();
+        let at = gtk::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+        let mut under = root.pick(at.x() as f64, at.y() as f64, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = under {
+            let open = MENUS.with_borrow(|menus| menus.iter().find(|(kept, _)| kept.upgrade().as_ref() == Some(&widget)).map(|(_, open)| open.clone()));
+            if let Some(open) = open {
+                let Some(point) = root.compute_point(&widget, &at) else { return };
+                glib::idle_add_local_once(move || open(point.x() as f64, point.y() as f64));
+                return;
+            }
+            under = widget.parent();
+        }
+    });
 }
 
 thread_local! {

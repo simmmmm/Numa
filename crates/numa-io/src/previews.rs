@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use half::slice::HalfFloatSliceExt;
-use numa_core::color::CameraProfile;
+use numa_core::color::{CameraProfile, Calibration, SecondCalibration};
 use numa_core::image::LinearImage;
 
 use crate::catalog::LIBRARY_DIR;
@@ -181,9 +181,19 @@ fn write(place: &Place, proxy: &LinearImage, full: (u32, u32)) {
     let floats = |bytes: &mut Vec<u8>, values: &[f32]| values.iter().for_each(|value| bytes.extend_from_slice(&value.to_le_bytes()));
     match proxy.profile {
         Some(profile) => {
-            bytes.push(1);
+            let kind = if profile.second.is_some() { 2 } else { 1 };
+            bytes.push(kind + if profile.calibration.is_some() { CALIBRATED } else { 0 });
             floats(&mut bytes, &profile.as_shot);
             profile.xyz_to_cam.iter().chain(&profile.cam_to_srgb).for_each(|row| floats(&mut bytes, row));
+            if let Some(second) = profile.second {
+                floats(&mut bytes, &second.kelvin);
+                second.xyz_to_cam.iter().for_each(|row| floats(&mut bytes, row));
+            }
+            if let Some(calibration) = profile.calibration {
+                calibration.camera.iter().flatten().for_each(|row| floats(&mut bytes, row));
+                bytes.push(calibration.forward.is_some() as u8);
+                calibration.forward.iter().flatten().flatten().for_each(|row| floats(&mut bytes, row));
+            }
         }
         None => bytes.push(0),
     }
@@ -216,14 +226,34 @@ fn parse(bytes: &[u8], path: &Path) -> Option<(LinearImage, (u32, u32))> {
         return None;
     }
     let (width, height, full_width, full_height) = (read.word()?, read.word()?, read.word()?, read.word()?);
-    let profile = match read.take(1)?[0] {
-        1 => Some(CameraProfile {
+
+    let kind = read.take(1)?[0];
+    let calibrated = kind & CALIBRATED != 0;
+    let mut profile = match kind & !CALIBRATED {
+        kind @ (1 | 2) => Some(CameraProfile {
             as_shot: read.three()?,
             xyz_to_cam: [read.three()?, read.three()?, read.three()?],
             cam_to_srgb: [read.three()?, read.three()?, read.three()?],
+            second: match kind {
+                2 => Some(SecondCalibration {
+                    kelvin: [read.float()?, read.float()?],
+                    xyz_to_cam: [read.three()?, read.three()?, read.three()?],
+                }),
+                _ => None,
+            },
+            calibration: None,
         }),
         _ => None,
     };
+    if let Some(profile) = profile.as_mut().filter(|_| calibrated) {
+        let matrix = |read: &mut Cursor| Some([read.three()?, read.three()?, read.three()?]);
+        let camera = [matrix(&mut read)?, matrix(&mut read)?];
+        let forward = match read.take(1)?[0] {
+            0 => None,
+            _ => Some([matrix(&mut read)?, matrix(&mut read)?]),
+        };
+        profile.calibration = Some(Calibration { camera, forward });
+    }
     let clip = Some(read.float()?).filter(|clip| !clip.is_nan());
     let film = read.word()? as usize;
     let film_mode = Some(String::from_utf8(read.take(film)?.to_vec()).ok()?).filter(|film| !film.is_empty());
@@ -240,6 +270,8 @@ fn parse(bytes: &[u8], path: &Path) -> Option<(LinearImage, (u32, u32))> {
     image.profile = profile;
     Some((image, (full_width, full_height)))
 }
+
+const CALIBRATED: u8 = 4;
 
 struct Cursor<'a>(&'a [u8]);
 
@@ -307,7 +339,7 @@ mod tests {
     fn a_kept_proxy_reads_back() {
         let dir = std::env::temp_dir().join(format!("numa-previews-{}", std::process::id()));
         let place = Place { file: dir.join("test.proxy"), dir: dir.clone() };
-        let profile = CameraProfile { as_shot: [2.0, 1.0, 1.5], xyz_to_cam: [[0.5, 0.1, 0.0]; 3], cam_to_srgb: [[1.2, -0.1, -0.1]; 3] };
+        let profile = CameraProfile { as_shot: [2.0, 1.0, 1.5], xyz_to_cam: [[0.5, 0.1, 0.0]; 3], cam_to_srgb: [[1.2, -0.1, -0.1]; 3], second: Some(SecondCalibration { xyz_to_cam: [[0.6, 0.2, 0.1]; 3], kelvin: [6504.0, 2856.0] }), calibration: Some(Calibration { camera: [[[0.9, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.5]]; 2], forward: Some([[[0.6, 0.2, 0.1]; 3], [[0.5, 0.3, 0.2]; 3]]) }) };
         let data: Vec<f32> = (0..6 * 4 * 3).map(|at| at as f32 / 50.0).collect();
         let proxy = LinearImage::new(6, 4, data.clone()).with_profile(profile).with_clip(2.25).with_film_mode(Some("Velvia".into()));
         write(&place, &proxy, (600, 400));

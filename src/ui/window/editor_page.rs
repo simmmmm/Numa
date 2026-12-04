@@ -333,7 +333,7 @@ pub(super) fn refresh_crumbs(state: &App) {
         Some(Source::Photo { path, .. }) => {
             path.file_name().map(|name| name.to_string_lossy().into_owned())
         }
-        Some(Source::Bracket { paths }) => Some(format!("Merge of {} frames", paths.len())),
+        Some(Source::Bracket { paths, .. }) => Some(format!("Merge of {} frames", paths.len())),
         None => None,
     };
     state.editor_page.photo_crumb.set_label(name.as_deref().unwrap_or("\u{2014}"));
@@ -467,11 +467,12 @@ fn fill_photo_menu(state: &App) {
     edit.append(Some("How It Was Made"), Some("editor.how-made"));
     state.editor_page.photo_menu.insert_section(0, None, &edit);
 
-    state.editor_page.photo_menu.insert_section(1, Some("Copy"), &copy_menu());
+    state.editor_page.photo_menu.insert_section(1, None, &menu_marks::copy_section());
 }
 
 fn build_info_panel(state: &App) -> gtk::Revealer {
     let facts = page_column();
+    facts.add_css_class("info-page");
     facts.append(&section_header("This photograph"));
     facts.append(&build_info(state));
 

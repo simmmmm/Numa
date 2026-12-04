@@ -23,8 +23,14 @@ done in the crates under `crates/`.
 f32 RGB in the camera's own colour space, with the camera profile attached.
 
 1. **Decode.** rawler reads the mosaic and the metadata.
+   Hot, stuck and dead photosites are then replaced by the median of their
+   own colour (`raw/photosites.rs`): a single site far above or below every
+   neighbour, whose touching neighbours stay quiet. Everything after this,
+   the card included, reads the repaired mosaic.
 2. **Scale.** Black level is subtracted and the values divided by the white
-   level, giving 0..1.
+   level less the black, giving 0..1. A DNG's OpcodeList1 is applied before
+   this step and its OpcodeList2 after it, with rawler's opcode code. A
+   white level at or below black falls back to the full range of the bits.
 3. **Demosaic.**
    - Bayer: RCD (`raw/rcd.rs`). The mosaic is multiplied by the as-shot white
      balance first and divided again afterwards, so the rest of the pipeline
@@ -33,14 +39,23 @@ f32 RGB in the camera's own colour space, with the camera profile attached.
      step.
    - Anything else (four-colour sensors, linear DNG, monochrome sensors):
      rawler's own develop.
+
+   A DNG's OpcodeList3 is applied to the demosaicked frame. A DNG with
+   opcodes is developed on the processor, not on the graphics card or from
+   the mosaic for the proxy.
 4. **Exposure.** A baseline lift, then the frame is scaled so that its median
-   lands where the camera's embedded JPEG puts its median. This sets the
-   starting exposure only.
+   lands where the camera's embedded JPEG puts its median. Without such a
+   JPEG, a DNG's BaselineExposure (plus BaselineExposureOffset) is used. This
+   sets the starting exposure only.
 5. **Lens.** Vignetting, distortion and lateral chromatic aberration are
    corrected from a table. For Fujifilm the table is the one the camera writes
    into the RAF; for other cameras it is sampled from the LensFun database,
    matched by camera and lens. The correction code is the same for both
-   sources (`numa-core/src/lens.rs`, `numa-io/src/lensfun.rs`).
+   sources (`numa-core/src/lens.rs`, `numa-io/src/lensfun.rs`). What a DNG's
+   opcodes already correct (a GainMap or FixVignetteRadial for vignetting, a
+   warp for distortion and colour fringes) is left out of the table.
+   A linear DNG gets no lens correction: whatever demosaicked it also
+   corrected the lens, or left opcodes for it.
 6. **Orientation** from the EXIF tag.
 
 The editor does not wait for all of this. Its proxy is averaged straight from
@@ -64,14 +79,18 @@ differs (a proxy or the full frame).
 
 ```
 LinearImage (scene-linear, camera RGB)
-  ├─ colour       white balance in camera space, the camera matrix or a DCP profile
+  ├─ colour       white balance in camera space, the camera matrix (two blended by
+  │              the white, when the camera has two; a DNG's CameraCalibration,
+  │              AnalogBalance and ForwardMatrix with them) or a DCP profile
+  │              colours past sRGB compressed toward neutral (ACES RGC)
   ├─ geometry     quarter turns, crop, straighten, perspective
   └─ pixels       heal and clone, face retouching
                   noise reduction, sharpening
                   exposure, contrast, tone regions, vibrance, saturation
                   colour mixer
                   local tone mapping (HDR, clarity, texture)
-                  masks: the same stack, blended in per mask
+                  masks: the same stack, blended in per mask;
+                    a mask can pixelate or blur what it covers
                   colour grading
                   tone curve (the camera's look or AgX), your curves
                   output colour space, 8 or 16 bits

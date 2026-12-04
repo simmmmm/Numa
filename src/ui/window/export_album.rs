@@ -135,17 +135,7 @@ impl Group {
             if !failures.is_empty() {
                 said.push_str(&format!(", {} failed", failures.len()));
             }
-            let toast = adw::Toast::new(&glib::markup_escape_text(&said));
-            toast.set_button_label(Some("Show in Files"));
-            let window = state.stack.root().and_downcast::<gtk::Window>();
-            toast.connect_button_clicked(move |_| {
-                gtk::FileLauncher::new(Some(&gio::File::for_path(&root))).launch(window.as_ref(), None::<&gio::Cancellable>, |result| {
-                    if let Err(err) = result {
-                        log::warn!("could not open the album's folder: {err}");
-                    }
-                });
-            });
-            state.toasts.add_toast(toast);
+            exporting::show_in_files(state, &said, &root);
         });
     }
 }

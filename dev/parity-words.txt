@@ -59,3 +59,30 @@ Write what you remember
 [what's new]
 Read More
 Continue
+
+[colour labels and info]
+Colour Label
+Title
+Keywords
+Copyright
+Location
+Comma between keywords, | between levels
+
+[a trip with no friction]
+Make a Trip from These…
+Make a Trip…
+Make Trip
+Name of the trip
+Reading where these were taken…
+These photographs have no location, so each chapter is a run of days. Rename them as you like.
+Trip made
+Trip removed
+Add Photos…
+Taken that day
+Taken on these days
+Taken during the trip
+Select None
+Nothing Else from These Days
+Photographs from other days come in with Add to Album.
+Drag photos here, or use Add Photos…
+Taken on its days

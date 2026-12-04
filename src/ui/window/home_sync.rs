@@ -98,7 +98,7 @@ pub(super) fn linked(state: &App, library: i64) -> Option<Link> {
 }
 
 pub(super) fn is_linked(state: &App, library: i64) -> bool {
-    state.catalog.library_setting(library, sync::LINK).is_some()
+    state.catalog.has_library_setting(library, sync::LINK)
 }
 
 pub(super) fn is_home(state: &App, library: i64) -> bool {
@@ -917,6 +917,7 @@ fn local_photos(state: &App, library: &Library) -> Vec<(i64, Local)> {
     let mut albums = state.catalog.albums_of(&ids).unwrap_or_default();
     let changed = state.catalog.changed_times(library.id).unwrap_or_default();
     let mut captions = state.catalog.captions(library.id).unwrap_or_default();
+    let mut infos = state.catalog.infos(library.id).unwrap_or_default();
     photos
         .into_iter()
         .map(|photo| {
@@ -924,6 +925,7 @@ fn local_photos(state: &App, library: &Library) -> Vec<(i64, Local)> {
 
             let edits = state.catalog.own_edits_json(photo.id).ok().flatten();
             let (caption, caption_changed) = captions.remove(&photo.id).unwrap_or_default();
+            let (info, info_changed) = infos.remove(&photo.id).unwrap_or_default();
             let local = Local {
                 path,
                 edits,
@@ -933,6 +935,9 @@ fn local_photos(state: &App, library: &Library) -> Vec<(i64, Local)> {
                 changed: changed.get(&photo.id).copied().unwrap_or(0),
                 caption,
                 caption_changed,
+                label: photo.label.name().to_string(),
+                info,
+                info_changed,
             };
             (photo.id, local)
         })
@@ -1236,11 +1241,18 @@ async fn one(ctx: &Ctx<'_>, link: &mut Link, here: &HashMap<String, (i64, Local)
                 Err(failure) => return Err(failure),
             }
         }
-        Step::Both { path, id, theirs, down, up, albums, caption } => {
+        Step::Both { path, id, theirs, down, up, albums, caption, info } => {
             let Some((photo, ours)) = here.get(&path) else { return Ok(()) };
             let kept = link.photos.get(&path).cloned();
             let theirs_albums = theirs.as_ref().and_then(|theirs| theirs.albums.clone()).or_else(|| kept.as_ref().and_then(|kept| kept.albums.clone())).unwrap_or_default();
-            let sides = Sides { theirs: theirs.as_ref(), kept: kept.as_ref(), albums: albums.as_deref(), theirs_albums: &theirs_albums, caption: caption.as_deref() };
+            let sides = Sides {
+                theirs: theirs.as_ref(),
+                kept: kept.as_ref(),
+                albums: albums.as_deref(),
+                theirs_albums: &theirs_albums,
+                caption: caption.as_deref(),
+                info: info.as_ref(),
+            };
             let now = both(ctx, (*photo, ours), &id, sides, (down, up)).await?;
             done.changed += (down.any() && now.updated > 0) as usize;
             done.went += up.any() as usize;
@@ -1368,6 +1380,7 @@ fn arrive(state: &App, library: &Library, link: &mut Link, arrived: &[Remote], d
                 albums: theirs.albums.clone(),
 
                 caption: theirs.kept().caption,
+                info: theirs.kept().info,
             };
             theirs.edited.then_some(down)
         })
@@ -1450,6 +1463,8 @@ struct Sides<'a> {
     albums: Option<&'a [String]>,
     theirs_albums: &'a [String],
     caption: Option<&'a str>,
+
+    info: Option<&'a numa_io::catalog::Info>,
 }
 
 async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Sides<'_>, (down, up): (sync::Parts, sync::Parts)) -> Result<Kept, Failure> {
@@ -1458,6 +1473,7 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
     let mut now = ours.clone();
     let mut at = sides.theirs.map_or(0, |theirs| theirs.updated);
     let mut up_edits = up.edits;
+    let mut unagreed_label = false;
     if let (true, Some(theirs)) = (down.edits, sides.theirs) {
         let (stack, given) = sync::edits(&curl(sync::get_edits(&account.address, &theirs.id), account.header(), running).await)?;
         at = at.max(given);
@@ -1487,6 +1503,14 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
         state.catalog.set_ratings(&[photo], rating).map_err(Failure::Said)?;
         state.catalog.set_flags(&[photo], flag).map_err(Failure::Said)?;
         (now.rating, now.flag) = (rating, sync::flag_name(flag).to_string());
+
+        match sync::label_down(sides.kept, ours, theirs) {
+            Some(label) => {
+                state.catalog.set_labels(&[photo], label).map_err(Failure::Said)?;
+                now.label = label.name().to_string();
+            }
+            None => unagreed_label = theirs.label.is_some(),
+        }
     }
     if let (true, Some(albums)) = (down.albums, sides.albums) {
         albums_here(state, photo, &ours.albums, albums)?;
@@ -1494,6 +1518,9 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
     }
     if let (true, Some(caption)) = (down.caption, sides.caption) {
         state.catalog.set_caption(photo, caption).map_err(Failure::Said)?;
+    }
+    if let (true, Some(info)) = (down.info, sides.info) {
+        state.catalog.set_info(photo, info).map_err(Failure::Said)?;
     }
     if up_edits {
         let stack = ctx.folder.join("edits.json");
@@ -1506,7 +1533,12 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
         }
     }
     if up.marks {
-        at = at.max(sync::updated(&curl(sync::put_marks(&account.address, id, ours.rating, &ours.flag), account.header(), running).await)?);
+        let label = sync::label_up(sides.kept, &now, sides.theirs);
+        if label != now.label() {
+            state.catalog.set_labels(&[photo], Label::from_name(&label)).map_err(Failure::Said)?;
+            now.label = label.clone();
+        }
+        at = at.max(sync::updated(&curl(sync::put_marks(&account.address, id, ours.rating, &ours.flag, &label), account.header(), running).await)?);
     }
     if let (true, Some(albums)) = (up.albums, sides.albums) {
         at = at.max(albums_there(ctx, id, sides.theirs_albums, albums).await?);
@@ -1519,9 +1551,21 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
             None => agreed = None,
         }
     }
+
+    let mut agreed_info = sides.info.cloned();
+    if let (true, Some(info)) = (up.info, sides.info) {
+        match sync::caption_put(&curl(sync::put_info(&account.address, id, info), account.header(), running).await)? {
+            Some(updated) => at = at.max(updated),
+            None => agreed_info = None,
+        }
+    }
     let mut kept = now.kept(id, at);
     kept.albums = sides.albums.map(<[String]>::to_vec).or_else(|| sides.kept.and_then(|kept| kept.albums.clone()));
     kept.caption = agreed.map(str::to_string).or_else(|| sides.kept.and_then(|kept| kept.caption.clone()));
+    kept.info = agreed_info.or_else(|| sides.kept.and_then(|kept| kept.info.clone()));
+
+    let home_labels = sides.theirs.is_some_and(|theirs| theirs.label.is_some()) || sides.kept.is_some_and(|kept| kept.label.is_some());
+    kept.label = (home_labels && !unagreed_label).then(|| now.label.clone());
     Ok(kept)
 }
 
@@ -1616,8 +1660,10 @@ async fn send(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), library: &str) -> Res
     let sent = api::sent(&curl(api::send_into(&account.address, &file, &sha256, library, &dir), account.header(), running).await)?;
 
     let caption = Some(ours.caption.as_str()).filter(|caption| !caption.is_empty());
-    let up = sync::Parts { edits: ours.edits.is_some(), marks: ours.rating != 0 || ours.flag != "none", albums: !ours.albums.is_empty(), caption: caption.is_some() };
-    let sides = Sides { theirs: None, kept: None, albums: Some(&ours.albums), theirs_albums: &[], caption };
+    let info = Some(&ours.info).filter(|info| !info.is_empty());
+    let marks = ours.rating != 0 || ours.flag != "none" || ours.label() != "none";
+    let up = sync::Parts { edits: ours.edits.is_some(), marks, albums: !ours.albums.is_empty(), caption: caption.is_some(), info: info.is_some() };
+    let sides = Sides { theirs: None, kept: None, albums: Some(&ours.albums), theirs_albums: &[], caption, info };
     both(ctx, (photo, ours), &sent.id, sides, (sync::Parts::default(), up)).await
 }
 

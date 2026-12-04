@@ -136,9 +136,43 @@ fn show_rows(running: Option<Pass>, stopping: bool) {
 
 fn say_under(pass: Pass, text: Option<&str>) {
     if let Some(row) = row_of(pass) {
+        row.note.add_css_class("problem");
         row.note.set_label(text.unwrap_or_default());
         row.note.set_visible(text.is_some());
     }
+}
+
+fn say_power(pass: Pass) {
+    let text = crate::ui::power::pass_note();
+    if let Some(row) = row_of(pass) {
+        row.note.remove_css_class("problem");
+        row.note.set_label(text.unwrap_or_default());
+        row.note.set_visible(text.is_some());
+    }
+}
+
+fn about_button(pass: Pass) -> gtk::MenuButton {
+    let text = gtk::Label::new(Some(numa::core::panel::PASS_ABOUT));
+    text.set_wrap(true);
+    text.set_max_width_chars(28);
+    text.set_xalign(0.0);
+    text.set_margin_top(8);
+    text.set_margin_bottom(8);
+    text.set_margin_start(8);
+    text.set_margin_end(8);
+    let popover = gtk::Popover::new();
+    popover.set_child(Some(&text));
+    let button = gtk::MenuButton::new();
+    button.set_icon_name("help-about-symbolic");
+    button.add_css_class("flat");
+    button.add_css_class("circular");
+    button.add_css_class("pass-about");
+    button.set_valign(gtk::Align::Center);
+    button.set_popover(Some(&popover));
+    let tip = format!("About {}", pass.name());
+    button.set_tooltip_text(Some(&tip));
+    button.update_property(&[gtk::accessible::Property::Label(&tip)]);
+    button
 }
 
 fn controls(pass: Pass) -> Option<(gtk::Switch, gtk::Scale)> {
@@ -154,8 +188,10 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
         header.add_css_class("pass-row");
         let title = gtk::Label::new(Some(pass.name()));
         title.set_xalign(0.0);
-        title.set_hexpand(true);
         title.add_css_class("slider-name");
+        let about = about_button(pass);
+        about.set_hexpand(true);
+        about.set_halign(gtk::Align::Start);
         let room = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         room.set_size_request(80, -1);
         let spinner = gtk::Spinner::new();
@@ -189,6 +225,7 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
         switch.connect_active_notify(move |_| show_rows(STOP.with_borrow(|stop| stop.as_ref().map(|(pass, _)| *pass)), false));
         header.set_tooltip_text(Some(pass.about()));
         header.append(&title);
+        header.append(&about);
         header.append(&room);
         header.append(&button);
         column.append(&header);
@@ -352,6 +389,7 @@ fn run(state: &App, path: PathBuf, pass: Pass, on_denoised: bool) {
             if cancel.stopped() {
                 stop.store(true, Ordering::Relaxed);
             }
+            say_power(pass);
             let (done, total) = (done.load(Ordering::Relaxed), total.load(Ordering::Relaxed));
             if let (true, Some(word)) = (total > 0 && done > 0, &word) {
                 let left = started.elapsed().as_secs_f64() / done as f64 * (total - done) as f64;
@@ -398,6 +436,7 @@ fn run(state: &App, path: PathBuf, pass: Pass, on_denoised: bool) {
             Err(err) => (Err(err), None),
         };
         ticker.remove();
+        say_under(pass, None);
         RUNNING.set(false);
         STOP.with_borrow_mut(|stop| *stop = None);
         show_rows(None, false);

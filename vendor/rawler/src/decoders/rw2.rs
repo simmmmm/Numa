@@ -36,10 +36,17 @@ use self::v8decompressor::decode_panasonic_v8;
 
 use super::BlackLevel;
 use super::Camera;
+use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
+use super::Orientation;
 use super::RawDecodeParams;
 use super::RawMetadata;
+use super::WellKnownIFD;
+use super::image_bytes;
+use super::makernotes::{MakernoteSection, VirtualMakernotes};
+use super::tiff_ifd;
+use std::sync::Arc;
 
 pub(crate) mod v4decompressor;
 pub(crate) mod v5decompressor;
@@ -53,7 +60,7 @@ pub struct Rw2Decoder<'a> {
   rawloader: &'a RawLoader,
   tiff: GenericTiffReader,
   camera_ifd: Option<IFD>,
-  camera: Camera,
+  camera: CameraLookup,
 }
 
 impl<'a> Rw2Decoder<'a> {
@@ -65,7 +72,7 @@ impl<'a> Rw2Decoder<'a> {
       } else {
         tiff
           .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
-          .ok_or_else(|| RawlerError::DecoderFailed(format!("Failed to find a IFD with StripOffsets tag")))?
+          .ok_or_else(|| decoder_error!("Failed to find a IFD with StripOffsets tag"))?
       }
     };
 
@@ -73,7 +80,8 @@ impl<'a> Rw2Decoder<'a> {
     let height = fetch_tiff_tag!(raw, TiffCommonTag::PanaLength).force_usize(0);
 
     let mode = {
-      let ratio = width * 100 / height;
+      // A height of 0 has no ratio, the size check of raw_image() rejects it
+      let ratio = width.saturating_mul(100).checked_div(height).unwrap_or(0);
       if ratio < 125 {
         "1:1"
       } else if ratio < 145 {
@@ -84,14 +92,10 @@ impl<'a> Rw2Decoder<'a> {
         "16:9"
       }
     };
-    let camera = rawloader.check_supported_with_mode(tiff.root_ifd(), mode)?;
+    let camera = rawloader.lookup_camera_with_mode(tiff.root_ifd(), mode)?;
 
     let camera_ifd = if let Some(ifd) = tiff.get_entry(PanasonicTag::CameraIFD) {
-      let buf = ifd.get_data();
-      match IFD::new_root(&mut std::io::Cursor::new(buf), 0) {
-        Ok(ifd) => Some(ifd),
-        Err(_) => None,
-      }
+      ifd.get_data().ok().and_then(|buf| IFD::new_root(&mut std::io::Cursor::new(buf), 0).ok())
     } else {
       None
     };
@@ -107,23 +111,12 @@ impl<'a> Rw2Decoder<'a> {
 
 impl<'a> Decoder for Rw2Decoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    let camera = self.camera.supported()?;
     let width;
     let height;
 
-    let (raw, split) = {
-      let data = self.tiff.find_ifds_with_tag(TiffCommonTag::PanaOffsets);
-      if !data.is_empty() {
-        (data[0], true)
-      } else {
-        (
-          self
-            .tiff
-            .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
-            .ok_or_else(|| RawlerError::DecoderFailed(format!("Failed to find a IFD with StripOffsets tag")))?,
-          false,
-        )
-      }
-    };
+    let raw = self.get_raw_ifd()?;
+    let split = raw.has_entry(TiffCommonTag::PanaOffsets);
 
     let compression = raw.get_entry(PanasonicTag::Compression).map(|entry| entry.force_u16(0)).unwrap_or_default(); // TODO BUG
     //let compression = fetch_tiff_tag!(raw, PanasonicTag::Compression).force_u16(0);
@@ -134,32 +127,33 @@ impl<'a> Decoder for Rw2Decoder<'a> {
     let multishot = raw.get_entry(PanasonicTag::Multishot).map(|entry| entry.force_u32(0) == 65536).unwrap_or(false);
 
     let image = {
-      let data = self.tiff.find_ifds_with_tag(TiffCommonTag::PanaOffsets);
-      if !data.is_empty() {
-        let raw = data[0];
+      if split {
         width = fetch_tiff_tag!(raw, TiffCommonTag::PanaWidth).force_usize(0);
         height = fetch_tiff_tag!(raw, TiffCommonTag::PanaLength).force_usize(0);
+        image_bytes("RW2", width, height, 16)?;
         let offset = fetch_tiff_tag!(raw, TiffCommonTag::PanaOffsets).force_usize(0);
         //let size = fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts).force_usize(0);
         log::debug!("PanaOffset: {}", offset);
-        let src = file.subview_until_eof_padded_or_dummy(offset as u64, dummy)?; // TODO add size and check all samples
-        Rw2Decoder::decode_panasonic(file, &src, width, height, split, raw_format, bps, self.tiff.root_ifd(), dummy)?
+        if raw_format == 8 {
+          // V8 reads its strips from the file by itself, so skip the copy of src
+          decode_panasonic_v8(file, width, height, bps, self.tiff.root_ifd(), dummy)?
+        } else {
+          let src = file.subview_until_eof_padded_or_dummy(offset as u64, dummy)?; // TODO add size and check all samples
+          Rw2Decoder::decode_panasonic(file, &src, width, height, split, raw_format, bps, self.tiff.root_ifd(), dummy)?
+        }
       } else {
-        let raw = self
-          .tiff
-          .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
-          .ok_or_else(|| RawlerError::DecoderFailed(format!("Failed to find a IFD with StripOffsets tag")))?;
         width = fetch_tiff_tag!(raw, TiffCommonTag::PanaWidth).force_usize(0);
         height = fetch_tiff_tag!(raw, TiffCommonTag::PanaLength).force_usize(0);
+        image_bytes("RW2", width, height, 16)?;
         let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);
         //let size = fetch_tiff_tag!(raw, TiffCommonTag::StripByteCounts).force_usize(0);
         log::debug!("StripOffset: {}", offset);
         let src = file.subview_until_eof_padded_or_dummy(offset as u64, dummy)?; // TODO add size and check all samples
 
         if src.len() >= width * height * 2 {
-          decompress_12le_unpacked_left_aligned(&src, width, height, dummy)?
+          decompress_12le_unpacked_left_aligned(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
         } else if src.len() >= width * height * 3 / 2 {
-          decompress_12le_wcontrol(&src, width, height, dummy)?
+          decompress_12le_wcontrol(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
         } else {
           Rw2Decoder::decode_panasonic(file, &src, width, height, split, raw_format, bps, self.tiff.root_ifd(), dummy)?
         }
@@ -177,13 +171,20 @@ impl<'a> Decoder for Rw2Decoder<'a> {
     );
 
     let cpp = 1;
-    let blacklevel = self.get_blacklevel()?;
-    let mut camera = self.camera.clone();
+    let blacklevel = self.get_blacklevel(camera)?;
+    let mut camera = camera.clone();
     if let Some(cfa) = self.get_cfa()? {
       camera.cfa = cfa;
     }
     let photometric = RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&camera));
     let mut img = RawImage::new(camera, image, cpp, normalize_wb(self.get_wb()?), photometric, blacklevel, None, dummy);
+    img.orientation = Orientation::from_tiff(self.tiff.root_ifd());
+
+    // The white level of a camera belongs to its highest bit depth, it can't be
+    // above the range of the bit depth of this file
+    if let Some(max_value) = 1_u32.checked_shl(bps).map(|range| range - 1).filter(|max_value| *max_value > 0) {
+      img.whitelevel.0.iter_mut().for_each(|white| *white = (*white).min(max_value));
+    }
 
     if let Some(area) = self.get_active_area()? {
       img.active_area = Some(area);
@@ -195,14 +196,17 @@ impl<'a> Decoder for Rw2Decoder<'a> {
     Ok(img)
   }
 
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
+  }
+
   fn preview_image(&self, _file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
     if params.image_index != 0 {
       return Ok(None);
     }
     if let Some(data) = self.tiff.get_entry(PanasonicTag::JpegData) {
-      let buf = data.get_data();
-      let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg)
-        .map_err(|e| RawlerError::DecoderFailed(format!("Unable to load jpeg preview: {:?}", e)))?;
+      let buf = data.get_data()?;
+      let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg).map_err(|e| decoder_error!("Unable to load jpeg preview: {:?}", e))?;
       return Ok(Some(img));
     }
     Ok(None)
@@ -220,8 +224,24 @@ impl<'a> Decoder for Rw2Decoder<'a> {
         exif.iso_speed_ratings = Some(iso.force_u16(0));
       }
     }
-    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
+    let mdata = RawMetadata::new_with_lens(self.camera.metadata(), exif, self.get_lens_description()?.cloned());
     Ok(mdata)
+  }
+
+  fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
+    Ok(match wk_ifd {
+      WellKnownIFD::Root | WellKnownIFD::Exif | WellKnownIFD::ExifGps => tiff_ifd(self.tiff.root_ifd(), wk_ifd),
+      WellKnownIFD::Raw => Some(Arc::new(self.get_raw_ifd()?.clone())),
+      WellKnownIFD::VirtualMakernotes => {
+        let mut container = VirtualMakernotes::new(self.format_hint());
+        container.add_exif_makernote(self.tiff.find_first_ifd_with_tag(ExifTag::MakerNotes), None);
+        if let Some(data) = self.tiff.get_entry(PanasonicTag::CameraIFD).and_then(|entry| entry.value.get_data().ok()) {
+          container.add_blob(MakernoteSection::PanasonicCameraIFD, data.to_vec(), self.camera_ifd.clone());
+        }
+        container.build().map(Arc::new)
+      }
+      _ => None,
+    })
   }
 
   fn format_hint(&self) -> FormatHint {
@@ -230,6 +250,15 @@ impl<'a> Decoder for Rw2Decoder<'a> {
 }
 
 impl<'a> Rw2Decoder<'a> {
+  /// The IFD with the raw image data, the one with PanaOffsets or else the one with StripOffsets
+  fn get_raw_ifd(&self) -> Result<&IFD> {
+    self
+      .tiff
+      .find_first_ifd_with_tag(TiffCommonTag::PanaOffsets)
+      .or_else(|| self.tiff.find_first_ifd_with_tag(TiffCommonTag::StripOffsets))
+      .ok_or_else(|| decoder_error!("Failed to find a IFD with StripOffsets tag"))
+  }
+
   fn get_wb(&self) -> Result<[f32; 4]> {
     if self.tiff.has_entry(PanasonicTag::PanaWBsR) && self.tiff.has_entry(PanasonicTag::PanaWBsB) {
       let r = fetch_tiff_tag!(self.tiff, PanasonicTag::PanaWBsR).force_u32(0) as f32;
@@ -241,7 +270,7 @@ impl<'a> Rw2Decoder<'a> {
       let b = fetch_tiff_tag!(self.tiff, PanasonicTag::PanaWBs2B).force_u32(0) as f32;
       Ok([r, g, g, b])
     } else {
-      Err(RawlerError::DecoderFailed("RW2: Couldn't find WB".to_string()))
+      Err(RawlerError::decoder_failed("RW2: Couldn't find WB".to_string()))
     }
   }
 
@@ -253,14 +282,14 @@ impl<'a> Rw2Decoder<'a> {
         2 => CFA::new("GRBG"),
         3 => CFA::new("GBRG"),
         4 => CFA::new("BGGR"),
-        _ => return Err(format!("RW2: Unknown CFA pattern: {}", pattern).into()),
+        _ => return Err(decoder_error!("RW2: Unknown CFA pattern: {}", pattern)),
       }))
     } else {
       Ok(None)
     }
   }
 
-  fn get_blacklevel(&self) -> Result<Option<BlackLevel>> {
+  fn get_blacklevel(&self, camera: &Camera) -> Result<Option<BlackLevel>> {
     // A +15 offset is required if the PanasonicTag::RawDataOffset tag is not present, or if the version is <=4.
     let raw_format = self.tiff.get_entry(PanasonicTag::RawFormat).map(|e| e.force_u16(0)).unwrap_or(0);
     let offset = if !self.tiff.has_entry(PanasonicTag::RawDataOffset) || raw_format <= 4 {
@@ -273,12 +302,8 @@ impl<'a> Rw2Decoder<'a> {
       let r = fetch_tiff_tag!(self.tiff, PanasonicTag::BlackLevelRed).force_u16(0);
       let g = fetch_tiff_tag!(self.tiff, PanasonicTag::BlackLevelGreen).force_u16(0);
       let b = fetch_tiff_tag!(self.tiff, PanasonicTag::BlackLevelBlue).force_u16(0);
-      Ok(Some(BlackLevel::new(
-        &[r + offset, g + offset, g + offset, b + offset],
-        self.camera.cfa.width,
-        self.camera.cfa.height,
-        1,
-      )))
+      let [r, g, b] = [r, g, b].map(|level| level.saturating_add(offset));
+      Ok(Some(BlackLevel::new(&[r, g, g, b], camera.cfa.width, camera.cfa.height, 1)))
     } else {
       Ok(None)
     }
@@ -301,7 +326,7 @@ impl<'a> Rw2Decoder<'a> {
           );
           log::debug!("RW2 lens composite ID: {}", composite_id);
           let resolver = LensResolver::new()
-            .with_camera(&self.camera)
+            .with_camera(self.camera.metadata())
             .with_olympus_id(Some(composite_id))
             .with_focal_len(self.get_focal_len()?)
             .with_mounts(&[MFT_MOUNT.into()]);
@@ -333,10 +358,7 @@ impl<'a> Rw2Decoder<'a> {
       let crop_top = fetch_tiff_tag!(self.tiff, PanasonicTag::CropTop).force_usize(0);
       let crop_right = fetch_tiff_tag!(self.tiff, PanasonicTag::CropRight).force_usize(0);
       let crop_bottom = fetch_tiff_tag!(self.tiff, PanasonicTag::CropBottom).force_usize(0);
-      Ok(Some(Rect::new(
-        Point::new(crop_left, crop_top),
-        Dim2::new(crop_right - crop_left, crop_bottom - crop_top),
-      )))
+      Ok(area_between("crop", crop_left, crop_top, crop_right, crop_bottom))
     } else {
       Ok(None)
     }
@@ -348,10 +370,7 @@ impl<'a> Rw2Decoder<'a> {
       let sensor_top = fetch_tiff_tag!(self.tiff, PanasonicTag::SensorTopBorder).force_usize(0);
       let sensor_right = fetch_tiff_tag!(self.tiff, PanasonicTag::SensorRightBorder).force_usize(0);
       let sensor_bottom = fetch_tiff_tag!(self.tiff, PanasonicTag::SensorBottomBorder).force_usize(0);
-      Ok(Some(Rect::new(
-        Point::new(sensor_left, sensor_top),
-        Dim2::new(sensor_right - sensor_left, sensor_bottom - sensor_top),
-      )))
+      Ok(area_between("sensor area", sensor_left, sensor_top, sensor_right, sensor_bottom))
     } else {
       Ok(None)
     }
@@ -370,20 +389,42 @@ impl<'a> Rw2Decoder<'a> {
   ) -> Result<PixU16> {
     log::debug!("width: {}, height: {}, bps: {}", width, height, bps);
     Ok(match raw_format {
-      3 => decode_panasonic_v4(buf, width, height, split, dummy),
-      4 => decode_panasonic_v4(buf, width, height, split, dummy),
-      5 => decode_panasonic_v5(buf, width, height, bps, dummy)?,
-      6 => decode_panasonic_v6(buf, width, height, bps, dummy)?,
-      7 => decode_panasonic_v7(buf, width, height, bps, dummy)?,
+      3 => decode_panasonic_v4(buf, width, height, split, dummy).map_err(RawlerError::decoder_failed)?,
+      4 => decode_panasonic_v4(buf, width, height, split, dummy).map_err(RawlerError::decoder_failed)?,
+      5 => decode_panasonic_v5(buf, width, height, bps, dummy).map_err(RawlerError::decoder_failed)?,
+      6 => decode_panasonic_v6(buf, width, height, bps, dummy).map_err(RawlerError::decoder_failed)?,
+      7 => decode_panasonic_v7(buf, width, height, bps, dummy).map_err(RawlerError::decoder_failed)?,
       8 => decode_panasonic_v8(file, width, height, bps, ifd, dummy)?,
-      _ => todo!("Format {} is not implemented", raw_format), // TODO: return error
+      _ => return Err(decoder_error!("RW2: raw format {} is not supported", raw_format)),
     })
+  }
+}
+
+/// Area between the borders `left`, `top`, `right` and `bottom`, `None` with
+/// a warning if they are in the wrong order
+fn area_between(name: &str, left: usize, top: usize, right: usize, bottom: usize) -> Option<Rect> {
+  match (right.checked_sub(left), bottom.checked_sub(top)) {
+    (Some(width), Some(height)) => Some(Rect::new(Point::new(left, top), Dim2::new(width, height))),
+    _ => {
+      log::warn!(
+        "RW2: {} with left {}, top {}, right {} and bottom {} is invalid, ignoring it",
+        name,
+        left,
+        top,
+        right,
+        bottom
+      );
+      None
+    }
   }
 }
 
 fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
   log::debug!("RW2 raw wb: {:?}", raw_wb);
   let div = raw_wb[1];
+  if !div.is_normal() {
+    return [f32::NAN; 4];
+  }
   let mut norm = raw_wb;
   norm.iter_mut().for_each(|v| {
     if v.is_normal() {
@@ -459,4 +500,22 @@ pub enum PanasonicTag {
 pub enum CameraIfdTag {
   LensTypeMake = 0x1201,
   LensTypeModel = 0x1202,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn areas_between_borders() {
+    assert_eq!(area_between("crop", 2, 4, 10, 8), Some(Rect::new(Point::new(2, 4), Dim2::new(8, 4))));
+    assert_eq!(area_between("crop", 10, 4, 2, 8), None);
+    assert_eq!(area_between("crop", 2, 8, 10, 4), None);
+  }
+
+  #[test]
+  fn wb_without_green_is_unknown() {
+    assert!(normalize_wb([1.0, 0.0, 0.0, 1.0]).iter().all(|v| v.is_nan()));
+    assert_eq!(normalize_wb([512.0, 256.0, 256.0, 384.0])[..3], [2.0, 1.0, 1.5]);
+  }
 }

@@ -59,7 +59,7 @@ fn ask(state: &App, root: &Path, folders: Vec<PathBuf>, size: u64) {
             "trash" => to_trash(&state, folders.clone()),
             "move" => {
                 let (state, folders) = (state.clone(), folders.clone());
-                home_sync::with_photos_root(&state.clone(), move |to| move_to(&state, folders, to, size));
+                home_sync::with_photos_root(&state.clone(), move |to| move_to(&state, folders, to));
             }
             _ => {}
         }
@@ -150,12 +150,13 @@ fn to_trash(state: &App, folders: Vec<PathBuf>) {
     });
 }
 
-fn move_to(state: &App, folders: Vec<PathBuf>, to: PathBuf, size: u64) {
+fn move_to(state: &App, folders: Vec<PathBuf>, to: PathBuf) {
     let state = state.clone();
     glib::spawn_future_local(async move {
         let hold = home_sync::hold_rounds().await;
         let libraries = state.catalog.libraries().unwrap_or_default();
-        state.toast(&format!("Moving {}\u{2026}", glib::format_size(size)));
+        let total = folders.len();
+        let mut moved = 0;
         for folder in folders {
             let Some(name) = folder.file_name() else { continue };
             let target = to.join(name);
@@ -169,11 +170,13 @@ fn move_to(state: &App, folders: Vec<PathBuf>, to: PathBuf, size: u64) {
                 home_sync::keep(&state, library.id, &Link { way: Some(sync::way(&link, true)), ..link });
             }
             let (from, into) = (folder.clone(), target.clone());
-            let moved = gio::spawn_blocking(move || home_sync::move_folder(&from, &into)).await.unwrap_or_else(|_| Err("The move stopped".to_string()));
-            if let Err(err) = moved {
+            let label = format!("Moving {}\u{2026}", name.to_string_lossy());
+            let went = busy(&state, &label, move || home_sync::move_folder(&from, &into)).await.unwrap_or_else(|_| Err("The move stopped".to_string()));
+            if let Err(err) = went {
                 state.toast(&err);
                 continue;
             }
+            moved += 1;
             if let Some(library) = row {
                 if let Err(err) = state.catalog.relocate_library(library.id, &target) {
                     state.toast(&err.to_string());
@@ -183,6 +186,10 @@ fn move_to(state: &App, folders: Vec<PathBuf>, to: PathBuf, size: u64) {
         }
         drop(hold);
         reload_libraries(&state);
-        state.toast("Moved");
+
+        match moved == total {
+            true => state.toast("Moved"),
+            false => state.toast(&format!("Moved {moved} of {total}")),
+        }
     });
 }

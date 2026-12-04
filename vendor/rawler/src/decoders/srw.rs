@@ -5,10 +5,11 @@ use crate::RawImage;
 use crate::RawLoader;
 use crate::RawlerError;
 use crate::Result;
-use crate::alloc_image;
+use crate::alloc_image_ok;
 use crate::analyze::FormatDump;
 use crate::bits::LEu32;
 use crate::bits::clampbits;
+use crate::cfa::{CFA_COLOR_B, CFA_COLOR_R};
 use crate::decompressors::packed::decompress_12be;
 use crate::decompressors::packed::decompress_12le;
 use crate::decompressors::packed::decompress_12le_unpacked;
@@ -22,6 +23,7 @@ use crate::lens::LensDescription;
 use crate::lens::LensResolver;
 use crate::pixarray::PixU16;
 use crate::pumps::BitPump;
+use crate::pumps::BitPumpError;
 use crate::pumps::BitPumpMSB;
 use crate::pumps::BitPumpMSB32;
 use crate::rawsource::RawSource;
@@ -29,11 +31,18 @@ use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
 use super::Camera;
+use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
+use super::Orientation;
 use super::RawDecodeParams;
 use super::RawMetadata;
+use super::WellKnownIFD;
+use super::image_bytes;
+use super::makernotes;
 use super::ok_cfa_image_with_blacklevels;
+use super::tiff_ifd;
+use std::sync::Arc;
 
 const NX_MOUNT: &str = "NX-mount";
 
@@ -42,13 +51,21 @@ pub struct SrwDecoder<'a> {
   #[allow(unused)]
   rawloader: &'a RawLoader,
   tiff: GenericTiffReader,
-  makernote: IFD,
-  camera: Camera,
+  makernote: Arc<IFD>,
+  camera: CameraLookup,
 }
 
 impl<'a> SrwDecoder<'a> {
   pub fn new(file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<SrwDecoder<'a>> {
-    let camera = rawloader.check_supported(tiff.root_ifd())?;
+    // Some models have other levels for files with a lower bit depth
+    let bits = tiff
+      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
+      .and_then(|raw| raw.get_entry(TiffCommonTag::BitsPerSample))
+      .map_or(0, |bits| bits.force_u32(0));
+    let camera = match rawloader.lookup_camera_with_mode(tiff.root_ifd(), &format!("{}bit", bits))? {
+      camera if camera.supported().is_ok() => camera,
+      _ => rawloader.lookup_camera(tiff.root_ifd())?,
+    };
 
     let makernote = if let Some(exif) = tiff.find_first_ifd_with_tag(ExifTag::MakerNotes) {
       exif.parse_makernote(&mut file.reader(), OffsetMode::RelativeToIFD, &[])?
@@ -56,66 +73,71 @@ impl<'a> SrwDecoder<'a> {
       warn!("SRW makernote not found");
       None
     }
-    .ok_or("File has not makernotes")?;
+    .ok_or_else(|| RawlerError::decoder_failed("File has not makernotes"))?;
 
     Ok(SrwDecoder {
       tiff,
       rawloader,
       camera,
-      makernote,
+      makernote: Arc::new(makernote),
     })
   }
 }
 
 impl<'a> Decoder for SrwDecoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
-    let raw = self
-      .tiff
-      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
-      .ok_or_else(|| RawlerError::DecoderFailed(format!("Failed to find a IFD with StripOffsets tag")))?;
+    let camera = self.camera.supported()?;
+    let raw = self.get_raw_ifd()?;
     let width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
     let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
     let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);
     let compression = fetch_tiff_tag!(raw, TiffCommonTag::Compression).force_u32(0);
     let bits = fetch_tiff_tag!(raw, TiffCommonTag::BitsPerSample).force_u32(0);
+    // The decoders below store 16 bits per pixel
+    image_bytes("SRW", width, height, 16)?;
     let src = file.subview_until_eof_padded(offset as u64)?;
 
     let image = match compression {
       32769 => match bits {
-        12 => decompress_12le_unpacked(&src, width, height, dummy)?,
-        14 => decompress_14le_unpacked(&src, width, height, dummy)?,
-        x => return Err(RawlerError::unsupported(&self.camera, format!("SRW: Don't know how to handle bps {}", x))),
+        12 => decompress_12le_unpacked(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+        14 => decompress_14le_unpacked(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+        x => return Err(RawlerError::unsupported(camera, format!("SRW: Don't know how to handle bps {}", x))),
       },
       32770 => match raw.get_entry(TiffCommonTag::SrwSensorAreas) {
         None => match bits {
           12 => {
-            if self.camera.find_hint("little_endian") {
-              decompress_12le(&src, width, height, dummy)?
+            if camera.find_hint("little_endian") {
+              decompress_12le(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
             } else {
-              decompress_12be(&src, width, height, dummy)?
+              decompress_12be(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
             }
           }
-          14 => decompress_14le_unpacked(&src, width, height, dummy)?,
-          x => return Err(RawlerError::unsupported(&self.camera, format!("SRW: Don't know how to handle bps {}", x))),
+          14 => decompress_14le_unpacked(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+          x => return Err(RawlerError::unsupported(camera, format!("SRW: Don't know how to handle bps {}", x))),
         },
         Some(x) => {
           let coffset = x.force_usize(0);
-          assert!(coffset > 0, "Surely this can't be the start of the file");
+          if coffset == 0 {
+            return Err(RawlerError::decoder_failed("SRW1: line offset table can't be at the start of the file"));
+          }
           let loffsets = file.subview_until_eof(coffset as u64)?;
-          SrwDecoder::decode_srw1(&src, loffsets, width, height, dummy)
+          SrwDecoder::decode_srw1(&src, loffsets, width, height, dummy)?
         }
       },
-      32772 => SrwDecoder::decode_srw2(&src, width, height, dummy),
-      32773 => SrwDecoder::decode_srw3(&src, width, height, dummy),
+      32772 => SrwDecoder::decode_srw2(&src, width, height, dummy)?,
+      32773 => SrwDecoder::decode_srw3(&src, width, height, dummy)?,
       x => {
-        return Err(RawlerError::unsupported(
-          &self.camera,
-          format!("SRW: Don't know how to handle compression {}", x),
-        ));
+        return Err(RawlerError::unsupported(camera, format!("SRW: Don't know how to handle compression {}", x)));
       }
     };
     let cpp = 1;
-    ok_cfa_image_with_blacklevels(self.camera.clone(), cpp, self.get_wb()?, self.get_blacklevel()?, image, dummy)
+    let mut img = ok_cfa_image_with_blacklevels(camera.clone(), cpp, self.get_wb()?, self.get_blacklevel(camera)?, image, dummy)?;
+    img.orientation = Orientation::from_tiff(self.tiff.root_ifd());
+    Ok(img)
+  }
+
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
   }
 
   fn format_dump(&self) -> FormatDump {
@@ -124,8 +146,23 @@ impl<'a> Decoder for SrwDecoder<'a> {
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
     let exif = Exif::new(self.tiff.root_ifd())?;
-    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
+    let mdata = RawMetadata::new_with_lens(self.camera.metadata(), exif, self.get_lens_description()?.cloned());
     Ok(mdata)
+  }
+
+  fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
+    Ok(match wk_ifd {
+      WellKnownIFD::Root | WellKnownIFD::Exif | WellKnownIFD::ExifGps => tiff_ifd(self.tiff.root_ifd(), wk_ifd),
+      WellKnownIFD::Raw => Some(Arc::new(self.get_raw_ifd()?.clone())),
+      WellKnownIFD::Makernote => Some(self.makernote.clone()),
+      WellKnownIFD::VirtualMakernotes => makernotes::from_exif(
+        self.format_hint(),
+        self.tiff.find_first_ifd_with_tag(ExifTag::MakerNotes),
+        Some(&self.makernote),
+      )
+      .map(Arc::new),
+      _ => None,
+    })
   }
 
   fn format_hint(&self) -> FormatHint {
@@ -134,13 +171,28 @@ impl<'a> Decoder for SrwDecoder<'a> {
 }
 
 impl<'a> SrwDecoder<'a> {
-  pub fn decode_srw1(buf: &[u8], loffsets: &[u8], width: usize, height: usize, dummy: bool) -> PixU16 {
-    let mut out = alloc_image!(width, height, dummy);
+  /// The IFD with the raw image data
+  fn get_raw_ifd(&self) -> Result<&IFD> {
+    self
+      .tiff
+      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
+      .ok_or_else(|| decoder_error!("Failed to find a IFD with StripOffsets tag"))
+  }
+
+  pub fn decode_srw1(buf: &[u8], loffsets: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    let mut out = alloc_image_ok!(width, height, dummy);
 
     for row in 0..height {
       let mut len: [u32; 4] = [if row < 2 { 7 } else { 4 }; 4];
-      let loffset = LEu32(loffsets, row * 4) as usize;
-      let mut pump = BitPumpMSB32::new(&buf[loffset..]);
+      let loffset = loffsets
+        .get(row * 4..row * 4 + 4)
+        .map(|bytes| LEu32(bytes, 0) as usize)
+        .ok_or_else(|| decoder_error!("SRW1: line offset table has no offset for row {}", row))?;
+      let mut pump = BitPumpMSB32::new(
+        buf
+          .get(loffset..)
+          .ok_or_else(|| decoder_error!("SRW1: offset {} of row {} is behind the end of the data", loffset, row))?,
+      );
 
       let img = width * row;
       let img_up = width * (cmp::max(1, row) - 1);
@@ -148,48 +200,53 @@ impl<'a> SrwDecoder<'a> {
 
       // Image is arranged in groups of 16 pixels horizontally
       for col in (0..width).step_by(16) {
-        let dir = pump.get_bits(1) == 1;
+        let dir = pump.get_bits(1)? == 1;
 
-        let ops = [pump.get_bits(2), pump.get_bits(2), pump.get_bits(2), pump.get_bits(2)];
+        let ops = [pump.get_bits(2)?, pump.get_bits(2)?, pump.get_bits(2)?, pump.get_bits(2)?];
         for (i, op) in ops.iter().enumerate() {
           match *op {
-            3 => len[i] = pump.get_bits(4),
-            2 => len[i] -= 1,
+            3 => len[i] = pump.get_bits(4)?,
+            // Wraps for 0, which fails with ExcessiveBits in the pump
+            2 => len[i] = len[i].wrapping_sub(1),
             1 => len[i] += 1,
             _ => {}
           }
         }
 
-        // First decode even pixels
+        // First decode even pixels. The bits of pixels outside the image
+        // are read, but there is no point in decoding them. The differences
+        // of crafted data overflow, they wrap around.
         for c in (0..16).step_by(2) {
           let l = len[c >> 3];
-          let adj = pump.get_ibits_sextended(l);
-          let predictor = if dir {
-            // Upward prediction
-            out[img_up + col + c]
-          } else {
-            // Left to right prediction
-            if col == 0 { 128 } else { out[img + col - 2] }
-          };
+          let adj = pump.get_ibits_sextended(l)?;
           if col + c < width {
-            // No point in decoding pixels outside the image
-            out[img + col + c] = ((predictor as i32) + adj) as u16;
+            let predictor = if dir {
+              // Upward prediction
+              out[img_up + col + c]
+            } else if col == 0 {
+              128
+            } else {
+              // Left to right prediction
+              out[img + col - 2]
+            };
+            out[img + col + c] = (predictor as i32).wrapping_add(adj) as u16;
           }
         }
         // Now decode odd pixels
         for c in (1..16).step_by(2) {
           let l = len[2 | (c >> 3)];
-          let adj = pump.get_ibits_sextended(l);
-          let predictor = if dir {
-            // Upward prediction
-            out[img_up2 + col + c]
-          } else {
-            // Left to right prediction
-            if col == 0 { 128 } else { out[img + col - 1] }
-          };
+          let adj = pump.get_ibits_sextended(l)?;
           if col + c < width {
-            // No point in decoding pixels outside the image
-            out[img + col + c] = ((predictor as i32) + adj) as u16;
+            let predictor = if dir {
+              // Upward prediction
+              out[img_up2 + col + c]
+            } else if col == 0 {
+              128
+            } else {
+              // Left to right prediction
+              out[img + col - 1]
+            };
+            out[img + col + c] = (predictor as i32).wrapping_add(adj) as u16;
           }
         }
       }
@@ -198,17 +255,18 @@ impl<'a> SrwDecoder<'a> {
     // SRW1 apparently has red and blue swapped, just changing the CFA pattern to
     // match causes color fringing in high contrast areas because the actual pixel
     // locations would not match the CFA pattern
-    for row in (0..height).step_by(2) {
-      for col in (0..width).step_by(2) {
+    // An odd last row or column has no pixel to swap with
+    for row in (0..height.saturating_sub(1)).step_by(2) {
+      for col in (0..width.saturating_sub(1)).step_by(2) {
         out.pixels_mut().swap(row * width + col + 1, (row + 1) * width + col);
       }
     }
 
-    out
+    Ok(out)
   }
 
-  pub fn decode_srw2(buf: &[u8], width: usize, height: usize, dummy: bool) -> PixU16 {
-    let mut out = alloc_image!(width, height, dummy);
+  pub fn decode_srw2(buf: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    let mut out = alloc_image_ok!(width, height, dummy);
 
     // This format has a variable length encoding of how many bits are needed
     // to encode the difference between pixels, we use a table to process it
@@ -257,36 +315,37 @@ impl<'a> SrwDecoder<'a> {
     let mut pump = BitPumpMSB::new(buf);
     for row in 0..height {
       for col in 0..width {
-        let diff = SrwDecoder::srw2_diff(&mut pump, &tbl);
+        let diff = SrwDecoder::srw2_diff(&mut pump, &tbl)?;
+        // The predictions of crafted data overflow, they wrap around
         if col < 2 {
-          vpred[row & 1][col] += diff;
+          vpred[row & 1][col] = vpred[row & 1][col].wrapping_add(diff);
           hpred[col] = vpred[row & 1][col];
         } else {
-          hpred[col & 1] += diff;
+          hpred[col & 1] = hpred[col & 1].wrapping_add(diff);
         }
         out[row * width + col] = hpred[col & 1] as u16;
       }
     }
 
-    out
+    Ok(out)
   }
 
-  pub fn srw2_diff(pump: &mut BitPumpMSB, tbl: &[[u32; 2]; 1024]) -> i32 {
+  pub fn srw2_diff(pump: &mut BitPumpMSB, tbl: &[[u32; 2]; 1024]) -> std::result::Result<i32, BitPumpError> {
     // We read 10 bits to index into our table
-    let c = pump.peek_bits(10);
+    let c = pump.peek_bits(10)?;
     // Skip the bits that were used to encode this case
     pump.consume_bits(tbl[c as usize][0]);
     // Read the number of bits the table tells me
     let len = tbl[c as usize][1];
-    let mut diff = pump.get_bits(len) as i32;
+    let mut diff = pump.get_bits(len)? as i32;
     // If the first bit is 0 we need to turn this into a negative number
     if len != 0 && (diff & (1 << (len - 1))) == 0 {
       diff -= (1 << len) - 1;
     }
-    diff
+    Ok(diff)
   }
 
-  pub fn decode_srw3(buf: &[u8], width: usize, height: usize, dummy: bool) -> PixU16 {
+  pub fn decode_srw3(buf: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
     // Decoder for third generation compressed SRW files (NX1)
     // Seriously Samsung just use lossless jpeg already, it compresses better too :)
 
@@ -294,33 +353,38 @@ impl<'a> SrwDecoder<'a> {
     // and Loring von Palleske (Samsung) for pointing to the open-source code of
     // Samsung's DNG converter at http://opensource.samsung.com/
 
-    let mut out = alloc_image!(width, height, dummy);
+    // Each line is decoded in blocks of 16 pixels
+    if !width.is_multiple_of(16) {
+      return Err(decoder_error!("SRW3: width {} is not a multiple of 16", width));
+    }
+
+    let mut out = alloc_image_ok!(width, height, dummy);
     let mut pump = BitPumpMSB32::new(buf);
 
     // Process the initial metadata bits, we only really use initVal, width and
     // height (the last two match the TIFF values anyway)
-    pump.get_bits(16); // NLCVersion
-    pump.get_bits(4); // ImgFormat
-    let bit_depth = pump.get_bits(4) + 1;
-    pump.get_bits(4); // NumBlkInRCUnit
-    pump.get_bits(4); // CompressionRatio
-    pump.get_bits(16); // Width;
-    pump.get_bits(16); // Height;
-    pump.get_bits(16); // TileWidth
-    pump.get_bits(4); // reserved
+    pump.get_bits(16)?; // NLCVersion
+    pump.get_bits(4)?; // ImgFormat
+    let bit_depth = pump.get_bits(4)? + 1;
+    pump.get_bits(4)?; // NumBlkInRCUnit
+    pump.get_bits(4)?; // CompressionRatio
+    pump.get_bits(16)?; // Width;
+    pump.get_bits(16)?; // Height;
+    pump.get_bits(16)?; // TileWidth
+    pump.get_bits(4)?; // reserved
 
     // The format includes an optimization code that sets 3 flags to change the
     // decoding parameters
-    let optflags = pump.get_bits(4);
+    let optflags = pump.get_bits(4)?;
     const OPT_SKIP: u32 = 1; // Skip checking if we need differences from previous line
     const OPT_MV: u32 = 2; // Simplify motion vector definition
     const OPT_QP: u32 = 4; // Don't scale the diff values
 
-    pump.get_bits(8); // OverlapWidth
-    pump.get_bits(8); // reserved
-    pump.get_bits(8); // Inc
-    pump.get_bits(2); // reserved
-    let init_val = pump.get_bits(14) as u16;
+    pump.get_bits(8)?; // OverlapWidth
+    pump.get_bits(8)?; // reserved
+    pump.get_bits(8)?; // Inc
+    pump.get_bits(2)?; // reserved
+    let init_val = pump.get_bits(14)? as u16;
 
     // The format is relatively straightforward. Each line gets encoded as a set
     // of differences from pixels from another line. Pixels are grouped in blocks
@@ -335,7 +399,11 @@ impl<'a> SrwDecoder<'a> {
       if (line_offset & 0x0f) != 0 {
         line_offset += 16 - (line_offset & 0xf);
       }
-      pump = BitPumpMSB32::new(&buf[line_offset..]);
+      pump = BitPumpMSB32::new(
+        buf
+          .get(line_offset..)
+          .ok_or_else(|| decoder_error!("SRW3: offset {} of row {} is behind the end of the data", line_offset, row))?,
+      );
 
       let img = width * row;
       let img_up = width * (cmp::max(1, row) - 1);
@@ -356,21 +424,21 @@ impl<'a> SrwDecoder<'a> {
         // Calculate how much scaling the final values will need
         scale = if (optflags & OPT_QP) == 0 && (col & 63) == 0 {
           let scalevals: [i32; 3] = [0, -2, 2];
-          let i = pump.get_bits(2) as usize;
-          if i < 3 { scale + scalevals[i] } else { pump.get_bits(12) as i32 }
+          let i = pump.get_bits(2)? as usize;
+          if i < 3 { scale.wrapping_add(scalevals[i]) } else { pump.get_bits(12)? as i32 }
         } else {
           scale // Keep value from previous iteration
         };
 
         // First we figure out which reference pixels mode we're in
         if (optflags & OPT_MV) != 0 {
-          motion = if pump.get_bits(1) != 0 { 3 } else { 7 };
-        } else if pump.get_bits(1) == 0 {
-          motion = pump.get_bits(3) as usize;
+          motion = if pump.get_bits(1)? != 0 { 3 } else { 7 };
+        } else if pump.get_bits(1)? == 0 {
+          motion = pump.get_bits(3)? as usize;
         }
 
         if row < 2 && motion != 7 {
-          panic!("SRW Decoder: At start of image and motion isn't 7. File corrupted?")
+          return Err(RawlerError::decoder_failed("SRW3: at start of image and motion isn't 7. File corrupted?"));
         }
 
         if motion == 7 {
@@ -381,28 +449,24 @@ impl<'a> SrwDecoder<'a> {
           }
         } else {
           // The complex case, we now need to actually lookup one or two lines above
-          if row < 2 {
-            panic!("SRW: Got a previous line lookup on first two lines. File corrupted?");
-          }
           let motion_offset: [isize; 7] = [-4, -2, -2, 0, 0, 2, 4];
           let motion_average: [i32; 7] = [0, 0, 1, 0, 1, 0, 0];
           let slide_offset = motion_offset[motion];
 
           for i in 0..16 {
-            let refpixel: usize = if ((row + i) & 0x1) != 0 {
+            let base: usize = if ((row + i) & 0x1) != 0 {
               // Red or blue pixels use same color two lines up
-              ((img_up2 + col + i) as isize + slide_offset) as usize
+              img_up2 + col + i
             } else {
               // Green pixel N uses Green pixel N from row above (top left or top right)
-              if (i % 2) != 0 {
-                ((img_up + col + i - 1) as isize + slide_offset) as usize
-              } else {
-                ((img_up + col + i + 1) as isize + slide_offset) as usize
-              }
+              if (i % 2) != 0 { img_up + col + i - 1 } else { img_up + col + i + 1 }
             };
+            let refpixel = base
+              .checked_add_signed(slide_offset)
+              .ok_or_else(|| RawlerError::decoder_failed("SRW3: reference pixel is left of the image. File corrupted?"))?;
             // In some cases we use as reference interpolation of this pixel and the next
             out[img + col + i] = if motion_average[motion] != 0 {
-              (out[refpixel] + out[refpixel + 2] + 1) >> 1
+              ((out[refpixel] as u32 + out[refpixel + 2] as u32 + 1) >> 1) as u16
             } else {
               out[refpixel]
             }
@@ -411,8 +475,8 @@ impl<'a> SrwDecoder<'a> {
 
         // Figure out how many difference bits we have to read for each pixel
         let mut diff_bits: [u32; 4] = [0; 4];
-        if (optflags & OPT_SKIP) != 0 || pump.get_bits(1) == 0 {
-          let flags: [u32; 4] = [pump.get_bits(2), pump.get_bits(2), pump.get_bits(2), pump.get_bits(2)];
+        if (optflags & OPT_SKIP) != 0 || pump.get_bits(1)? == 0 {
+          let flags: [u32; 4] = [pump.get_bits(2)?, pump.get_bits(2)?, pump.get_bits(2)?, pump.get_bits(2)?];
           for i in 0..4 {
             // The color is 0-Green 1-Blue 2-Red
             let colornum: usize = if row % 2 != 0 { i >> 1 } else { ((i >> 1) + 2) % 3 };
@@ -424,17 +488,18 @@ impl<'a> SrwDecoder<'a> {
                 diff_bits[i] = diff_bits_mode[colornum][0] + 1;
               }
               2 => {
-                diff_bits[i] = diff_bits_mode[colornum][0] - 1;
+                // Wraps for 0, which fails the check below
+                diff_bits[i] = diff_bits_mode[colornum][0].wrapping_sub(1);
               }
               3 => {
-                diff_bits[i] = pump.get_bits(4);
+                diff_bits[i] = pump.get_bits(4)?;
               }
               _ => {}
             }
             diff_bits_mode[colornum][0] = diff_bits_mode[colornum][1];
             diff_bits_mode[colornum][1] = diff_bits[i];
             if diff_bits[i] > bit_depth + 1 {
-              panic!("SRW Decoder: Too many difference bits. File corrupted?");
+              return Err(RawlerError::decoder_failed("SRW3: too many difference bits. File corrupted?"));
             }
           }
         }
@@ -442,8 +507,9 @@ impl<'a> SrwDecoder<'a> {
         // Actually read the differences and write them to the pixels
         for i in 0..16 {
           let len = diff_bits[i >> 2];
-          let mut diff = pump.get_ibits_sextended(len);
-          diff = diff * (scale * 2 + 1) + scale;
+          let mut diff = pump.get_ibits_sextended(len)?;
+          // The scale of crafted data grows over many columns, it wraps around
+          diff = diff.wrapping_mul(scale.wrapping_mul(2).wrapping_add(1)).wrapping_add(scale);
 
           // Apply the diff to pixels 0 2 4 6 8 10 12 14 1 3 5 7 9 11 13 15
           let pos = if row % 2 != 0 {
@@ -452,12 +518,12 @@ impl<'a> SrwDecoder<'a> {
             ((i & 0x7) << 1) + (i >> 3)
           } + img
             + col;
-          out[pos] = clampbits((out[pos] as i32) + diff, bit_depth);
+          out[pos] = clampbits((out[pos] as i32).wrapping_add(diff), bit_depth);
         }
       }
     }
 
-    out
+    Ok(out)
   }
 
   /// Get lens description by analyzing TIFF tags and makernotes
@@ -466,7 +532,7 @@ impl<'a> SrwDecoder<'a> {
       let lens_id = lens_id.force_u16(0);
       let resolver = LensResolver::new()
         .with_lens_id((lens_id.into(), 0))
-        .with_camera(&self.camera)
+        .with_camera(self.camera.metadata())
         .with_mounts(&[NX_MOUNT.into()]);
       return Ok(resolver.resolve());
     }
@@ -478,8 +544,9 @@ impl<'a> SrwDecoder<'a> {
     let rggb_blacks = fetch_tiff_tag!(self.makernote, SrwMakernote::SrwRGGBBlacks);
 
     if rggb_levels.count() != 4 || rggb_blacks.count() != 4 {
-      Err(RawlerError::DecoderFailed("SRW: RGGB Levels and Blacks don't have 4 elements".to_string()))
+      Err(RawlerError::decoder_failed("SRW: RGGB Levels and Blacks don't have 4 elements".to_string()))
     } else {
+      // The key of the encrypted values cancels out
       Ok([
         (rggb_levels.force_u32(0) as f32 - rggb_blacks.force_u32(0) as f32) / 4096.0,
         (rggb_levels.force_u32(1) as f32 - rggb_blacks.force_u32(1) as f32) / 4096.0,
@@ -489,25 +556,22 @@ impl<'a> SrwDecoder<'a> {
     }
   }
 
-  /// Extract blacklevel
-  /// Ironically, the data is already black level subtracted, but the
-  /// WB coeffs are not. So we can return 0 here. The black level
-  /// is subtracted in the get_wb() function.
-  fn get_blacklevel(&self) -> Result<[u32; 4]> {
-    Ok([0, 0, 0, 0])
-    /*
-     let rggb_blacks = fetch_tiff_tag!(self.makernote, SrwMakernote::SrwRGGBBlacks);
-     if rggb_blacks.count() != 4 {
-       Err(RawlerError::General("SRW: RGGB Blacks don't have 4 elements".to_string()))
-     } else {
-       Ok([
-         rggb_blacks.force_u16(0),
-         rggb_blacks.force_u16(1),
-         rggb_blacks.force_u16(2),
-         rggb_blacks.force_u16(3),
-       ])
-     }
-    */
+  /// Black levels of the CFA pattern. The makernote stores them in RGGB order,
+  /// encrypted by adding the values of the key.
+  fn get_blacklevel(&self, camera: &Camera) -> Result<[u32; 4]> {
+    let rggb_blacks = fetch_tiff_tag!(self.makernote, SrwMakernote::SrwRGGBBlacks);
+    if rggb_blacks.count() != 4 {
+      return Err(RawlerError::decoder_failed("SRW: RGGB Blacks don't have 4 elements".to_string()));
+    }
+    let key = self.makernote.get_entry(SrwMakernote::SrwEncryptionKey);
+    Ok(std::array::from_fn(|i| {
+      let index = match camera.cfa.color_at(i / 2, i % 2) {
+        CFA_COLOR_R => 0,
+        CFA_COLOR_B => 3,
+        _ => 1,
+      };
+      rggb_blacks.force_u32(index).saturating_sub(key.map_or(0, |key| key.force_u32(index)))
+    }))
   }
 }
 
@@ -518,6 +582,27 @@ crate::tags::tiff_tag_enum!(SrwMakernote);
 #[repr(u16)]
 pub enum SrwMakernote {
   LensModel = 0xA003,
+  SrwEncryptionKey = 0xA020,
   SrwRGGBLevels = 0xA021,
   SrwRGGBBlacks = 0xA028,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn srw1_of_narrow_images_and_odd_heights() {
+    // Upward prediction with the maximum difference lengths for an image
+    // narrower than a group of 16 pixels
+    let _ = SrwDecoder::decode_srw1(&[0xff; 256], &[0; 4], 8, 1, false);
+    // An odd height has no row to swap the last one with
+    assert!(SrwDecoder::decode_srw1(&[0; 256], &[0; 12], 16, 3, false).is_ok());
+  }
+
+  #[test]
+  fn srw2_and_srw3_of_empty_images() {
+    let _ = SrwDecoder::decode_srw2(&[0; 64], 0, 2, false);
+    let _ = SrwDecoder::decode_srw3(&[0; 64], 0, 2, false);
+  }
 }

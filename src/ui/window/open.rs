@@ -118,9 +118,12 @@ pub(super) fn step_photo(state: &App, forward: bool) {
     });
     let Some(current) = current else { return };
 
+    let Some(at) = grid_place(state, current) else {
+        state.toast("This photo is not in the grid any more");
+        return;
+    };
     let next = {
         let order = state.grid.order.borrow();
-        let Some(at) = order.iter().position(|id| *id == current) else { return };
         let step = if forward { at + 1 } else { at.checked_sub(1).unwrap_or(usize::MAX) };
         order.get(step).copied()
     };
@@ -133,6 +136,25 @@ pub(super) fn step_photo(state: &App, forward: bool) {
 
         None => state.toast(if forward { "Last photo" } else { "First photo" }),
     }
+}
+
+fn grid_place(state: &App, id: i64) -> Option<usize> {
+    let order = state.grid.order.borrow();
+    let cards = state.grid.cards.borrow();
+    place_in(&order, id, || state.catalog.taken_of(id), |card| cards.get(&card).and_then(|photo| photo.taken))
+}
+
+fn place_in(order: &[i64], current: i64, taken: impl FnOnce() -> Option<i64>, taken_of: impl Fn(i64) -> Option<i64>) -> Option<usize> {
+    if let Some(at) = order.iter().position(|id| *id == current) {
+        return Some(at);
+    }
+    let when = taken()?;
+    order
+        .iter()
+        .enumerate()
+        .filter_map(|(at, id)| taken_of(*id).map(|then| (at, then.abs_diff(when))))
+        .min_by_key(|(_, apart)| *apart)
+        .map(|(at, _)| at)
 }
 
 pub(super) fn write_panel_for(state: &App, rating: u8, flag: Flag) {
@@ -288,6 +310,7 @@ fn clear_editor_for(state: &App, id: i64, photo: &Photo) {
     }
     mark_filmstrip(state, id);
     write_panel_for(state, photo.rating, photo.flag);
+    show_label(state, photo.label);
 
     state.mask_overlay.selected_mask.set(None);
 }
@@ -426,17 +449,32 @@ pub(super) fn write_rest_of_panel(state: &App) {
     reference::follow_photo(state);
 }
 
-fn stand_at(state: &App, id: i64) {
-    let Some(at) = state.grid.order.borrow().iter().position(|card| *card == id) else { return };
+pub(super) fn stand_at(state: &App, id: i64) {
+    let Some(at) = grid_place(state, id) else { return };
+    if std::env::var_os("NUMA_STRIP_CHECK").is_some() {
+        let state = state.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+            let value = state.grid.wall.vadjustment().map_or(f64::NAN, |adjustment| adjustment.value());
+            let place = state.grid.wall.card_view(at);
+            let inside = place.is_some_and(|(top, bottom, view_top, view_bottom)| top >= view_top - 0.5 && bottom <= view_bottom + 0.5);
+            eprintln!("grid-return from=editor at={at} inside={inside} selected={} value={value:.0} place={place:?}", state.grid.wall.is_selected(at));
+        });
+    }
     let wall = state.grid.wall.clone();
     if !wall.is_selected(at) {
         wall.select_only(at);
     }
     let frames = Cell::new(0);
+
+    let size = Cell::new((0, 0));
+    let loupe = state.loupe.reveal.clone();
     wall.add_tick_callback(move |wall, _| {
-        wall.reveal(at);
+        let now = (wall.width(), wall.height());
+        if size.replace(now) == now && !loupe.is_visible() {
+            wall.reveal(at);
+        }
         frames.set(frames.get() + 1);
-        match frames.get() < 30 {
+        match frames.get() < 60 {
             true => glib::ControlFlow::Continue,
             false => glib::ControlFlow::Break,
         }
@@ -480,5 +518,24 @@ pub(super) fn close_editor(state: &App) {
     }
     if let Some(library) = edited {
         home_sync::edited(state, library);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_in;
+
+    #[test]
+    fn a_frame_outside_the_order_stands_in_its_moments_place() {
+
+        let order = [10, 21, 30];
+        let taken = |id: i64| Some(id * 100);
+        assert_eq!(place_in(&order, 21, || None, taken), Some(1));
+        assert_eq!(place_in(&order, 20, || taken(20), taken), Some(1));
+        assert_eq!(place_in(&order, 22, || taken(22), taken), Some(1));
+
+        assert_eq!(place_in(&[30, 21, 10], 29, || taken(29), taken), Some(0));
+
+        assert_eq!(place_in(&order, 99, || None, taken), None);
     }
 }

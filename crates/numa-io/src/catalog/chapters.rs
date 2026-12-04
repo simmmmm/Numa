@@ -46,9 +46,12 @@ pub struct AlbumChapter {
     pub words: String,
     pub place: Option<ChapterPlace>,
     pub days: Option<(i64, i64)>,
+
+    pub times: Option<(i64, i64)>,
 }
 
-const COLUMNS: &str = "key, album, name, words, place, latitude, longitude, first_day, last_day";
+const COLUMNS: &str = "key, album, name, words, place, latitude, longitude, first_day, last_day, \
+     (SELECT starts FROM chapter_times WHERE chapter = key), (SELECT ends FROM chapter_times WHERE chapter = key)";
 
 fn read(row: &Row) -> rusqlite::Result<AlbumChapter> {
     let place = match (row.get::<_, Option<String>>(4)?, row.get::<_, Option<f64>>(5)?, row.get::<_, Option<f64>>(6)?) {
@@ -59,7 +62,11 @@ fn read(row: &Row) -> rusqlite::Result<AlbumChapter> {
         (Some(first), Some(last)) => Some((first, last)),
         _ => None,
     };
-    Ok(AlbumChapter { key: row.get(0)?, album: row.get(1)?, name: row.get(2)?, words: row.get(3)?, place, days })
+    let times = match (row.get::<_, Option<i64>>(9)?, row.get::<_, Option<i64>>(10)?) {
+        (Some(starts), Some(ends)) => Some((starts, ends)),
+        _ => None,
+    };
+    Ok(AlbumChapter { key: row.get(0)?, album: row.get(1)?, name: row.get(2)?, words: row.get(3)?, place, days, times })
 }
 
 fn clean_name(name: &str) -> Result<String, String> {
@@ -220,7 +227,25 @@ impl Catalog {
     pub fn set_chapter_days(&self, key: &str, days: Option<(i64, i64)>) -> Result<(), String> {
         let (first, last) = clean_days(days)?;
         self.home.execute("UPDATE album_chapters SET first_day = ?1, last_day = ?2 WHERE key = ?3", params![first, last, key]).map_err(text)?;
+        self.home.execute("DELETE FROM chapter_times WHERE chapter = ?1", [key]).map_err(text)?;
         Ok(())
+    }
+
+    pub fn set_chapter_times(&self, key: &str, times: Option<(i64, i64)>) -> Result<(), String> {
+        let Some((starts, ends)) = times else { return self.set_chapter_days(key, None) };
+        if ends < starts {
+            return Err("A chapter cannot end before it starts.".into());
+        }
+        self.set_chapter_days(key, Some((crate::chapters::day_of(starts), crate::chapters::day_of(ends))))?;
+        self.home.execute("INSERT OR REPLACE INTO chapter_times (chapter, starts, ends) VALUES (?1, ?2, ?3)", params![key, starts, ends]).map_err(text)?;
+        Ok(())
+    }
+
+    pub fn set_chapter_span(&self, key: &str, days: Option<(i64, i64)>, times: Option<(i64, i64)>) -> Result<(), String> {
+        match times {
+            Some(_) => self.set_chapter_times(key, times),
+            None => self.set_chapter_days(key, days),
+        }
     }
 
     fn number(&self, keys: &[String]) -> Result<(), String> {
@@ -266,6 +291,11 @@ impl Catalog {
                 params![chapter.key, album, position, chapter.name, chapter.words, town, latitude, longitude, first, last],
             )
             .map_err(text)?;
+        if chapter.times.is_some() {
+            self.set_chapter_times(&chapter.key, chapter.times)?;
+        } else {
+            self.home.execute("DELETE FROM chapter_times WHERE chapter = ?1", [&chapter.key]).map_err(text)?;
+        }
         Ok(())
     }
 
@@ -287,6 +317,7 @@ impl Catalog {
 
     pub fn rekey_chapter(&self, old: &str, new: &str) -> Result<(), String> {
         self.home.execute("UPDATE album_chapters SET key = ?2 WHERE key = ?1", params![old, new]).map_err(text)?;
+        self.home.execute("UPDATE OR REPLACE chapter_times SET chapter = ?2 WHERE chapter = ?1", params![old, new]).map_err(text)?;
         self.rekey_days(old, new)?;
         for library in self.libraries()? {
             let Ok(open) = self.library(library.id) else { continue };
@@ -321,6 +352,7 @@ impl Catalog {
         self.forget_rows(&[key.to_string()])?;
         self.days_out_of_chapter(&chapter.album, key)?;
         self.home.execute("DELETE FROM album_chapters WHERE key = ?1", [key]).map_err(text)?;
+        self.home.execute("DELETE FROM chapter_times WHERE chapter = ?1", [key]).map_err(text)?;
         let keys = self.keys_of(&chapter.album)?;
         self.number(&keys)
     }
@@ -412,6 +444,9 @@ impl Catalog {
     pub(super) fn forget_chapters_of(&self, album: &str) -> Result<(), String> {
         let keys = self.keys_of(album)?;
         self.forget_rows(&keys)?;
+        for key in &keys {
+            self.home.execute("DELETE FROM chapter_times WHERE chapter = ?1", [key]).map_err(text)?;
+        }
         self.home.execute("DELETE FROM album_chapters WHERE album = ?1", [album]).map_err(text)?;
         self.home.execute("DELETE FROM album_kinds WHERE album = ?1", [album]).map_err(text)?;
         Ok(())

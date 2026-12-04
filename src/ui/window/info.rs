@@ -234,10 +234,11 @@ pub(super) fn build_info(state: &App) -> gtk::Box {
     rows.add_css_class("boxed-list");
     rows.set_selection_mode(gtk::SelectionMode::None);
     rows.set_margin_top(8);
-    let none = gtk::Label::new(Some("This file holds no more EXIF"));
-    none.add_css_class("dim-label");
+    let none = gtk::Label::new(Some("No More EXIF"));
+    empty_line(&none);
     none.set_margin_top(12);
     none.set_margin_bottom(12);
+    none.set_margin_start(12);
     rows.set_placeholder(Some(&none));
     everything.set_child(Some(rows));
     everything.set_expanded(state.catalog.setting(EVERYTHING_SETTING).as_deref() == Some("open"));
@@ -275,6 +276,10 @@ fn fill_everything(state: &App) {
     }
 }
 
+pub(super) fn label_group(group: &adw::PreferencesGroup, title: &str) {
+    group.set_title(&title.to_uppercase());
+}
+
 pub(super) fn fact_row(title: &str, value: &str) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(title);
@@ -303,7 +308,7 @@ pub(super) fn people_group(state: &App, photo: &OpenPhoto) -> Option<adw::Prefer
         named.iter().map(|(_, name, embedding)| (name.clone(), *embedding)).collect();
 
     let group = adw::PreferencesGroup::new();
-    group.set_title("People");
+    label_group(&group, "People");
     for seen in &photo.people {
 
         let here = named
@@ -394,6 +399,8 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
 
     if let Source::Photo { id, .. } = &photo.source {
         state.info.page.append(&caption_group(state, *id));
+
+        state.info.page.append(&info_fields::info_group(state, *id));
     }
 
     if let Some(people) = people_group(state, photo) {
@@ -462,7 +469,7 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
             continue;
         }
         let group = adw::PreferencesGroup::new();
-        group.set_title(title);
+        label_group(&group, title);
         for (name, value) in facts {
             group.add(&fact_row(name, &value));
         }
@@ -471,7 +478,7 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
 
     if clock.is_some_and(|clock| clock.slate.is_some()) {
         let slate = adw::PreferencesGroup::new();
-        slate.set_title("Clock Photo");
+        label_group(&slate, "Clock Photo");
         slate.set_description(Some(
             "A photo of Numa's clock: it says how far this camera's clock was off. It is left out of bursts, best of burst and suggested stars.",
         ));
@@ -480,7 +487,7 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
 
     if let Some(summary) = &photo.summary {
         let frame = adw::PreferencesGroup::new();
-        frame.set_title("Frame");
+        label_group(&frame, "Frame");
         frame.add(&fact_row(
             "Size",
             &format!("{} × {}", summary.sensor.0, summary.sensor.1),
@@ -503,7 +510,7 @@ fn place_group(state: &App, path: &Path) -> Option<adw::PreferencesGroup> {
     let spot = spots::now(path)?;
     let (latitude, longitude) = (f64::from(spot.at.0), f64::from(spot.at.1));
     let group = adw::PreferencesGroup::new();
-    group.set_title("Place");
+    label_group(&group, "Place");
     let said = match spot.town {
         Some(town) => format!("{}, {}", town.name, town.country),
         None => format!("{latitude:.4}, {longitude:.4}"),

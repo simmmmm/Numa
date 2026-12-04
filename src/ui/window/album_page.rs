@@ -141,7 +141,8 @@ fn fill_head(state: &App, page: &AlbumPage, today: i64) {
             bar.append(&part);
         }
         let filled = page.layout.chapters.iter().filter(|laid| laid.count > 0).count();
-        bar.update_property(&[gtk::accessible::Property::Label(&format!("{filled} of {} places", page.chapters.len()))]);
+        let what = if page.chapters.iter().any(|chapter| chapter.place.is_some()) { "places" } else { "chapters" };
+        bar.update_property(&[gtk::accessible::Property::Label(&format!("{filled} of {} {what}", page.chapters.len()))]);
         words.append(&bar);
     }
 
@@ -294,6 +295,12 @@ fn read_positions(state: &App, page: &AlbumPage) {
 
 fn paint(state: &App, page: &AlbumPage) {
     let view = &state.libraries.album;
+
+    let along = view.root.vadjustment();
+    let at = along.value();
+    if at > 0.0 {
+        glib::idle_add_local_once(move || along.set_value(at));
+    }
     let today = today();
     fill_head(state, page, today);
     folders::clear(&view.column);
@@ -309,6 +316,9 @@ fn paint(state: &App, page: &AlbumPage) {
         view.column.append(&album_trip::places_offered(state, page));
     }
 
+    if let Some(offer) = album_dates::times_offer(state, page) {
+        view.column.append(&offer);
+    }
     if !page.chapters.is_empty() {
         let here = if trip { album_words::here_now(page, today) } else { None };
         let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -569,6 +579,9 @@ fn tile(state: &App, album: &str, chapter: &str, photo: &Photo, height: Option<i
         }
     }
     button.set_tooltip_text(photo.path.file_name().and_then(|name| name.to_str()));
+
+    let dragged = photo.id;
+    button.add_controller(add_photos::drag_source(move || Some(dragged)));
 
     let keys = gtk::EventControllerKey::new();
     let (copying, id_of_tile, path) = (state.clone(), photo.id, photo.path.clone());

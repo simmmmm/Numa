@@ -54,7 +54,7 @@ const MOST_COLUMNS: usize = 32;
 impl Frame {
     fn of(raw: &rawler::RawImage, edge: u32) -> Option<Self> {
         let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else { return None };
-        if !matches!(config.sensor, SensorType::Bayer | SensorType::Xtrans) || !config.cfa.is_rgb() || raw.fuji_rotation_width.is_some() || raw.cpp != 1 {
+        if !matches!(config.sensor, SensorType::Bayer | SensorType::Xtrans) || !config.cfa.is_rgb() || config.layout != rawler::cfa::CFALayout::Rectangular || raw.cpp != 1 {
             return None;
         }
 
@@ -84,8 +84,8 @@ impl Frame {
             .map(|at| (0..period.0).filter(|col| cfa.color_at(at / 3, *col) == at % 3).collect())
             .collect();
 
-        let (black, white) = (raw.blacklevel.as_bayer_array(), raw.whitelevel.as_bayer_array());
-        let scale = [0, 1, 2, 3].map(|i| 1.0 / (white[i] - black[i]).max(f32::MIN_POSITIVE));
+        let (black, white) = super::mosaic_levels(raw)?;
+        let scale = [0, 1, 2, 3].map(|i| 1.0 / (white[i] - black[i]));
         let colours = (0..period.1).flat_map(|row| (0..period.0).map(move |col| cfa.color_at(row, col) as u8)).collect();
         Some(Self { stride: raw.width, at, size, out, period, sites, colours, black, scale })
     }

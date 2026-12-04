@@ -276,7 +276,7 @@ pub async fn keep(State(server): State<Arc<Server>>, Signed(me): Signed, Json(ke
             photos.push((library, server.home.photo(&me, id, Level::Edit)?));
         }
         let trashed = crate::manage::trash(&server, photos);
-        server.store.settle(&card.settle);
+        server.store.settle(&shared::settle_for(&card, &kept.keep, |id| server.home.library(id)));
         server.tidy.stale();
         Ok::<_, Fail>(trashed)
     })

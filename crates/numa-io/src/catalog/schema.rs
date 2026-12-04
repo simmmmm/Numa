@@ -220,6 +220,15 @@ CREATE TABLE IF NOT EXISTS album_chapters (
     last_day  INTEGER
 );
 CREATE INDEX IF NOT EXISTS album_chapters_album ON album_chapters(album, position);
+-- A chapter's clock times, a wedding's "Ceremony 11:00–14:00": the first and
+-- last second it holds, on the clock of a photograph's `taken`. Its days
+-- (`first_day`, `last_day`) are set with it, so a Numa from before still
+-- reads the days. A table of its own and no new catalog version.
+CREATE TABLE IF NOT EXISTS chapter_times (
+    chapter TEXT PRIMARY KEY,
+    starts  INTEGER NOT NULL,
+    ends    INTEGER NOT NULL
+);
 -- HOME-058: an album here that Numa Home has too: Home's key for it, what
 -- both last agreed of it (a document, `home::album_sync`), and Home's mark
 -- of that state. A table of its own and no new catalog version.
@@ -410,6 +419,7 @@ CREATE TABLE IF NOT EXISTS decisions (
     action   TEXT NOT NULL,
     dwell_ms INTEGER
 );
+CREATE INDEX IF NOT EXISTS decisions_photo ON decisions(photo_id);
 
 -- FT-029 C9: what the photographer set for this shoot, which travels with it —
 -- how many picks the cull is aiming for.
@@ -476,6 +486,34 @@ CREATE TABLE IF NOT EXISTS captions (
     photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
     text     TEXT NOT NULL,
     changed  INTEGER NOT NULL
+);
+
+-- LIB-066: a photograph's colour label, 1 red to 4 blue (`catalog::Label`);
+-- one without a label has no row. A table of its own and no new version, as
+-- `captions` is, so an older Numa still writes this catalog. The triggers
+-- date a change in `photos.changed`, as a star's is, for Numa Home's rounds.
+CREATE TABLE IF NOT EXISTS labels (
+    photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    label    INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS labels_added AFTER INSERT ON labels
+BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS labels_changed AFTER UPDATE ON labels WHEN OLD.label IS NOT NEW.label
+BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS labels_taken AFTER DELETE ON labels
+BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = OLD.photo_id; END;
+
+-- LIB-067: what a photograph is filed under and who owns it: a title, a
+-- copyright, a place in words, and keywords one per line, each a path with
+-- `|` between its levels ("Places|Japan|Kyoto"). Its caption is `captions`.
+-- `changed` as `captions` has it. A table of its own and no new version.
+CREATE TABLE IF NOT EXISTS photo_info (
+    photo_id  INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    title     TEXT NOT NULL DEFAULT '',
+    copyright TEXT NOT NULL DEFAULT '',
+    location  TEXT NOT NULL DEFAULT '',
+    keywords  TEXT NOT NULL DEFAULT '',
+    changed   INTEGER NOT NULL
 );
 
 -- LIB-064: which chapter of an album a photograph is in, kept in its

@@ -196,19 +196,18 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
         let row = named_row(name, button);
         row.add_css_class("pass-row");
         column.append(&row);
+    }
 
-        if name == "People" {
-            let ready = numa::render::remove::is_installed() && numa::render::distractions::is_installed();
-            button.set_sensitive(ready);
-            if !ready {
-                let missing = gtk::Label::new(Some("Remove People needs LaMa and YOLOX. Preferences says which and where."));
-                missing.set_xalign(0.0);
-                missing.set_wrap(true);
-                missing.add_css_class("note");
-                missing.add_css_class("problem");
-                column.append(&missing);
-            }
-        }
+    let ready = numa::render::remove::is_installed() && numa::render::distractions::is_installed();
+    people.set_sensitive(ready);
+    if !ready {
+        people.set_tooltip_text(Some("Needs LaMa and YOLOX — see Preferences"));
+        let missing = gtk::Label::new(Some("Remove People needs LaMa and YOLOX. Preferences says which and where."));
+        missing.set_xalign(0.0);
+        missing.set_wrap(true);
+        missing.add_css_class("note");
+        missing.add_css_class("problem");
+        column.append(&missing);
     }
 
     column.append(&section_header("Your spots"));
@@ -216,8 +215,7 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     state.retouch.list.add_css_class("boxed-list");
     column.append(&state.retouch.list);
     let empty = &state.retouch.spots_empty;
-    empty.set_xalign(0.0);
-    empty.add_css_class("note");
+    empty_line(empty);
     column.append(empty);
 
     column

@@ -185,11 +185,26 @@ fn walk(server: &Arc<Server>, library: Library, full: bool) -> Option<Result<num
     let home = server.clone();
     server.home.blocking(move |catalog| {
         let changes = catalog.apply_scan(&library, &found);
+        if let Ok(changes) = &changes {
+            touch_marked(&home.store, catalog, library.id, &found, changes);
+        }
         if changes.as_ref().is_ok_and(|changes| changes.any()) {
             home.shelve(Some(library.id), catalog);
         }
         changes
     })
+}
+
+pub fn touch_marked(store: &crate::store::Store, catalog: &numa_io::catalog::Catalog, library: i64, found: &numa_io::catalog::Scan, changes: &numa_io::catalog::Changes) {
+    if !changes.sidecars.any() {
+        return;
+    }
+    let read: HashSet<&PathBuf> = found.sidecars.iter().map(|(path, _)| path).collect();
+    for photo in catalog.photos(library, &Default::default()).unwrap_or_default() {
+        if read.contains(&photo.path) {
+            store.touch(photo.id);
+        }
+    }
 }
 
 fn everything(server: &Server) -> Vec<(Library, Vec<Photo>)> {

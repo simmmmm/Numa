@@ -1,6 +1,7 @@
 pub mod color;
 pub mod document;
 pub mod profile;
+pub mod gamut;
 pub mod beautify;
 pub mod curve;
 pub mod mask;

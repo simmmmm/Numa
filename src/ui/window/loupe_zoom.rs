@@ -44,6 +44,8 @@ impl State {
 pub(super) fn build(state: &App) -> gtk::ScrolledWindow {
     let scroller = state.loupe.zoom.scroller.clone();
     scroller.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+
+    scroller.add_css_class("loupe-zoom");
     scroller.set_child(Some(&state.loupe.picture));
 
     let double = gtk::GestureClick::new();
@@ -127,6 +129,10 @@ pub(super) fn full_for(state: &App, at: usize) -> Option<gtk::gdk::Texture> {
     state.loupe.zoom.full.borrow().get(&id).cloned()
 }
 
+pub(super) fn forget(state: &App, id: i64) {
+    state.loupe.zoom.full.borrow_mut().remove(&id);
+}
+
 pub(super) fn sharpening(state: &App) -> bool {
     zoomed(state) && state.loupe.at.get().is_some_and(|at| full_for(state, at).is_none())
 }
@@ -155,6 +161,16 @@ fn one_to_one(state: &App, x: f64, y: f64) {
         return;
     }
     set_level(state, 1.0, x, y);
+}
+
+pub(super) fn one_to_one_here(state: &App) {
+    let (x, y) = middle(state);
+    one_to_one(state, x, y);
+}
+
+fn near(state: &App, at: usize) -> Vec<usize> {
+    let before = at.checked_sub(1).filter(|before| burst_run(state, at).contains(before));
+    [Some(at), Some(at + 1), before].into_iter().flatten().collect()
 }
 
 fn middle(state: &App) -> (f64, f64) {
@@ -282,9 +298,7 @@ pub(super) fn stepped(state: &App, centre: Option<(f64, f64)>) {
     if !zoomed(state) {
         return;
     }
-    let keep_ids: Vec<i64> = state.loupe.at.get().map_or(Vec::new(), |at| {
-        [Some(at), Some(at + 1)].into_iter().flatten().filter_map(|index| id_at(state, index)).collect()
-    });
+    let keep_ids: Vec<i64> = state.loupe.at.get().map_or(Vec::new(), |at| near(state, at).into_iter().filter_map(|index| id_at(state, index)).collect());
     state.loupe.zoom.full.borrow_mut().retain(|id, _| keep_ids.contains(id));
     apply(state);
     if let Some(point) = centre {
@@ -312,25 +326,28 @@ fn develop_next(state: &App) {
         home_fetch::fetch_first(state, id, develop_next);
     }
     let at_home = |id: &i64| state.grid.at_home.borrow().contains_key(id);
-    let wanted = [at, at + 1].into_iter().find_map(|index| {
+    let wanted = near(state, at).into_iter().find_map(|index| {
         let card = state.grid.lazy.borrow().get(index).map(|card| card.path.clone())?;
         let id = id_at(state, index).filter(|id| !at_home(id))?;
-        (!state.loupe.zoom.full.borrow().contains_key(&id)).then_some((id, card))
+        (!state.loupe.zoom.full.borrow().contains_key(&id)).then_some((id, card, loupe::edits_at(state, index)))
     });
-    let Some((id, path)) = wanted else { return };
+    let Some((id, path, edits)) = wanted else { return };
 
     state.loupe.zoom.busy.set(Some(id));
     let state = state.clone();
     glib::spawn_future_local(async move {
-        let developed = gio::spawn_blocking(move || raw::as_shot(&path)).await;
+
+        let developed = gio::spawn_blocking(move || match edits {
+            Some(edits) => numa::io::thumbs::render(&path, u32::MAX, &edits),
+            None => raw::as_shot(&path),
+        })
+        .await;
         state.loupe.zoom.busy.set(None);
         match developed {
             Ok(Ok(image)) => {
 
-                let near = state.loupe.at.get().is_some_and(|at| {
-                    [at, at + 1].into_iter().any(|index| id_at(&state, index) == Some(id))
-                });
-                if zoomed(&state) && near {
+                let wanted = state.loupe.at.get().is_some_and(|at| near(&state, at).into_iter().any(|index| id_at(&state, index) == Some(id)));
+                if zoomed(&state) && wanted {
                     state.loupe.zoom.long_edge.set(Some(image.width().max(image.height())));
                     let centre = centre(&state);
                     state.loupe.zoom.full.borrow_mut().insert(id, crate::ui::display::texture(&image));

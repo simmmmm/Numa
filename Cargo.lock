@@ -699,6 +699,15 @@ dependencies = [
 
 [[package]]
 name = "dirs"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e8aa94d75141228480295a7d0e7feb620b1a5ad9f12bc40be62411e38cce4e"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
+name = "dirs"
 version = "7.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f"
@@ -2160,24 +2169,23 @@ dependencies = [
 
 [[package]]
 name = "multiversion"
-version = "0.8.0"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7edb7f0ff51249dfda9ab96b5823695e15a052dc15074c9dbf3d118afaf2c201"
+checksum = "18f07d0ab403c0c662001890da44da2500990d86e15788489cf9a94895f19e4e"
 dependencies = [
  "multiversion-macros",
- "target-features",
 ]
 
 [[package]]
 name = "multiversion-macros"
-version = "0.8.0"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b093064383341eb3271f42e381cb8f10a01459478446953953c75d24bd339fc0"
+checksum = "5e521b4032cf166c0d10a5d8598abd9858696612b9e2a4576ef97c7af4626bd6"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.114",
- "target-features",
+ "rustversion",
+ "syn 3.0.5",
 ]
 
 [[package]]
@@ -2406,10 +2414,10 @@ dependencies = [
 
 [[package]]
 name = "numa"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "byteorder",
- "dirs",
+ "dirs 7.0.0",
  "env_logger",
  "gio",
  "gtk4",
@@ -2439,9 +2447,9 @@ dependencies = [
 
 [[package]]
 name = "numa-core"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
- "dirs",
+ "dirs 7.0.0",
  "image",
  "libc",
  "rayon",
@@ -2451,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "numa-cull"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "image",
  "log",
@@ -2465,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "numa-gpu"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "bytemuck",
  "env_logger",
@@ -2481,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "numa-infer"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "image",
  "log",
@@ -2494,11 +2502,11 @@ dependencies = [
 
 [[package]]
 name = "numa-io"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "avif-serialize",
  "byteorder",
- "dirs",
+ "dirs 7.0.0",
  "env_logger",
  "flate2",
  "half",
@@ -2531,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "numa-render"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "image",
  "log",
@@ -2548,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "numa-server"
-version = "0.53.0"
+version = "0.54.0"
 dependencies = [
  "argon2",
  "axum",
@@ -2748,9 +2756,9 @@ dependencies = [
 
 [[package]]
 name = "ort"
-version = "2.0.0-rc.13"
+version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4336a1e2b38848325241c72889086886004e589b7c74f335e60a8e8db5138a0b"
+checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
  "ndarray",
  "ort-sys",
@@ -2761,9 +2769,9 @@ dependencies = [
 
 [[package]]
 name = "ort-sys"
-version = "2.0.0-rc.13"
+version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf211e3776eea6aec988552fa118dd746d70e1b1e5e244058d1c98015f3e5872"
+checksum = "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b"
 dependencies = [
  "hmac-sha256",
  "lzma-rust2",
@@ -3139,17 +3147,21 @@ dependencies = [
  "bitstream-io",
  "byteorder",
  "chrono",
+ "dirs 6.0.0",
  "enumn",
  "glob",
+ "half",
  "hex",
  "image",
  "itertools",
  "jxl-oxide",
  "lazy_static",
  "libflate",
+ "libloading",
  "log",
  "md5",
  "memmap2",
+ "moxcms",
  "multiversion",
  "num",
  "num_enum",
@@ -3694,12 +3706,6 @@ dependencies = [
  "toml 1.1.6+spec-1.1.0",
  "version-compare",
 ]
-
-[[package]]
-name = "target-features"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
 name = "target-lexicon"

@@ -30,6 +30,10 @@ pub struct Wanted {
 
     rating: Option<u8>,
 
+    label: Option<String>,
+
+    keyword: Option<String>,
+
     camera: Option<String>,
 
     place: Option<String>,
@@ -52,11 +56,11 @@ impl Wanted {
     }
 
     fn plain(&self) -> Option<String> {
-        let elsewhere = [&self.person, &self.album, &self.q, &self.thing, &self.by, &self.camera, &self.place, &self.region, &self.chapter];
+        let elsewhere = [&self.person, &self.album, &self.q, &self.thing, &self.by, &self.camera, &self.place, &self.region, &self.chapter, &self.keyword];
         if elsewhere.iter().any(|filter| given(filter).is_some()) {
             return None;
         }
-        Some(format!("{:?}", (self.library, given(&self.flag), self.rating, given(&self.date), given(&self.sort), given(&self.reversed))))
+        Some(format!("{:?}", (self.library, given(&self.flag), self.rating, given(&self.label), given(&self.date), given(&self.sort), given(&self.reversed))))
     }
 
     fn sorted(&self) -> Option<Sort> {
@@ -65,6 +69,7 @@ impl Wanted {
             Some("rating") => Some(Sort::Rating),
             Some("sharpness") => Some(Sort::Sharpness),
             Some("suggestion") => Some(Sort::Suggested),
+            Some("label") => Some(Sort::Label),
             _ => None,
         }
     }
@@ -166,7 +171,7 @@ impl Marks {
 
         let mut row = json!({
             "id": photo.id, "name": photo.path.file_name().map(|name| name.to_string_lossy()), "taken": when(photo),
-            "rating": photo.rating, "flag": crate::photos::flag_name(photo.flag), "edited": photo.edited, "raw": numa_io::raw::is_raw(&photo.path),
+            "rating": photo.rating, "flag": crate::photos::flag_name(photo.flag), "label": photo.label.name(), "edited": photo.edited, "raw": numa_io::raw::is_raw(&photo.path),
             "stack": stack, "v": crate::photos::version(photo),
         });
 
@@ -252,6 +257,14 @@ async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wa
     if let Some(stars) = wanted.rating {
         tests.push(("rating", Box::new(move |photo: &Photo| photo.rating >= stars)));
     }
+    if let Some(label) = given(&wanted.label) {
+        let label = crate::photos::label_from(&label)?;
+        tests.push(("label", Box::new(move |photo: &Photo| photo.label == label)));
+    }
+    if let Some(keyword) = given(&wanted.keyword) {
+        let keep: HashSet<i64> = infos(server, &ids).await?.into_iter().filter(|(_, info)| info.filed_under(&keyword)).map(|(id, _)| id).collect();
+        tests.push(("keyword", Box::new(move |photo: &Photo| keep.contains(&photo.id))));
+    }
     if let (Some(chapter), Some(album)) = (given(&wanted.chapter), given(&wanted.album)) {
         let of_chapter = server.home.ask(move |catalog| catalog.chapter_of(&album).unwrap_or_default()).await?;
         tests.push(("chapter", Box::new(move |photo: &Photo| match chapter.as_str() {
@@ -275,6 +288,12 @@ async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wa
         tests.push(("region", Box::new(move |photo: &Photo| keep.contains(&photo.id))));
     }
     Ok(tests)
+}
+
+async fn infos(server: &Server, libraries: &[i64]) -> Result<HashMap<i64, numa_io::catalog::Info>, Fail> {
+    let ids = libraries.to_vec();
+    let infos = server.home.ask(move |catalog| ids.iter().filter_map(|&id| catalog.infos(id).ok()).flatten().map(|(id, (info, _))| (id, info)).collect()).await?;
+    Ok(infos)
 }
 
 async fn cameras(server: &Server, libraries: &[i64]) -> Result<HashMap<i64, String>, Fail> {
@@ -497,6 +516,7 @@ pub async fn filters(State(server): State<Arc<Server>>, Signed(me): Signed, Quer
         photos.into_iter().for_each(|id| named.entry(id).or_default().push(name.clone()));
     }
     let cameras = cameras(&server, &ids).await?;
+    let infos = infos(&server, &ids).await?;
     let owners = crate::by::owners(&server, &libraries).await?;
     let (places, looking) = crate::places::known(&server, &photos);
     let answer = tokio::task::spawn_blocking(move || {
@@ -524,6 +544,8 @@ pub async fn filters(State(server): State<Arc<Server>>, Signed(me): Signed, Quer
             "by": by,
             "things": tally(within("thing").iter().flat_map(|photo| saw.get(&photo.id).into_iter().flatten().map(|&at| words::THINGS[at]))),
             "flags": tally(within("flag").iter().map(|photo| crate::photos::flag_name(photo.flag))),
+            "labels": tally(within("label").iter().map(|photo| photo.label.name())),
+            "keywords": tally(within("keyword").iter().flat_map(|photo| infos.get(&photo.id).into_iter().flat_map(|info| info.keywords.iter().map(String::as_str)))),
             "ratings": ratings,
         })
     })
@@ -585,6 +607,7 @@ pub async fn in_step(
                         "taken": when(photo),
                         "rating": photo.rating,
                         "flag": crate::photos::flag_name(photo.flag),
+                        "label": photo.label.name(),
                         "edited": photo.edited,
                         "updated": changed,
                     })
@@ -597,6 +620,7 @@ pub async fn in_step(
     if asked.gone == Some(1) {
         crate::sync::with_albums(&server, &mut rows).await?;
         crate::sync::with_captions(&server, id, &mut rows).await?;
+        crate::sync::with_infos(&server, id, &mut rows).await?;
         rows.extend(crate::sync::deletes(&server, id, since));
     }
     if asked.synced == Some(1) {
@@ -643,6 +667,7 @@ mod tests {
             taken: None,
             rating: 0,
             flag: numa_io::catalog::Flag::None,
+            label: numa_io::catalog::Label::None,
             sharpness: None,
             blown: None,
             best_of_burst: false,

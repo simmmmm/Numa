@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use numa_io::catalog::{library_of, Flag, Photo};
+use numa_io::catalog::{library_of, Flag, Info, Label, Photo};
 use numa_io::thumbs;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,18 +25,19 @@ pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(
         let (server, photo) = (server.clone(), photo.clone());
         tokio::task::spawn_blocking(move || (numa_io::raw::summary(&path), crate::map::spot_of(&server, &photo))).await.map_err(Fail::internal)?
     };
-    let (people, albums, caption) = server
+    let (people, albums, caption, info) = server
         .home
         .ask(move |catalog| {
             let people = catalog.people(library_of(id)).unwrap_or_default();
             let people: Vec<String> = people.into_iter().filter(|(_, ids)| ids.contains(&id)).map(|(name, _)| name).collect();
-            (people, catalog.albums_of(&[id]).unwrap_or_default().remove(&id).unwrap_or_default(), catalog.caption(id).ok().flatten())
+            let albums = catalog.albums_of(&[id]).unwrap_or_default().remove(&id).unwrap_or_default();
+            (people, albums, catalog.caption(id).ok().flatten(), catalog.info(id).unwrap_or_default())
         })
         .await?;
 
     let library: Vec<_> = server.home.library(library_of(id)).into_iter().collect();
     let by = crate::by::owners(&server, &library).await?.remove(&id);
-    let chosen = library.first().is_some_and(|library| server.store.authors().contains_key(&(library.id, crate::manage::within(library, &photo.path))));
+    let chosen = library.first().is_some_and(|library| server.store.author(library.id, &crate::manage::within(library, &photo.path)).is_some());
     let summary = summary.as_ref();
 
     let exposure: Vec<String> = [
@@ -66,6 +67,9 @@ pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(
         "caption": caption,
         "rating": photo.rating,
         "flag": flag_name(photo.flag),
+
+        "label": photo.label.name(),
+        "info": info,
         "edited": photo.edited,
         "library": library_of(id),
         "by": by,
@@ -428,6 +432,8 @@ pub async fn edits_get(State(server): State<Arc<Server>>, Signed(me): Signed, Pa
 pub struct Marks {
     rating: u8,
     flag: String,
+
+    label: Option<String>,
 }
 
 pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(marks): Json<Marks>) -> Result<Json<Value>, Fail> {
@@ -437,10 +443,30 @@ pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Path(i
         return Err(Fail::bad("A rating is 0 to 5 stars."));
     }
 
-    let rating = marks.rating;
-    server.home.ask(move |catalog| catalog.set_rating(id, rating).and_then(|()| catalog.set_flag(id, flag))).await?.map_err(Fail::internal)?;
-    server.home.amend(id, |photo| (photo.rating, photo.flag) = (rating, flag));
+    let (rating, label) = (marks.rating, marks.label.as_deref().map(label_from).transpose()?);
+    server
+        .home
+        .ask(move |catalog| {
+            catalog.set_rating(id, rating).and_then(|()| catalog.set_flag(id, flag)).and_then(|()| label.map_or(Ok(()), |label| catalog.set_label(id, label)))
+        })
+        .await?
+        .map_err(Fail::internal)?;
+    server.home.amend(id, |photo| {
+        (photo.rating, photo.flag) = (rating, flag);
+        photo.label = label.unwrap_or(photo.label);
+    });
     Ok(Json(json!({ "updated": server.store.touch(id) })))
+}
+
+pub async fn info(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(said): Json<Info>) -> Result<Json<Value>, Fail> {
+    server.home.photo(&me, id, Level::Edit)?;
+    let info = said.tidy();
+    if let Some(why) = info.refused() {
+        return Err(Fail::bad(why));
+    }
+    let kept = info.clone();
+    server.home.ask(move |catalog| catalog.set_info(id, &kept)).await?.map_err(Fail::internal)?;
+    Ok(Json(json!({ "updated": server.store.touch(id), "info": info })))
 }
 
 #[derive(Deserialize)]
@@ -478,7 +504,7 @@ pub async fn changed(
 }
 
 pub fn updated(server: &Server, photo: &Photo) -> i64 {
-    server.store.updated().get(&photo.id).copied().unwrap_or(0).max(photo.mtime)
+    server.store.updated_at(photo.id).unwrap_or(0).max(photo.mtime)
 }
 
 pub fn flag_from(name: &str) -> Result<Flag, Fail> {
@@ -487,6 +513,14 @@ pub fn flag_from(name: &str) -> Result<Flag, Fail> {
         "pick" => Ok(Flag::Picked),
         "reject" => Ok(Flag::Rejected),
         _ => Err(Fail::bad("A flag is none, pick or reject.")),
+    }
+}
+
+pub fn label_from(name: &str) -> Result<Label, Fail> {
+    let label = Label::from_name(name);
+    match label.name() == name.trim().to_ascii_lowercase() {
+        true => Ok(label),
+        false => Err(Fail::bad("A colour label is none, red, yellow, green or blue.")),
     }
 }
 
@@ -523,6 +557,55 @@ mod tests {
         assert_eq!(super::stamp(path, 100, true), None);
         assert_eq!(super::stamp(std::path::Path::new("/photos/a.mp4"), 100, false), None);
         assert_eq!(super::caching(None, Some(&now)), "private, no-cache");
+    }
+
+    #[test]
+    fn a_label_and_info_are_kept_and_listed() {
+        use crate::share::tests::http::{account, ask, fixture};
+        let fixture = fixture();
+        let who = account("Label Setter", crate::grants::Level::Edit);
+        let id = fixture.ids[2];
+        let put = |path: &str, body: &str| ask("PUT", &format!("/api/v1/photos/{id}/{path}"), Some(&who), body, "");
+        let listed = |query: &str| ask("GET", &format!("/api/v1/timeline/all?{query}"), Some(&who), "", "").json();
+        let has = |rows: &serde_json::Value| rows.as_array().unwrap().iter().any(|row| row["id"] == id);
+        assert_eq!(put("marks", r#"{"rating":0,"flag":"none","label":"Purple"}"#).status, 400);
+        assert_eq!(put("marks", r#"{"rating":0,"flag":"none","label":"green"}"#).status, 200);
+        assert!(has(&listed("label=green&sort=label")), "filtered by its label, from the shelf");
+        assert!(!has(&listed("label=red&sort=label")));
+        assert_eq!(put("marks", r#"{"rating":0,"flag":"none"}"#).status, 200, "an older client's marks");
+        let detail = ask("GET", &format!("/api/v1/photos/{id}"), Some(&who), "", "").json();
+        assert_eq!(detail["label"], "green", "a mark without a label leaves it");
+        let bulk = ask("POST", "/api/v1/photos/marks", Some(&who), &format!(r#"{{"ids":[{id}],"label":"blue"}}"#), "");
+        assert_eq!(bulk.status, 200);
+        assert!(has(&listed("label=blue&sort=label")));
+
+        let long = serde_json::json!({ "title": "x".repeat(numa_io::catalog::INFO_LIMIT + 1) }).to_string();
+        assert_eq!(put("info", &long).status, 400);
+        let kept = put("info", r#"{"title":" The ferry ","keywords":["Places | Japan|Kyoto","boats"]}"#).json();
+        assert_eq!(kept["info"]["keywords"], serde_json::json!(["Places|Japan|Kyoto", "boats"]), "{kept}");
+        assert!(has(&listed("keyword=Japan&sort=label")), "filed under every level");
+        let filters = ask("GET", "/api/v1/filters", Some(&who), "", "").json();
+        assert!(filters["labels"].as_array().unwrap().iter().any(|row| row[0] == "blue"), "{filters}");
+
+        let library = numa_io::catalog::library_of(id);
+        let rows = ask("GET", &format!("/api/v1/libraries/{library}/photos?gone=1&rules=0"), Some(&fixture.sam), "", "").json();
+        let rows: Vec<numa_io::home::sync::Remote> = serde_json::from_value(rows).unwrap();
+        assert!(rows.iter().filter(|row| row.deleted.is_none()).all(|row| row.label.is_some() && row.info.is_some()), "said for every photograph");
+        let row = rows.iter().find(|row| row.id == id.to_string()).unwrap();
+        assert_eq!((row.label.as_deref(), row.info.as_ref().map(|info| info.title.as_str())), (Some("blue"), Some("The ferry")));
+        assert_eq!(numa_io::home::sync::rules_after(&Default::default(), &rows), numa_io::home::sync::RULES);
+
+        let server = &fixture.server;
+        let photo = server.home.any_photo(id).unwrap();
+        let kept = server.home.blocking(move |catalog| crate::manage::keep(catalog, &photo, None)).unwrap();
+        server.home.blocking(move |catalog| catalog.set_label(id, numa_io::catalog::Label::None).and_then(|()| catalog.set_info(id, &numa_io::catalog::Info::default()))).unwrap().unwrap();
+        let path = server.home.any_photo(id).unwrap().path;
+        server.home.blocking(move |catalog| crate::manage::give(catalog, id, &path, &kept));
+        let (label, info) = server.home.blocking(move |catalog| (catalog.label(id).unwrap(), catalog.info(id).unwrap())).unwrap();
+        assert_eq!((label, info.title.as_str()), (numa_io::catalog::Label::Blue, "The ferry"));
+
+        assert_eq!(put("marks", r#"{"rating":0,"flag":"none","label":"none"}"#).status, 200);
+        assert_eq!(put("info", "{}").status, 200);
     }
 
     #[test]

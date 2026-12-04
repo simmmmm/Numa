@@ -42,6 +42,7 @@ pub(super) fn sync_document(state: &App) {
 
             mask.colour.hue = state.colour.mask_hue.value() as f32;
             mask.colour.saturation = state.colour.mask_colour_strength.value() as f32;
+            mask.unrecognisable = state.panel.mask_unrecognisable.value() as f32;
             photo.document.set_masks(masks);
             return;
         }

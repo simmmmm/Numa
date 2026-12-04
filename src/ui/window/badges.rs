@@ -52,6 +52,7 @@ pub(super) fn make_card(state: &App) -> gtk::Widget {
     away.add_css_class("card-away");
     let edited = edited_mark();
     marks.append(&away);
+    marks.append(&label_mark());
     marks.append(&edited);
 
     let caption = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -132,13 +133,38 @@ fn star_under(x: f64, width: i32) -> u8 {
 }
 
 pub(super) fn edited_mark() -> gtk::Box {
-    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    dot.add_css_class("card-dot");
+    let sliders = gtk::Image::from_icon_name("numa-sliders-symbolic");
+    sliders.set_pixel_size(10);
     let edited = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     edited.add_css_class("card-badge");
     edited.add_css_class("card-edited");
-    edited.append(&dot);
+    edited.append(&sliders);
+    edited.update_property(&[gtk::accessible::Property::Label("Edited")]);
     edited
+}
+
+pub(super) fn label_mark() -> gtk::Box {
+    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dot.add_css_class("card-dot");
+
+    dot.set_valign(gtk::Align::Center);
+    let mark = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    mark.add_css_class("card-badge");
+    mark.add_css_class("card-label");
+    mark.append(&dot);
+    mark
+}
+
+pub(super) fn paint_label_mark(mark: &gtk::Widget, label: Label) {
+    mark.set_visible(label != Label::None);
+    for each in Label::ALL {
+        let class = format!("label-{}", each.name());
+        match each == label {
+            true => mark.add_css_class(&class),
+            false => mark.remove_css_class(&class),
+        }
+    }
+    mark.update_property(&[gtk::accessible::Property::Label(&format!("{} Label", label.word()))]);
 }
 
 struct CardParts {
@@ -147,6 +173,7 @@ struct CardParts {
     burst: gtk::Box,
     away: gtk::Widget,
     edited: gtk::Widget,
+    label: gtk::Widget,
     name: gtk::Label,
     stars: gtk::Label,
 
@@ -162,6 +189,7 @@ impl CardParts {
             burst: part(card, "card-burst")?,
             away: part(card, "card-away")?,
             edited: part(card, "card-edited")?,
+            label: part(card, "card-label")?,
             name: part(card, "card-name")?,
             stars: part(card, "card-stars")?,
             home: part(card, "card-home")?,
@@ -195,10 +223,16 @@ pub(super) fn bind_card(state: &App, card: &gtk::Widget, index: usize) {
 
     parts.picture.set_paintable(thumb.texture.as_ref());
 
+    let moments = state.libraries.filter.borrow().moments;
     let burst = photo
         .burst
-        .filter(|_| photo.best_of_burst)
-        .and_then(|burst| state.grid.bursts.borrow().get(&(numa::io::catalog::library_of(photo.id), burst)).copied());
+        .filter(|_| photo.best_of_burst || moments)
+        .and_then(|burst| state.grid.bursts.borrow().get(&(numa::io::catalog::library_of(photo.id), burst)).copied())
+        .filter(|size| *size > 1);
+    match moments && burst.is_some() {
+        true => card.add_css_class("moment-stack"),
+        false => card.remove_css_class("moment-stack"),
+    }
     mark_card(state, card, &parts, photo, burst.map(|size| size as usize));
 }
 
@@ -206,6 +240,7 @@ fn mark_card(state: &App, card: &gtk::Widget, parts: &CardParts, photo: &Photo, 
     parts.name.set_text(&photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
     parts.stars.set_markup(&hover_stars(photo.rating));
     parts.edited.set_visible(photo.edited);
+    paint_label_mark(&parts.label, photo.label);
     parts.away.set_visible(state.catalog.is_offline(numa::io::catalog::library_of(photo.id)));
     let at_home = state.grid.at_home.borrow().contains_key(&photo.id);
     parts.home.set_visible(at_home);

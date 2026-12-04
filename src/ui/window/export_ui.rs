@@ -295,7 +295,7 @@ impl Controls {
         let strip_location = switch("Remove location", "Leave the camera's GPS position out");
         let strip_serials = switch("Remove camera serials", "Leave the body's and the lens's serial numbers out");
         let no_ai_training = switch("Prohibit AI training", "Say in the file that it may not be used to train AI");
-        let keywords = switch("Stars, caption and keywords", "The rating and the caption, and the people and albums it is in");
+        let keywords = switch("Stars, caption and keywords", "The rating, colour label, caption, title and keywords, and the people and albums it is in");
         let creator = entry("Creator");
         let copyright = entry("Copyright");
         let details = adw::ExpanderRow::new();

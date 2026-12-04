@@ -87,7 +87,7 @@ pub const SRGB_TO_XYZ_D50: Matrix3 = [
     [0.013_932_2, 0.097_104_5, 0.714_173_3],
 ];
 
-const XYZ_D50_TO_SRGB: Matrix3 = [
+pub(crate) const XYZ_D50_TO_SRGB: Matrix3 = [
     [3.133_856_1, -1.616_866_7, -0.490_614_6],
     [-0.978_768_4, 1.916_141_5, 0.033_454_0],
     [0.071_945_3, -0.228_991_4, 1.405_242_7],
@@ -522,7 +522,7 @@ pub struct Rendering {
     pub sensor_white: f32,
 }
 
-fn illuminant_temperature(code: u16) -> f32 {
+pub fn illuminant_temperature(code: u16) -> f32 {
     match code {
         1 => 5500.0,
         2 => 4200.0,
@@ -545,8 +545,10 @@ pub fn illuminant_mix(profile: &DngProfile, kelvin: f32) -> f32 {
         return 0.0;
     }
 
-    let t1 = illuminant_temperature(first);
-    let t2 = illuminant_temperature(second);
+    mired_mix(illuminant_temperature(first), illuminant_temperature(second), kelvin)
+}
+
+pub fn mired_mix(t1: f32, t2: f32, kelvin: f32) -> f32 {
     if (t1 - t2).abs() < 1.0 {
         return 0.0;
     }
@@ -609,8 +611,7 @@ impl Rendering {
             rgb = self.through(look, rgb);
         }
 
-        let out = multiply(&self.to_srgb, rgb);
-        [out[0].max(0.0), out[1].max(0.0), out[2].max(0.0)]
+        multiply(&self.to_srgb, rgb)
     }
 
     fn through(&self, table: &Table, rgb: [f32; 3]) -> [f32; 3] {

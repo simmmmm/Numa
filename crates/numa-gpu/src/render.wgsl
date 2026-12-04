@@ -229,6 +229,21 @@ fn apply_table(start: u32, dims: vec4<u32>, white: f32, rgb_in: vec3<f32>) -> ve
     return hsv_to_rgb(hsv) * white;
 }
 
+const GAMUT_THRESHOLD = vec3<f32>(0.815, 0.803, 0.880);
+const GAMUT_SCALE = vec3<f32>(0.32730188, 0.28593803, 0.14682146);
+const GAMUT_POWER: f32 = 1.2;
+
+fn compress_gamut(rgb: vec3<f32>) -> vec3<f32> {
+    let achromatic = max(max(rgb.x, rgb.y), rgb.z);
+    if (achromatic <= 0.0) {
+        return rgb;
+    }
+    let distance = (achromatic - rgb) / achromatic;
+    let normalised = max(distance - GAMUT_THRESHOLD, vec3<f32>(0.0)) / GAMUT_SCALE;
+    let compressed = GAMUT_THRESHOLD + GAMUT_SCALE * normalised / pow(1.0 + pow(normalised, vec3<f32>(GAMUT_POWER)), vec3<f32>(1.0 / GAMUT_POWER));
+    return select(rgb, achromatic - compressed * achromatic, distance >= GAMUT_THRESHOLD);
+}
+
 @compute @workgroup_size(256)
 fn colour(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
     let i = source_index_of(wid, lid);
@@ -257,11 +272,11 @@ fn colour(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
             if (has(LOOK)) {
                 rgb = apply_table(p.out_info.w, p.look_dims, p.whites.y, rgb);
             }
-            rgb = max(mul3(p.m_out, rgb), vec3<f32>(0.0));
+            rgb = mul3(p.m_out, rgb);
         } else {
             rgb = mul3(p.m_in, balanced / mult);
         }
-        rgb = max(rgb, vec3<f32>(0.0));
+        rgb = max(compress_gamut(rgb), vec3<f32>(0.0));
     }
     lin[i * 3u] = rgb.x;
     lin[i * 3u + 1u] = rgb.y;

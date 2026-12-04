@@ -7,6 +7,7 @@ pub(super) fn develop(
     flips: (bool, bool, bool),
     profile: Option<&CameraProfile>,
     wanted: &mut dyn FnMut() -> Option<f32>,
+    lift: f32,
     laps: &mut Laps,
     may_round: bool,
 ) -> Option<(LinearImage, (u32, u32))> {
@@ -34,7 +35,7 @@ pub(super) fn develop(
         may_round,
     };
     let exposure = |samples: &[f32]| {
-        wanted().and_then(|wanted| match_camera_exposure(wanted, samples, 1, profile)).unwrap_or(1.0)
+        wanted().and_then(|wanted| match_camera_exposure(wanted, samples, 1, profile)).unwrap_or(lift)
     };
 
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -67,10 +68,11 @@ fn mosaic(raw: &rawler::RawImage, demosaic: Demosaic, balance: [f32; 3]) -> Opti
         return None;
     }
     let xtrans = matches!(config.sensor, SensorType::Xtrans);
-    if !config.cfa.is_rgb() || raw.fuji_rotation_width.is_some() || raw.cpp != 1 {
+    if !config.cfa.is_rgb() || config.layout != rawler::cfa::CFALayout::Rectangular || raw.cpp != 1 {
         return None;
     }
 
+    let (black, white) = super::mosaic_levels(raw)?;
     let whole = rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
     let active = raw.active_area.unwrap_or(whole);
     let crop = match xtrans {
@@ -90,8 +92,8 @@ fn mosaic(raw: &rawler::RawImage, demosaic: Demosaic, balance: [f32; 3]) -> Opti
         pixels,
         width: raw.width,
         height: raw.height,
-        black: raw.blacklevel.as_bayer_array(),
-        white: raw.whitelevel.as_bayer_array(),
+        black,
+        white,
         cfa,
         xtrans,
         balance,
@@ -171,7 +173,7 @@ mod tests {
         let flips = metadata
             .as_ref()
             .and_then(|meta| meta.exif.orientation)
-            .map_or(rawler::Orientation::Normal, rawler::Orientation::from_u16)
+            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
             .to_flips();
         (raw, flips)
     }

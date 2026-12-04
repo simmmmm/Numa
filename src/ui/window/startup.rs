@@ -17,20 +17,20 @@ pub(super) fn fill_the_window(state: &App, window: &adw::ApplicationWindow) {
     }
     reload_libraries(state);
 
-    match super::sidebar::starts_on_photos(state) {
-        true => show_place(state, Place::Everywhere),
-        false => {
-            state.stack.set_visible_child_name("today");
-            glib::idle_add_local_once(glib::clone!(
-                #[strong] state,
-                move || super::today::show(&state)
-            ));
-        }
+    let today = !super::sidebar::starts_on_photos(state);
+    match today {
+        true => state.stack.set_visible_child_name("today"),
+        false => show_place(state, Place::Everywhere),
     }
-
-    glib::idle_add_local_once(glib::clone!(
+    after_first_frame(window, glib::clone!(
         #[strong] state,
-        move || super::places_page::count_at_start(&state)
+        move || {
+
+            if today && state.stack.visible_child_name().as_deref() == Some("today") {
+                super::today::show(&state);
+            }
+            glib::idle_add_local_once(move || super::places_page::count_at_start(&state));
+        }
     ));
 
     if !state.grid.welcome.get_visible() {
@@ -56,6 +56,29 @@ pub(super) fn fill_the_window(state: &App, window: &adw::ApplicationWindow) {
     open_requested(state);
 
     super::start_self_test(state, window);
+}
+
+fn after_first_frame(window: &adw::ApplicationWindow, then: impl FnOnce() + 'static) {
+    let started = std::time::Instant::now();
+    let then = std::cell::Cell::new(Some(then));
+    window.add_tick_callback(move |_, clock| {
+        let then = std::cell::Cell::new(then.take());
+        let painted: std::rc::Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> = Default::default();
+        let id = clock.connect_after_paint(glib::clone!(
+            #[strong] painted,
+            move |clock| {
+                if let Some(id) = painted.take() {
+                    clock.disconnect(id);
+                }
+                log::info!("first frame: {} ms after the window was filled", started.elapsed().as_millis());
+                if let Some(then) = then.take() {
+                    glib::idle_add_local_once(then);
+                }
+            }
+        ));
+        painted.set(Some(id));
+        glib::ControlFlow::Break
+    });
 }
 
 pub(super) fn show_editor(state: &App) {

@@ -13,36 +13,42 @@ struct Bitmap {
 }
 
 pub fn offsets(images: &[&LinearImage], reference: usize) -> Vec<(i32, i32)> {
-    let pyramids: Vec<Vec<Bitmap>> = images.par_iter().map(|image| pyramid(image)).collect();
-    let target = &pyramids[reference];
-
-    pyramids
+    let target = Target::of(images[reference]);
+    images
         .par_iter()
         .enumerate()
-        .map(|(index, pyramid)| {
-            if index == reference {
-                return (0, 0);
-            }
-            let mut offset = (0, 0);
-            for level in (0..LEVELS).rev() {
-                let centre = (offset.0 * 2, offset.1 * 2);
+        .map(|(index, image)| if index == reference { (0, 0) } else { target.offset(image) })
+        .collect()
+}
 
-                offset = centre;
-                let mut best = disagreement(&target[level], &pyramid[level], centre, centre);
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let candidate = (centre.0 + dx, centre.1 + dy);
-                        let error = disagreement(&target[level], &pyramid[level], candidate, centre);
-                        if error < best {
-                            best = error;
-                            offset = candidate;
-                        }
+pub struct Target(Vec<Bitmap>);
+
+impl Target {
+    pub fn of(image: &LinearImage) -> Self {
+        Target(pyramid(image))
+    }
+
+    pub fn offset(&self, image: &LinearImage) -> (i32, i32) {
+        let (target, pyramid) = (&self.0, pyramid(image));
+        let mut offset = (0, 0);
+        for level in (0..LEVELS).rev() {
+            let centre = (offset.0 * 2, offset.1 * 2);
+
+            offset = centre;
+            let mut best = disagreement(&target[level], &pyramid[level], centre, centre);
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let candidate = (centre.0 + dx, centre.1 + dy);
+                    let error = disagreement(&target[level], &pyramid[level], candidate, centre);
+                    if error < best {
+                        best = error;
+                        offset = candidate;
                     }
                 }
             }
-            offset
-        })
-        .collect()
+        }
+        offset
+    }
 }
 
 fn pyramid(image: &LinearImage) -> Vec<Bitmap> {

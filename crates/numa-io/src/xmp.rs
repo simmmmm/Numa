@@ -10,8 +10,10 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
     if !settings.creator.trim().is_empty() {
         elements += &format!("<dc:creator>{}</dc:creator>", list("Seq", &[settings.creator.trim().to_string()]));
     }
-    if !settings.copyright.trim().is_empty() {
-        let rights = escape(settings.copyright.trim());
+
+    let copyright = Some(about.info.copyright.trim()).filter(|own| !own.is_empty()).unwrap_or(settings.copyright.trim());
+    if !copyright.is_empty() {
+        let rights = escape(copyright);
         elements += &format!(r#"<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{rights}</rdf:li></rdf:Alt></dc:rights>"#);
         attributes += r#" xmpRights:Marked="True""#;
     }
@@ -26,9 +28,23 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
         if let Some(caption) = about.caption.as_deref().map(str::trim).filter(|caption| !caption.is_empty()) {
             elements += &format!(r#"<dc:description><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:description>"#, escape(caption));
         }
-        let keywords: Vec<String> = about.people.iter().chain(&about.albums).cloned().collect();
+        if let Some(label) = Some(about.label).filter(|label| *label != crate::catalog::Label::None) {
+            attributes += &format!(r#" xmp:Label="{}""#, label.word());
+        }
+        if !about.info.title.is_empty() {
+            elements += &format!(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:title>"#, escape(&about.info.title));
+        }
+
+        if !about.info.location.is_empty() && !settings.strip_location {
+            attributes += &format!(r#" Iptc4xmpCore:Location="{}""#, escape(&about.info.location));
+        }
+        let keywords = subjects(about);
         if !keywords.is_empty() {
             elements += &format!("<dc:subject>{}</dc:subject>", list("Bag", &keywords));
+        }
+
+        if !about.info.keywords.is_empty() {
+            elements += &format!("<lr:hierarchicalSubject>{}</lr:hierarchicalSubject>", list("Bag", &about.info.keywords));
         }
         if !about.people.is_empty() {
             elements += &format!("<Iptc4xmpExt:PersonInImage>{}</Iptc4xmpExt:PersonInImage>", list("Bag", &about.people));
@@ -42,8 +58,13 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
         return None;
     }
     Some(format!(
-        r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmlns:plus="http://ns.useplus.org/ldf/xmp/1.0/"{attributes}>{elements}</rdf:Description>"#
+        r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" xmlns:plus="http://ns.useplus.org/ldf/xmp/1.0/" xmlns:lr="http://ns.adobe.com/lightroom/1.0/" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"{attributes}>{elements}</rdf:Description>"#
     ))
+}
+
+pub fn subjects(about: &Description) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    about.people.iter().chain(&about.albums).cloned().chain(about.info.every_level()).filter(|keyword| seen.insert(keyword.to_lowercase())).collect()
 }
 
 pub fn packet(description: &str) -> String {
@@ -72,7 +93,7 @@ mod tests {
     fn the_catalogue_and_the_photographer_are_described() {
         let settings = ExportSettings { creator: "Sam".into(), copyright: "© 2026 T & co".into(), ..ExportSettings::default() };
         let caption = Some(" Low tide & a <red> boat,\nbefore six. ".to_string());
-        let about = Description { rating: 4, people: vec!["Anna".into()], albums: vec!["Portfolio".into()], caption, position: None };
+        let about = Description { rating: 4, people: vec!["Anna".into()], albums: vec!["Portfolio".into()], caption, ..Description::default() };
         let text = description(&settings, &about, None).unwrap();
         assert!(text.contains(r#"xmp:Rating="4""#));
         assert!(text.contains("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Low tide &amp; a &lt;red&gt; boat,\nbefore six.</rdf:li></rdf:Alt></dc:description>"), "{text}");
@@ -87,5 +108,27 @@ mod tests {
         assert_eq!(description(&quiet, &about, None), None, "nothing asked for, nothing written");
         let plain = Description { caption: Some("  ".into()), ..Description::default() };
         assert!(!description(&ExportSettings::default(), &plain, None).unwrap_or_default().contains("dc:description"), "no words, no caption");
+    }
+
+    #[test]
+    fn labels_and_keywords_are_described() {
+        use crate::catalog::{Info, Label};
+        let info = Info {
+            title: "Low <tide>".into(),
+            copyright: "© Alex".into(),
+            location: "Harbour".into(),
+            keywords: vec!["Places|Coast|Harbour".into(), "Boats".into(), "anna".into()],
+        };
+        let about = Description { people: vec!["Anna".into()], label: Label::Green, info, ..Description::default() };
+        let settings = ExportSettings { copyright: "© Sam".into(), ..ExportSettings::default() };
+        let text = description(&settings, &about, None).unwrap();
+        assert!(text.contains(r#"xmp:Label="Green""#), "{text}");
+        assert!(text.contains(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Low &lt;tide&gt;</rdf:li></rdf:Alt></dc:title>"#));
+        assert!(text.contains("© Alex") && !text.contains("© Sam"), "its own copyright wins");
+        assert!(text.contains(r#"Iptc4xmpCore:Location="Harbour""#));
+        assert!(text.contains("<dc:subject><rdf:Bag><rdf:li>Anna</rdf:li><rdf:li>Places</rdf:li><rdf:li>Coast</rdf:li><rdf:li>Harbour</rdf:li><rdf:li>Boats</rdf:li></rdf:Bag></dc:subject>"), "{text}");
+        assert!(text.contains("<lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Coast|Harbour</rdf:li><rdf:li>Boats</rdf:li><rdf:li>anna</rdf:li></rdf:Bag></lr:hierarchicalSubject>"));
+        let away = ExportSettings { strip_location: true, ..settings };
+        assert!(!description(&away, &about, None).unwrap().contains("Location"), "the place stays behind with the GPS");
     }
 }

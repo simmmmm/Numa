@@ -332,6 +332,10 @@ impl Store {
         })
         .unwrap_or_default()
     }
+
+    pub fn updated_at(&self, photo: i64) -> Option<i64> {
+        self.with(|conn| conn.query_row("SELECT at FROM updated WHERE photo = ?1", [photo], |row| row.get(0))).ok()
+    }
 }
 
 impl Store {
@@ -511,6 +515,11 @@ impl Store {
         .unwrap_or_default()
     }
 
+    pub fn author(&self, library: i64, path: &str) -> Option<String> {
+        self.with(|conn| conn.query_row("SELECT account FROM authors WHERE library = ?1 AND path = ?2", params![library, path], |row| row.get(0)))
+            .ok()
+    }
+
     pub fn set_author(&self, library: i64, path: &str, account: Option<&str>) -> Result<(), String> {
         self.with(|conn| match account {
             Some(account) => conn.execute("INSERT OR REPLACE INTO authors (library, path, account) VALUES (?1, ?2, ?3)", params![library, path, account]),
@@ -583,6 +592,19 @@ mod tests {
         assert!(store.put_edits(1, Some(0), Some("b"), "c"), "based on an older state: stale");
         let kept: String = store.with(|c| c.query_row("SELECT edits FROM edit_versions WHERE photo = 1", [], |r| r.get(0))).unwrap();
         assert_eq!(kept, "b", "the older edit is kept, not overwritten");
+    }
+
+    #[test]
+    fn one_photograph_is_read_by_key() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        assert_eq!(store.updated_at(7), None);
+        let at = store.touch(7);
+        assert_eq!(store.updated_at(7), Some(at));
+        assert_eq!(store.updated().get(&7).copied(), Some(at));
+        assert_eq!(store.author(1, "a.RAF"), None);
+        store.set_author(1, "a.RAF", Some("Anna")).unwrap();
+        assert_eq!(store.author(1, "a.RAF").as_deref(), Some("Anna"));
+        assert_eq!(store.author(2, "a.RAF"), None, "another library's is not this one");
     }
 
     #[test]

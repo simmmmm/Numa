@@ -1,6 +1,6 @@
 'use strict';
 
-const TOKEN_KINDS = { library: S.library, person: S.person, place: S.placeLabel, region: S.placeLabel, camera: S.camera, date: S.date, thing: S.thing };
+const TOKEN_KINDS = { library: S.library, person: S.person, place: S.placeLabel, region: S.placeLabel, camera: S.camera, date: S.date, thing: S.thing, keyword: S.keywords };
 const tokensOf = params => FILTERS.filter(key => TOKEN_KINDS[key] && params.get(key));
 const tokenSaid = (key, value, list = state.libraries) => key === 'library'
   ? libraryName(list?.find(one => String(one.id) === value) || { name: S.library })
@@ -90,6 +90,8 @@ async function suggestions(data, text) {
     [S.things, pairs('thing', filters?.things)],
     [S.places, placeRows(places, row)],
     [S.people, pairs('person', filters?.people)],
+
+    [S.keywords, pairs('keyword', filters?.keywords)],
     [S.cameras, pairs('camera', filters?.cameras)],
     [S.dates, await dateRows(data, months, text, row)],
     [S.libraries, (filters?.libraries || []).map(([id, n]) => { const one = list.find(one => one.id === id); return one && row('library', id, libraryName(one), n); })],

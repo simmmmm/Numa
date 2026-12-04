@@ -7,6 +7,7 @@ pub mod effects;
 pub mod align;
 pub mod beautify;
 pub mod bracket;
+pub mod burst;
 pub mod card;
 pub mod closed_form;
 pub mod classify;
@@ -22,6 +23,7 @@ pub mod retouch;
 pub mod sam;
 pub mod scope;
 pub mod segment;
+mod unrecognisable;
 
 use image::RgbImage;
 use std::borrow::Cow;
@@ -168,7 +170,13 @@ pub fn to_working_space<'a>(
 
     match ColourSpace::Srgb.convert_to(document.working_space) {
         Some(matrix) => into_space(&mut data, &matrix),
-        None => data.par_iter_mut().for_each(|value| *value = value.max(0.0)),
+
+        None => data.par_chunks_exact_mut(3).for_each(|pixel| {
+            let compressed = numa_core::gamut::compress([pixel[0], pixel[1], pixel[2]]);
+            for (channel, value) in pixel.iter_mut().zip(compressed) {
+                *channel = value.max(0.0);
+            }
+        }),
     }
 
     let mut working = LinearImage::new(source.width, source.height, data)
@@ -1090,9 +1098,10 @@ fn apply_masks(
             continue;
         }
 
-        let field = numa_core::mask::field_among(&masks, index, width, height, region, map);
+        let mut field = numa_core::mask::field_among(&masks, index, width, height, region, map);
+        let hides = unrecognisable::harden(&mut field, mask.unrecognisable, mask.opacity);
 
-        let Some((top, bottom)) = rows_to_work(&mask.basic, &field, width, height) else { continue };
+        let Some((top, bottom)) = rows_to_work(&mask.basic, hides, &field, width, height) else { continue };
 
         let rows = [
             region[0],
@@ -1170,6 +1179,7 @@ fn apply_masks(
         );
 
         finish_mask(&mask, &mut local, width, height, rows, space, detail_scale, display_referred);
+        unrecognisable::apply(&mut local, width, height, rows, mask.unrecognisable, field);
 
         data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
             let weight = field[index];
@@ -1262,10 +1272,11 @@ fn tint_of(colour: numa_core::mask::Tint, weights: [f32; 3]) -> ([f32; 3], f32) 
     (hue_of, (colour.saturation / 100.0).clamp(0.0, 1.0) * 0.6)
 }
 
-fn rows_to_work(basic: &Basic, field: &[f32], width: usize, height: usize) -> Option<(usize, usize)> {
+fn rows_to_work(basic: &Basic, whole: bool, field: &[f32], width: usize, height: usize) -> Option<(usize, usize)> {
     const MARGIN: usize = 64;
     let (first, last) = covered_rows(field, width)?;
-    if measures_frame(basic) {
+
+    if whole || measures_frame(basic) {
         return Some((0, height.saturating_sub(1)));
     }
     Some((first.saturating_sub(MARGIN), (last + MARGIN).min(height.saturating_sub(1))))
@@ -1326,7 +1337,7 @@ pub fn tiles_with_guide(document: &Document) -> bool {
 
     document.basic().effects.dehaze == 0.0
         && document.basic().effects.mist == 0.0
-        && document.masks().iter().all(|mask| mask.is_idle() || mask.covers_nothing() || !measures_frame(&mask.basic))
+        && document.masks().iter().all(|mask| mask.is_idle() || mask.covers_nothing() || !(measures_frame(&mask.basic) || mask.unrecognisable != 0.0))
         && document.beautify().is_identity()
 }
 
@@ -2824,7 +2835,7 @@ mod tests {
         field[300 * width..310 * width].fill(1.0);
 
         let plain = Basic::local();
-        assert_eq!(rows_to_work(&plain, &field, width, height), Some((236, 373)), "its rows and the margin");
+        assert_eq!(rows_to_work(&plain, false, &field, width, height), Some((236, 373)), "its rows and the margin");
 
         for pass in ["hdr", "clarity", "texture", "dehaze"] {
             let mut basic = Basic::local();
@@ -2834,9 +2845,9 @@ mod tests {
                 "texture" => basic.presence.texture = 30.0,
                 _ => basic.effects.dehaze = 30.0,
             }
-            assert_eq!(rows_to_work(&basic, &field, width, height), Some((0, height - 1)), "{pass}");
+            assert_eq!(rows_to_work(&basic, false, &field, width, height), Some((0, height - 1)), "{pass}");
         }
-        assert_eq!(rows_to_work(&plain, &vec![0.0; width * height], width, height), None, "nothing covered");
+        assert_eq!(rows_to_work(&plain, false, &vec![0.0; width * height], width, height), None, "nothing covered");
     }
 
     #[test]
@@ -2863,6 +2874,36 @@ mod tests {
                 untouched.get_pixel(4, y)[0],
                 "row {y} is outside the mask and untouched"
             );
+        }
+    }
+
+    #[test]
+    fn unrecognisable_takes_the_detail_out() {
+        use numa_core::mask::{Mask, Shape};
+
+        let (width, height) = (240usize, 160usize);
+        let flat = LinearImage::new(width as u32, height as u32, vec![MIDDLE_GREY; width * height * 3]);
+        let checker: Vec<f32> = (0..width * height * 3)
+            .map(|i| if ((i / 3) % width / 2 + (i / 3) / width / 2) % 2 == 0 { MIDDLE_GREY * 0.5 } else { MIDDLE_GREY * 1.5 })
+            .collect();
+        let detailed = LinearImage::new(width as u32, height as u32, checker);
+        for amount in [-100.0, -20.0, 20.0, 100.0] {
+
+            let mut mask = Mask::new(Shape::radial());
+            mask.unrecognisable = amount;
+            mask.opacity = 0.5;
+            assert!(!mask.is_idle());
+            let mut document = plain();
+            document.set_masks(vec![mask]);
+            assert!(!tiles_cleanly(&document), "{amount}: the frame is rendered whole");
+            assert_eq!(card::plan(&document, &flat, &Default::default(), 1.0).err(), Some("unrecognisable"));
+            let out = develop(&document, &detailed, &Default::default());
+            let untouched = develop(&plain(), &detailed, &Default::default());
+            let step = |image: &image::RgbImage| {
+                (120..168u32).flat_map(|x| (76..84u32).map(move |y| (x, y))).map(|(x, y)| (image.get_pixel(x, y)[0] as i32 - image.get_pixel(x + 1, y)[0] as i32).abs()).max().unwrap()
+            };
+            assert!(step(&untouched) > 40, "the checker is there to hide");
+            assert!(step(&out) <= 3, "{amount}: a step of {} left", step(&out));
         }
     }
 

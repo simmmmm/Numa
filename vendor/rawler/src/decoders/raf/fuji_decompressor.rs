@@ -6,6 +6,7 @@
 /// Copyright (C) 2017 Uwe Müssel
 /// Copyright (C) 2017 Roman Lebedev
 /// Copyright (C) 2022 Daniel Vogelbacher
+use crate::RawlerError;
 use rayon::prelude::*;
 use std::{fmt::Display, mem::size_of};
 
@@ -14,13 +15,37 @@ use crate::{
   bits::{Endian, log2ceil},
   buffer::PaddedBuf,
   cfa::CFAColor,
-  imgop::Dim2,
-  pixarray::{PixU16, SharedPix2D},
-  pumps::{BitPump, BitPumpMSB, ByteStream},
+  imgop::{Dim2, Point, Rect},
+  pixarray::{DisjointRegionMut, ImageRegionMut, PixU16},
+  pumps::{BitPump, BitPumpError, BitPumpMSB, ByteStream, ByteStreamError},
 };
 
 /// A single gradient with two points
 type Gradient = (i32, i32);
+
+/// Error of the decoder loop. It's small and Copy, so the results of the
+/// decoder functions are returned in registers.
+#[derive(Debug, Clone, Copy)]
+enum DecodeError {
+  Pump(BitPumpError),
+  InvalidCode(i32),
+}
+
+impl From<BitPumpError> for DecodeError {
+  fn from(err: BitPumpError) -> Self {
+    Self::Pump(err)
+  }
+}
+
+impl From<DecodeError> for String {
+  #[cold]
+  fn from(err: DecodeError) -> Self {
+    match err {
+      DecodeError::Pump(err) => err.to_string(),
+      DecodeError::InvalidCode(code) => format!("Fuji decompressor: invalid code: {}", code),
+    }
+  }
+}
 
 #[derive(Clone, Debug)]
 struct Strip {
@@ -139,14 +164,14 @@ impl Header {
       //|| self.lossless != 1
       || self.raw_height > 0x3000
       || (self.raw_height as usize) < Strip::line_height()
-      || (self.raw_height as usize) % Strip::line_height() != 0
+      || !(self.raw_height as usize).is_multiple_of(Strip::line_height())
       || self.raw_width > 0x3000
       || self.raw_width < 0x300
-      || self.raw_width % 24 != 0
+      || !self.raw_width.is_multiple_of(24)
       || self.raw_rounded_width > 0x3000
       || self.block_size != 0x300
       || self.raw_rounded_width < self.block_size
-      || self.raw_rounded_width % self.block_size != 0
+      || !self.raw_rounded_width.is_multiple_of(self.block_size)
       || self.raw_rounded_width - self.raw_width >= self.block_size
       || self.blocks_in_row > 0x10
       || self.blocks_in_row == 0
@@ -162,7 +187,14 @@ impl Header {
 
 impl Strip {
   #[inline(always)]
-  fn decompress_strip(&self, src: &PaddedBuf, header: &Header, params: &Params, q_bases: Option<&[u8]>, out: &mut PixU16) {
+  fn decompress_strip(
+    &self,
+    src: &PaddedBuf,
+    header: &Header,
+    params: &Params,
+    q_bases: Option<&[u8]>,
+    out: &mut DisjointRegionMut<u16>,
+  ) -> std::result::Result<(), String> {
     let mut info_block = CompressedBlock::new(header, params);
     log::debug!("Fuji strip offset: {}, len: {}", self.offset, self.size);
 
@@ -214,9 +246,9 @@ impl Strip {
       }
 
       if header.raw_type == 16 {
-        info_block.fuji_xtrans_decode_block(&mut pump, &params);
+        info_block.fuji_xtrans_decode_block(&mut pump, &params)?;
       } else {
-        info_block.fuji_bayer_decode_block(&mut pump, &params);
+        info_block.fuji_bayer_decode_block(&mut pump, &params)?;
       }
 
       // copy data from line buffers and advance
@@ -245,6 +277,7 @@ impl Strip {
         info_block.linebuf[i.0][params.line_width + 1] = info_block.linebuf[i.0 - 1][params.line_width];
       }
     }
+    Ok(())
   }
 }
 
@@ -256,26 +289,30 @@ impl Strip {
 pub(super) fn decompress_fuji(buf: &PaddedBuf, width: usize, height: usize, _bps: usize, corrected_cfa: &CFA) -> Result<PixU16> {
   let mut stream = ByteStream::new(buf, Endian::Big);
   let header = Header {
-    signature: stream.get_u16(),
-    lossless: stream.get_u8(),
-    raw_type: stream.get_u8(),
-    raw_bits: stream.get_u8(),
-    raw_height: stream.get_u16(),
-    raw_rounded_width: stream.get_u16(),
-    raw_width: stream.get_u16(),
-    block_size: stream.get_u16(),
-    blocks_in_row: stream.get_u8(),
-    total_lines: stream.get_u16(),
+    signature: stream.get_u16()?,
+    lossless: stream.get_u8()?,
+    raw_type: stream.get_u8()?,
+    raw_bits: stream.get_u8()?,
+    raw_height: stream.get_u16()?,
+    raw_rounded_width: stream.get_u16()?,
+    raw_width: stream.get_u16()?,
+    block_size: stream.get_u16()?,
+    blocks_in_row: stream.get_u8()?,
+    total_lines: stream.get_u16()?,
   };
   log::debug!("Header: {:?}", header);
   if !header.is_valid() {
-    return Err("Fuji header is not valid".into());
+    return Err(RawlerError::decoder_failed("Fuji header is not valid"));
   }
-  assert_eq!(
-    Dim2::new(width, height),
-    Dim2::new(header.raw_width.into(), header.raw_height.into()),
-    "RAF header specifies different dimensions!"
-  );
+  if Dim2::new(width, height) != Dim2::new(header.raw_width.into(), header.raw_height.into()) {
+    return Err(decoder_error!(
+      "Fuji header specifies {}x{} pixels, the image has {}x{}",
+      header.raw_width,
+      header.raw_height,
+      width,
+      height
+    ));
+  }
 
   let params = Params::new(&header)?;
   log::debug!("Params: {:?}", params);
@@ -286,20 +323,22 @@ pub(super) fn decompress_fuji(buf: &PaddedBuf, width: usize, height: usize, _bps
       let color = corrected_cfa.cfa_color_at(i, j);
       match color {
         CFAColor::RED | CFAColor::GREEN | CFAColor::BLUE => cfa[i][j] = color,
-        _ => return Err(format!("Fuji decompressor: got unexpected CFA color: {:?}", color).into()),
+        _ => return Err(decoder_error!("Fuji decompressor: got unexpected CFA color: {:?}", color)),
       }
     }
   }
 
-  let block_sizes: Vec<usize> = (0..header.blocks_in_row).map(|_| stream.get_u32() as usize).collect();
+  let block_sizes = (0..header.blocks_in_row)
+    .map(|_| stream.get_u32().map(|size| size as usize))
+    .collect::<std::result::Result<Vec<usize>, _>>()?;
   let raw_offset = header.blocks_in_row as usize * size_of::<u32>();
   let raw_offset_padded = (raw_offset + 0xF) & !0xF;
-  stream.consume_bytes(raw_offset_padded - raw_offset);
+  stream.consume_bytes(raw_offset_padded - raw_offset)?;
 
   // Global Q bases for all strips
   let q_bases: Option<Vec<u8>> = if !header.is_lossless() {
     let total_q_bases = block_sizes.len() * ((header.total_lines as usize + 0xF) & !0xF);
-    Some(stream.get_bytes(total_q_bases))
+    Some(stream.get_bytes(total_q_bases)?)
   } else {
     None
   };
@@ -308,7 +347,7 @@ pub(super) fn decompress_fuji(buf: &PaddedBuf, width: usize, height: usize, _bps
   //eprintln!("First block: {}", stream.get_pos());
 
   // calculating raw block offsets
-  let strips: Vec<Strip> = block_sizes
+  let strips = block_sizes
     .iter()
     .enumerate()
     .map(|(n, &block_size)| {
@@ -319,27 +358,37 @@ pub(super) fn decompress_fuji(buf: &PaddedBuf, width: usize, height: usize, _bps
         header: header.clone(),
         cfa,
       };
-      stream.consume_bytes(block_size);
-      strip
+      stream.consume_bytes(block_size)?;
+      Ok(strip)
     })
+    .collect::<std::result::Result<Vec<Strip>, ByteStreamError>>()?;
+
+  // Only the padding of the data may follow the strips
+  if stream.remaining_bytes() > 16 {
+    return Err(decoder_error!("Fuji compressed data has {} bytes after the strips", stream.remaining_bytes()));
+  }
+
+  let mut out = PixU16::new(width, height);
+  // Each strip decodes a column of the image
+  let areas: Vec<Rect> = strips
+    .iter()
+    .map(|strip| Rect::new(Point::new(strip.offset_x(), 0), Dim2::new(strip.width(), height)))
     .collect();
-
-  assert!(stream.remaining_bytes() <= 16);
-
-  let out = SharedPix2D::new(PixU16::new(width, height));
+  let regions = ImageRegionMut::from(out.view_mut()).split_regions_mut(&areas)?;
 
   // Process each strip
-  strips.par_iter().for_each(|strip| {
-    let line_step = (header.total_lines as usize + 0xF) & !0xF;
-    // Each strip has it's own q_bases
-    let q_bases_strip = q_bases.as_ref().map(|buf| &buf[strip.n * line_step..]);
-    // DANGEROUS: We need multiple mut refs here. This should be
-    // safe as be only write pixels to pre-allocated memory.
-    let outbuf = unsafe { out.inner_mut() };
-    strip.decompress_strip(buf, &header, &params, q_bases_strip, outbuf);
-  });
+  strips
+    .par_iter()
+    .zip(regions)
+    .try_for_each(|(strip, mut region)| {
+      let line_step = (header.total_lines as usize + 0xF) & !0xF;
+      // Each strip has it's own q_bases
+      let q_bases_strip = q_bases.as_ref().map(|buf| &buf[strip.n * line_step..]);
+      strip.decompress_strip(buf, &header, &params, q_bases_strip, &mut region)
+    })
+    .map_err(RawlerError::decoder_failed)?;
 
-  Ok(out.into_inner())
+  Ok(out)
 }
 
 impl ColorPos {
@@ -438,7 +487,7 @@ impl CompressedBlock {
   }
 
   /// Copy line from decoding buffer to output
-  fn copy_line<F>(&self, strip: &Strip, cur_line: usize, index_f: F, out: &mut PixU16)
+  fn copy_line<F>(&self, strip: &Strip, cur_line: usize, index_f: F, out: &mut DisjointRegionMut<u16>)
   where
     F: Fn(usize) -> usize,
   {
@@ -454,87 +503,92 @@ impl CompressedBlock {
       line_buf_g[i] = XT_LINE_G2 + i;
     }
     for row_count in 0..Strip::line_height() {
-      for pixel_count in 0..strip.width() {
+      let row = out.row_mut(strip.offset_y(cur_line) + row_count);
+      for (pixel_count, pixel) in row.iter_mut().enumerate() {
         let line_idx = match strip.cfa[row_count][pixel_count % 6] {
           CFAColor::RED => line_buf_r[row_count >> 1],
           CFAColor::GREEN => line_buf_g[row_count],
           CFAColor::BLUE => line_buf_b[row_count >> 1],
           _ => unreachable!(),
         };
-        let p = self.linebuf[line_idx][1 + index_f(pixel_count)];
-        *out.at_mut(strip.offset_y(cur_line) + row_count, strip.offset_x() + pixel_count) = p;
+        *pixel = self.linebuf[line_idx][1 + index_f(pixel_count)];
       }
     }
   }
 
   /// Copy line by Bayer pattern
-  fn copy_line_to_bayer(&self, strip: &Strip, cur_line: usize, out: &mut PixU16) {
+  fn copy_line_to_bayer(&self, strip: &Strip, cur_line: usize, out: &mut DisjointRegionMut<u16>) {
     let index = |pixel_count: usize| -> usize { pixel_count >> 1 };
     self.copy_line(strip, cur_line, index, out);
   }
 
   /// Copy line by X-Trans pattern
-  fn copy_line_to_xtrans(&self, strip: &Strip, cur_line: usize, out: &mut PixU16) {
+  fn copy_line_to_xtrans(&self, strip: &Strip, cur_line: usize, out: &mut DisjointRegionMut<u16>) {
     let index = |pixel_count: usize| -> usize { (((pixel_count * 2 / 3) & 0x7FFFFFFE) | ((pixel_count % 3) & 1)) + ((pixel_count % 3) >> 1) };
     self.copy_line(strip, cur_line, index, out);
   }
 
   /// Decode Bayer pattern (RGGB and the like) from block
   #[inline(always)]
-  fn fuji_bayer_decode_block(&mut self, pump: &mut BitPumpMSB, params: &Params) {
+  fn fuji_bayer_decode_block(&mut self, pump: &mut BitPumpMSB, params: &Params) -> std::result::Result<(), DecodeError> {
     let line_width = params.line_width;
     let mut colors = Colors::new();
 
-    let pass_red_green = |colors: &mut Colors, pump: &mut BitPumpMSB, block: &mut CompressedBlock, c0: usize, c1: usize, grad: usize| {
-      while colors.g().even < line_width || colors.g().odd < line_width {
-        if colors.g().even < line_width {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut colors.r().even, &mut block.grad_even[grad]);
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut colors.g().even, &mut block.grad_even[grad]);
+    let pass_red_green =
+      |colors: &mut Colors, pump: &mut BitPumpMSB, block: &mut CompressedBlock, c0: usize, c1: usize, grad: usize| -> std::result::Result<(), DecodeError> {
+        while colors.g().even < line_width || colors.g().odd < line_width {
+          if colors.g().even < line_width {
+            fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut colors.r().even, &mut block.grad_even[grad])?;
+            fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut colors.g().even, &mut block.grad_even[grad])?;
+          }
+          if colors.g().even > 8 {
+            fuji_decode_sample_odd(pump, params, &mut block.linebuf, c0, &mut colors.r().odd, &mut block.grad_odd[grad])?;
+            fuji_decode_sample_odd(pump, params, &mut block.linebuf, c1, &mut colors.g().odd, &mut block.grad_odd[grad])?;
+          }
         }
-        if colors.g().even > 8 {
-          fuji_decode_sample_odd(pump, params, &mut block.linebuf, c0, &mut colors.r().odd, &mut block.grad_odd[grad]);
-          fuji_decode_sample_odd(pump, params, &mut block.linebuf, c1, &mut colors.g().odd, &mut block.grad_odd[grad]);
-        }
-      }
-      block.fuji_extend_red(line_width);
-      block.fuji_extend_green(line_width);
-    };
+        block.fuji_extend_red(line_width);
+        block.fuji_extend_green(line_width);
+        Ok(())
+      };
 
-    let pass_green_blue = |colors: &mut Colors, pump: &mut BitPumpMSB, block: &mut CompressedBlock, c0: usize, c1: usize, grad: usize| {
-      while colors.g().even < line_width || colors.g().odd < line_width {
-        if colors.g().even < line_width {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut colors.g().even, &mut block.grad_even[grad]);
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut colors.b().even, &mut block.grad_even[grad]);
+    let pass_green_blue =
+      |colors: &mut Colors, pump: &mut BitPumpMSB, block: &mut CompressedBlock, c0: usize, c1: usize, grad: usize| -> std::result::Result<(), DecodeError> {
+        while colors.g().even < line_width || colors.g().odd < line_width {
+          if colors.g().even < line_width {
+            fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut colors.g().even, &mut block.grad_even[grad])?;
+            fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut colors.b().even, &mut block.grad_even[grad])?;
+          }
+          if colors.g().even > 8 {
+            fuji_decode_sample_odd(pump, params, &mut block.linebuf, c0, &mut colors.g().odd, &mut block.grad_odd[grad])?;
+            fuji_decode_sample_odd(pump, params, &mut block.linebuf, c1, &mut colors.b().odd, &mut block.grad_odd[grad])?;
+          }
         }
-        if colors.g().even > 8 {
-          fuji_decode_sample_odd(pump, params, &mut block.linebuf, c0, &mut colors.g().odd, &mut block.grad_odd[grad]);
-          fuji_decode_sample_odd(pump, params, &mut block.linebuf, c1, &mut colors.b().odd, &mut block.grad_odd[grad]);
-        }
-      }
-      block.fuji_extend_green(line_width);
-      block.fuji_extend_blue(line_width);
-    };
+        block.fuji_extend_green(line_width);
+        block.fuji_extend_blue(line_width);
+        Ok(())
+      };
 
-    pass_red_green(&mut colors, pump, self, XT_LINE_R2, XT_LINE_G2, 0);
+    pass_red_green(&mut colors, pump, self, XT_LINE_R2, XT_LINE_G2, 0)?;
     colors.g().reset();
 
-    pass_green_blue(&mut colors, pump, self, XT_LINE_G3, XT_LINE_B2, 1);
+    pass_green_blue(&mut colors, pump, self, XT_LINE_G3, XT_LINE_B2, 1)?;
     colors.r().reset();
     colors.g().reset();
 
-    pass_red_green(&mut colors, pump, self, XT_LINE_R3, XT_LINE_G4, 2);
+    pass_red_green(&mut colors, pump, self, XT_LINE_R3, XT_LINE_G4, 2)?;
     colors.g().reset();
     colors.b().reset();
 
-    pass_green_blue(&mut colors, pump, self, XT_LINE_G5, XT_LINE_B3, 0);
+    pass_green_blue(&mut colors, pump, self, XT_LINE_G5, XT_LINE_B3, 0)?;
     colors.r().reset();
     colors.g().reset();
 
-    pass_red_green(&mut colors, pump, self, XT_LINE_R4, XT_LINE_G6, 1);
+    pass_red_green(&mut colors, pump, self, XT_LINE_R4, XT_LINE_G6, 1)?;
     colors.g().reset();
     colors.b().reset();
 
-    pass_green_blue(&mut colors, pump, self, XT_LINE_G7, XT_LINE_B4, 2);
+    pass_green_blue(&mut colors, pump, self, XT_LINE_G7, XT_LINE_B4, 2)?;
+    Ok(())
   }
 
   /// A single X-Trans decoding pass for the given control colors C0 and C1
@@ -547,28 +601,30 @@ impl CompressedBlock {
     c1: usize,
     grad: usize,
     even_func: F,
-  ) where
-    F: Fn(&mut CompressedBlock, &mut BitPumpMSB, usize, usize, usize, &mut ColorPos, &mut ColorPos),
+  ) -> std::result::Result<(), DecodeError>
+  where
+    F: Fn(&mut CompressedBlock, &mut BitPumpMSB, usize, usize, usize, &mut ColorPos, &mut ColorPos) -> std::result::Result<(), DecodeError>,
   {
     let line_width = params.line_width;
     while colors.g().even < line_width || colors.g().odd < line_width {
       if colors.g().even < line_width {
         let mut c0_pos = *colors.at(C0);
         let mut c1_pos = *colors.at(C1);
-        even_func(self, pump, c0, c1, grad, &mut c0_pos, &mut c1_pos);
+        even_func(self, pump, c0, c1, grad, &mut c0_pos, &mut c1_pos)?;
         *colors.at(C0) = c0_pos; // Write back
         *colors.at(C1) = c1_pos;
       }
       if colors.g().even > 8 {
-        fuji_decode_sample_odd(pump, params, &mut self.linebuf, c0, &mut colors.at(C0).odd, &mut self.grad_odd[grad]);
-        fuji_decode_sample_odd(pump, params, &mut self.linebuf, c1, &mut colors.at(C1).odd, &mut self.grad_odd[grad]);
+        fuji_decode_sample_odd(pump, params, &mut self.linebuf, c0, &mut colors.at(C0).odd, &mut self.grad_odd[grad])?;
+        fuji_decode_sample_odd(pump, params, &mut self.linebuf, c1, &mut colors.at(C1).odd, &mut self.grad_odd[grad])?;
       }
     }
+    Ok(())
   }
 
   /// Decode X-Trans pattern from block
   #[inline(always)]
-  fn fuji_xtrans_decode_block(&mut self, pump: &mut BitPumpMSB, params: &Params) {
+  fn fuji_xtrans_decode_block(&mut self, pump: &mut BitPumpMSB, params: &Params) -> std::result::Result<(), DecodeError> {
     let mut colors = Colors::new();
     let line_width = params.line_width;
 
@@ -582,9 +638,10 @@ impl CompressedBlock {
       0,
       |block, pump, c0, c1, grad, c0_pos, c1_pos| {
         fuji_decode_interpolation_even(block, c0, &mut c0_pos.even);
-        fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad]);
+        fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad])?;
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_red(line_width);
     self.fuji_extend_green(line_width);
     colors.g().reset();
@@ -598,10 +655,11 @@ impl CompressedBlock {
       XT_LINE_B2,
       1,
       |block, pump, c0, c1, grad, c0_pos, c1_pos| {
-        fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad]);
+        fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad])?;
         fuji_decode_interpolation_even(block, c1, &mut c1_pos.even);
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_green(line_width);
     self.fuji_extend_blue(line_width);
     colors.r().reset();
@@ -617,13 +675,14 @@ impl CompressedBlock {
       2,
       |block, pump, c0, c1, grad, c0_pos, c1_pos| {
         if c0_pos.even & 3 != 0 {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad]);
+          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad])?;
         } else {
           fuji_decode_interpolation_even(block, c0, &mut c0_pos.even);
         }
         fuji_decode_interpolation_even(block, c1, &mut c1_pos.even);
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_red(line_width);
     self.fuji_extend_green(line_width);
     colors.g().reset();
@@ -638,15 +697,16 @@ impl CompressedBlock {
       XT_LINE_B3,
       0,
       |block, pump, c0, c1, grad, c0_pos, c1_pos| {
-        fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad]);
+        fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad])?;
 
         if c1_pos.even & 3 == 2 {
           fuji_decode_interpolation_even(block, c1, &mut c1_pos.even);
         } else {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad]);
+          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad])?;
         }
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_green(line_width);
     self.fuji_extend_blue(line_width);
     colors.r().reset();
@@ -664,12 +724,13 @@ impl CompressedBlock {
         if c0_pos.even & 3 == 2 {
           fuji_decode_interpolation_even(block, c0, &mut c0_pos.even);
         } else {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad]);
+          fuji_decode_sample_even(pump, params, &mut block.linebuf, c0, &mut c0_pos.even, &mut block.grad_even[grad])?;
         }
 
-        fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad]);
+        fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad])?;
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_red(line_width);
     self.fuji_extend_green(line_width);
     colors.g().reset();
@@ -687,14 +748,16 @@ impl CompressedBlock {
         fuji_decode_interpolation_even(block, c0, &mut c0_pos.even);
 
         if c1_pos.even & 3 != 0 {
-          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad]);
+          fuji_decode_sample_even(pump, params, &mut block.linebuf, c1, &mut c1_pos.even, &mut block.grad_even[grad])?;
         } else {
           fuji_decode_interpolation_even(block, c1, &mut c1_pos.even);
         }
+        Ok(())
       },
-    );
+    )?;
     self.fuji_extend_green(line_width);
     self.fuji_extend_blue(line_width);
+    Ok(())
   }
 
   fn fuji_extend_generic(&mut self, line_width: usize, start: usize, end: usize) {
@@ -737,12 +800,7 @@ impl QTable {
   /// Build a quantization table based on 5 quantization points.
   fn build_table(header: &Header, qp: &[i32; 5]) -> Vec<i32> {
     let mut qtable = vec![0; 2 * (1 << (header.raw_bits as usize))];
-    let mut cur_val = -(qp[4] as i32);
-
-    for qt in qtable.iter_mut() {
-      if cur_val > qp[4] as i32 {
-        break;
-      }
+    for (qt, cur_val) in qtable.iter_mut().zip(-qp[4]..=qp[4]) {
       *qt = match cur_val {
         x if x <= -qp[3] => -4,
         x if x <= -qp[2] => -3,
@@ -754,7 +812,6 @@ impl QTable {
         x if x < qp[3] => 3,
         _ => 4,
       };
-      cur_val += 1;
     }
     qtable
   }
@@ -797,8 +854,8 @@ impl Params {
 
   /// Create new parameter
   fn new(header: &Header) -> crate::Result<Self> {
-    if (header.block_size % 3 != 0 && header.raw_type == 16) || (header.block_size & 1 != 0 && header.raw_type == 0) {
-      return Err("Invalid FUJI header: block_size is incompatible with raw_type".into());
+    if (!header.block_size.is_multiple_of(3) && header.raw_type == 16) || (header.block_size & 1 != 0 && header.raw_type == 0) {
+      return Err(RawlerError::decoder_failed("Invalid FUJI header: block_size is incompatible with raw_type"));
     }
     let min_value = 0x40;
     let max_value = ((1 << header.raw_bits) - 1) as i32;
@@ -880,11 +937,11 @@ impl Params {
 /// Count and consume all zero bits
 /// Additionally, consume the first 1 bit.
 #[inline(always)]
-fn fuji_zerobits(pump: &mut BitPumpMSB) -> u32 {
-  let count = pump.consume_zerobits();
-  debug_assert_eq!(pump.peek_bits(1), 1);
+fn fuji_zerobits(pump: &mut BitPumpMSB) -> std::result::Result<u32, BitPumpError> {
+  let count = pump.consume_zerobits()?;
+  debug_assert_eq!(pump.peek_bits(1), Ok(1));
   pump.consume_bits(1); // consume the next bit which is 0b1
-  count
+  Ok(count)
 }
 
 /// Calculate bit difference between two values
@@ -909,18 +966,18 @@ fn bit_diff(v1: i32, v2: i32) -> u32 {
 // dispatch on every call and a clone that cannot be inlined, so every sample
 // paid a call and a dispatch; without them the X-T5 decodes 9 % faster.
 #[inline(always)]
-fn read_code(pump: &mut BitPumpMSB, params: &Params, gradient: &mut Gradient, q_table: &QTable) -> i32 {
-  let sample = fuji_zerobits(pump);
+fn read_code(pump: &mut BitPumpMSB, params: &Params, gradient: &mut Gradient, q_table: &QTable) -> std::result::Result<i32, DecodeError> {
+  let sample = fuji_zerobits(pump)?;
   let mut code: i32 = if (sample as usize) < params.max_bits - q_table.raw_bits - 1 {
     let dec_bits = bit_diff(gradient.0, gradient.1);
-    let extra_bits = if dec_bits == 0 { 0 } else { pump.get_bits(dec_bits) as i32 };
+    let extra_bits = if dec_bits == 0 { 0 } else { pump.get_bits(dec_bits)? as i32 };
     (sample << dec_bits) as i32 + extra_bits
   } else {
-    1 + pump.get_bits(q_table.raw_bits as u32) as i32
+    1 + pump.get_bits(q_table.raw_bits as u32)? as i32
   };
   // Validate code
   if code < 0 || code >= q_table.total_values as i32 {
-    panic!("Invalid code: {}", code);
+    return Err(DecodeError::InvalidCode(code));
   }
   // Adjust code
   if (code & 1) != 0 {
@@ -935,12 +992,19 @@ fn read_code(pump: &mut BitPumpMSB, params: &Params, gradient: &mut Gradient, q_
     gradient.1 >>= 1;
   }
   gradient.1 += 1;
-  code
+  Ok(code)
 }
 
 /// Decode samples for even positions
 #[inline(always)]
-fn fuji_decode_sample_even(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut [Vec<u16>], line: usize, pos: &mut usize, grads: &mut GradientList) {
+fn fuji_decode_sample_even(
+  pump: &mut BitPumpMSB,
+  params: &Params,
+  linebuf: &mut [Vec<u16>],
+  line: usize,
+  pos: &mut usize,
+  grads: &mut GradientList,
+) -> std::result::Result<(), DecodeError> {
   // Line -2 |   | f |   |
   // Line -1 | c | b | d |
   // Line  0 | a | x | g |
@@ -976,7 +1040,7 @@ fn fuji_decode_sample_even(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut
     rd + rc + 2 * rb
   };
 
-  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable);
+  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?;
 
   // Adjustments specific to even positions
   if grad < 0 {
@@ -999,11 +1063,19 @@ fn fuji_decode_sample_even(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut
   }
 
   *pos += 2;
+  Ok(())
 }
 
 /// Decode samples for odd positions
 #[inline(always)]
-fn fuji_decode_sample_odd(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut [Vec<u16>], line: usize, pos: &mut usize, grads: &mut GradientList) {
+fn fuji_decode_sample_odd(
+  pump: &mut BitPumpMSB,
+  params: &Params,
+  linebuf: &mut [Vec<u16>],
+  line: usize,
+  pos: &mut usize,
+  grads: &mut GradientList,
+) -> std::result::Result<(), DecodeError> {
   // Line -2 |   | f |   |
   // Line -1 | c | b | d |
   // Line  0 | a | x | g |
@@ -1037,7 +1109,7 @@ fn fuji_decode_sample_odd(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut 
     (ra + rg) >> 1
   };
 
-  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable);
+  let code = read_code(pump, params, &mut gradients[grad.unsigned_abs() as usize], qtable)?;
 
   // Adjustments specific to odd positions
   if grad < 0 {
@@ -1060,6 +1132,7 @@ fn fuji_decode_sample_odd(pump: &mut BitPumpMSB, params: &Params, linebuf: &mut 
   }
 
   *pos += 2;
+  Ok(())
 }
 
 /// Interpolate x value from surrounding pixels

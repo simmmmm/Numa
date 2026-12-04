@@ -107,7 +107,7 @@ impl Mask {
                     || !self.point_colours.is_identity()
                     || !self.colour.is_identity()
             }
-            "effects" => presence_effects(basic, &rest) || basic.effects != rest.effects,
+            "effects" => presence_effects(basic, &rest) || basic.effects != rest.effects || self.unrecognisable != 0.0,
             "grade" => self.grading != Grading::default(),
             "detail" => basic.detail != rest.detail,
             _ => false,
@@ -156,6 +156,16 @@ impl PassState {
             PassFacts { failed: true, .. } => Self::Failed,
             _ => Self::Idle,
         }
+    }
+}
+
+pub const PASS_ABOUT: &str = "Runs on this device. A large photo can take minutes and a lot of power.";
+
+pub fn pass_power_note(saver: bool, battery: bool) -> Option<&'static str> {
+    match (saver, battery) {
+        (true, _) => Some("Power saver is on. Turn it off for a faster result."),
+        (false, true) => Some("On battery. Plug in for a faster result."),
+        _ => None,
     }
 }
 
@@ -248,5 +258,12 @@ mod tests {
             "a pass switched on and running is running"
         );
         assert_eq!(of(PassFacts { running: true, stopping: true, ..ready }), PassState::Stopping);
+    }
+
+    #[test]
+    fn a_running_pass_says_why_it_is_slow_only_while_power_is_saved() {
+        assert_eq!(pass_power_note(false, false), None);
+        assert_eq!(pass_power_note(false, true), Some("On battery. Plug in for a faster result."));
+        assert!(pass_power_note(true, true).unwrap().starts_with("Power saver"));
     }
 }

@@ -8,6 +8,9 @@ const BACKUP_EVERY: std::time::Duration = std::time::Duration::from_secs(7 * 24 
 
 pub(super) fn back_up_weekly(conn: &Connection, dir: &Path) {
 
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
     if conn.query_row("SELECT 1 FROM photos LIMIT 1", [], |_| Ok(())).is_err() {
         return;
     }
@@ -40,8 +43,16 @@ pub(super) fn back_up_weekly(conn: &Connection, dir: &Path) {
     if target.exists() {
         return;
     }
-    if let Err(err) = conn.execute("VACUUM INTO ?1", params![target.to_string_lossy()]) {
+
+    let partial = target.with_extension("db-new");
+    let _ = std::fs::remove_file(&partial);
+    if let Err(err) = conn
+        .execute("VACUUM INTO ?1", params![partial.to_string_lossy()])
+        .map_err(|err| err.to_string())
+        .and_then(|_| std::fs::rename(&partial, &target).map_err(|err| err.to_string()))
+    {
         log::warn!("could not back up {}: {err}", dir.display());
+        let _ = std::fs::remove_file(&partial);
         return;
     }
     existing.push(target);
@@ -51,6 +62,50 @@ pub(super) fn back_up_weekly(conn: &Connection, dir: &Path) {
             log::warn!("{}: {err}", oldest.display());
         }
     }
+}
+
+pub(super) fn back_up_weekly_later(file: PathBuf, dir: PathBuf) {
+    later(move || match Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(conn) => back_up_weekly(&conn, &dir),
+        Err(err) => log::warn!("could not back up {}: {err}", dir.display()),
+    });
+}
+
+pub(super) fn later(chore: impl FnOnce() + Send + 'static) {
+
+    if cfg!(test) {
+        return chore();
+    }
+    type Chore = Box<dyn FnOnce() + Send>;
+    static QUEUE: std::sync::OnceLock<Option<std::sync::mpsc::Sender<Chore>>> = std::sync::OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (send, take) = std::sync::mpsc::channel::<Chore>();
+        let worker = std::thread::Builder::new().name("numa-catalog-upkeep".into()).spawn(move || {
+            while let Ok(first) = take.recv() {
+                let batch: Vec<Chore> = std::iter::once(first).chain(take.try_iter()).collect();
+                numa_core::power::quietly(move || batch.into_iter().for_each(|chore| chore()));
+            }
+        });
+        worker.ok().map(|_| send)
+    });
+    let chore: Chore = Box::new(chore);
+    match queue {
+        Some(queue) => {
+            if let Err(lost) = queue.send(chore) {
+                (lost.0)();
+            }
+        }
+
+        None => chore(),
+    }
+}
+
+pub fn finish_chores() {
+    let (done, wait) = std::sync::mpsc::channel();
+    later(move || {
+        let _ = done.send(());
+    });
+    let _ = wait.recv();
 }
 
 pub(super) fn civil_date(days: i64) -> (i64, u32, u32) {

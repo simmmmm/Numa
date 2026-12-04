@@ -127,6 +127,8 @@ pub(super) fn fill_side(state: &App, page: &AlbumPage, today: i64) {
                 button.add_css_class("here");
             }
             button.set_child(Some(&row));
+            album_dates::drag_chapter(&chapter.key, &button);
+            album_dates::drop_chapter(state, at, &button);
             let (state, key) = (state.clone(), chapter.key.clone());
             button.connect_clicked(move |_| album_chapter::scroll_to(&state, &key));
             list.append(&button);

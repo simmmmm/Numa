@@ -53,7 +53,7 @@ pub(crate) struct Loaded {
     pub layout: Layout,
 }
 
-fn shots_of(photos: &[Photo], spots: &HashMap<i64, Option<Spot>>, captions: &HashMap<i64, String>, memo: &mut HashMap<(u32, u32), Option<Town>>) -> Vec<Shot> {
+pub(crate) fn shots_of(photos: &[Photo], spots: &HashMap<i64, Option<Spot>>, captions: &HashMap<i64, String>, memo: &mut HashMap<(u32, u32), Option<Town>>) -> Vec<Shot> {
     photos
         .iter()
         .map(|photo| Shot {
@@ -141,6 +141,8 @@ pub(crate) async fn load(server: &Arc<Server>, me: &Account, key: &str, narrow: 
         let others = shots_of(&outside, &further, &HashMap::new(), &mut memo);
         let unread: HashSet<i64> = photos.iter().chain(&outside).map(|photo| photo.id).filter(|id| !spots.contains_key(id) && !further.contains_key(id)).collect();
         let layout = lay_out(&Facts { shots: &shots, chapter_of: &chapter_of, chapters: &chapters, days: &days, outside: &others, unread: &unread, trip, may_change: may_change && !link, filtered });
+        let mut chapters = chapters;
+        numa_io::album_page::widen_days(&mut chapters, &layout);
         Loaded { key: owned, name, kind, text, may_change, looking: reading || reading_outside, photos, captions, chapters, layout }
     })
     .await
@@ -155,6 +157,7 @@ fn chapter_row(chapter: &AlbumChapter) -> Value {
     json!({
         "key": chapter.key, "name": chapter.name, "words": chapter.words, "spans": parse(&chapter.words),
         "place": chapter.place.as_ref().map(place_row), "days": chapter.days.map(|(first, last)| [first, last]),
+        "times": chapter.times.map(|(starts, ends)| [starts, ends]),
     })
 }
 
@@ -162,6 +165,7 @@ pub(crate) fn day_row(day: &DayLayout, shown: Vec<Value>) -> Value {
     json!({
         "day": numa_io::import::day(day.day * 86_400, 0), "number": day.day, "places": day.towns, "count": day.count, "shown": shown,
         "rest": day.rest, "strip": day.strip, "report": day.report, "spans": parse(&day.report), "written": day.count == 0,
+        "removable": day.removable,
     })
 }
 
@@ -223,6 +227,7 @@ fn said(server: &Server, loaded: &Loaded) -> Value {
         "text": loaded.text, "spans": parse(&loaded.text),
         "count": layout.count, "photographs": loaded.photos.iter().filter(|photo| !numa_io::video::is_video(&photo.path)).count(), "picks": layout.picks, "first": layout.first, "last": layout.last, "looking": loaded.looking,
         "chapters": chapters, "days": days, "loose": layout.loose, "places": places,
+        "times": layout.times.iter().map(|(key, first, last)| json!({ "key": key, "first": first, "last": last })).collect::<Vec<_>>(),
     })
 }
 
@@ -331,6 +336,9 @@ pub struct Change {
     place: Option<Option<PlaceIn>>,
     #[serde(default, deserialize_with = "present")]
     days: Option<Option<[i64; 2]>>,
+
+    #[serde(default, deserialize_with = "present")]
+    times: Option<Option<[i64; 2]>>,
     position: Option<usize>,
 }
 
@@ -338,12 +346,19 @@ pub async fn change_chapter(State(server): State<Arc<Server>>, Signed(me): Signe
     guarded(&server, &me, &key).await?;
     let place = asked.place.map(|place| place.map(PlaceIn::kept).transpose()).transpose()?;
     let days = asked.days.map(|days| days.map(|[first, last]| (first, last)));
+    let times = asked.times.map(|times| times.map(|[starts, ends]| (starts, ends)));
     server
         .home
         .ask(move |catalog| -> Result<(), String> {
 
             if let Some(days) = days {
                 catalog.set_chapter_days(&key, days)?;
+            }
+
+            match (times, days) {
+                (Some(Some(times)), _) => catalog.set_chapter_times(&key, Some(times))?,
+                (Some(None), None) => catalog.set_chapter_times(&key, None)?,
+                _ => {}
             }
             if let Some(name) = &asked.name {
                 catalog.rename_chapter(&key, name)?;
@@ -487,9 +502,36 @@ pub struct WhichDay {
     chapter: Option<String>,
 }
 
-pub async fn remove_day(State(server): State<Arc<Server>>, Signed(me): Signed, Path((key, day)): Path<(String, i64)>, Query(asked): Query<WhichDay>) -> Result<StatusCode, Fail> {
+pub async fn remove_day(State(server): State<Arc<Server>>, Signed(me): Signed, Path((key, day)): Path<(String, i64)>, Query(asked): Query<WhichDay>) -> Result<Json<Value>, Fail> {
     seen(&server, &me, &key).await?;
-    server.home.ask(move |catalog| catalog.remove_day(&key, asked.chapter.as_deref().filter(|chapter| !chapter.is_empty()), day)).await?.map_err(Fail::bad)?;
+    let removed = server.home.ask(move |catalog| catalog.take_day(&key, asked.chapter.as_deref().filter(|chapter| !chapter.is_empty()), day)).await?.map_err(Fail::bad)?;
+    server.home.forget_albums();
+    Ok(Json(json!(removed)))
+}
+
+pub async fn put_back_day(State(server): State<Arc<Server>>, Signed(me): Signed, Path(key): Path<String>, Json(removed): Json<numa_io::catalog::RemovedDay>) -> Result<StatusCode, Fail> {
+    seen(&server, &me, &key).await?;
+    server.home.ask(move |catalog| catalog.put_back_day(&key, &removed)).await?.map_err(Fail::bad)?;
+    server.home.forget_albums();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn next_day(State(server): State<Arc<Server>>, Signed(me): Signed, Path(key): Path<String>, Json(asked): Json<WhichDay>) -> Result<Json<Value>, Fail> {
+    seen(&server, &me, &key).await?;
+    let day = server.home.ask(move |catalog| catalog.add_next_day(&key, asked.chapter.as_deref().filter(|chapter| !chapter.is_empty()))).await?.map_err(Fail::bad)?;
+    Ok(Json(json!({ "number": day })))
+}
+
+#[derive(Deserialize)]
+pub struct NewDate {
+    chapter: Option<String>,
+
+    to: i64,
+}
+
+pub async fn move_day(State(server): State<Arc<Server>>, Signed(me): Signed, Path((key, day)): Path<(String, i64)>, Json(asked): Json<NewDate>) -> Result<StatusCode, Fail> {
+    seen(&server, &me, &key).await?;
+    server.home.ask(move |catalog| catalog.move_day(&key, asked.chapter.as_deref().filter(|chapter| !chapter.is_empty()), day, asked.to)).await?.map_err(Fail::bad)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -766,6 +808,22 @@ mod tests {
         assert_eq!(json_of("PUT", &format!("/api/v1/chapters/{chapter}"), sam, json!({ "words": "x".repeat(10_001) })).0, 400);
         assert_eq!(json_of("PUT", &format!("/api/v1/albums/{key}/days/{day}"), sam, json!({ "chapter": "ffff", "text": "Elsewhere." })).0, 400);
 
+        let first = ribeira["by_day"][0]["number"].as_i64().unwrap();
+        let (_, next) = json_of("POST", &format!("/api/v1/albums/{key}/days/next"), sam, json!({ "chapter": chapter }));
+        assert_eq!(next["number"].as_i64(), Some(first + 1), "{next}");
+        assert_eq!(json_of("PUT", &format!("/api/v1/albums/{key}/days/{}/date", first + 1), sam, json!({ "chapter": chapter, "to": first + 3 })).0, 204);
+        let laid = |read: &Value| -> Vec<(i64, bool)> { read["chapters"][0]["by_day"].as_array().unwrap().iter().map(|day| (day["number"].as_i64().unwrap() - first, day["removable"].as_bool().unwrap())).collect() };
+        assert_eq!(laid(&page(sam, &key).1), [(0, true), (1, false), (2, false), (3, true)]);
+        let (status, removed) = json_of("DELETE", &format!("/api/v1/albums/{key}/days/{first}?chapter={chapter}"), sam, Value::Null);
+        assert_eq!((status, removed["photos"].as_array().map(Vec::len)), (200, Some(1)), "{removed}");
+        assert_eq!(page(sam, &key).1["chapters"][0]["count"].as_i64(), Some(0));
+        assert_eq!(json_of("POST", &format!("/api/v1/albums/{key}/days/back"), sam, removed).0, 204);
+        assert_eq!(laid(&page(sam, &key).1), [(0, true), (1, false), (2, false), (3, true)]);
+        let noon = first * 86_400 + 43_200;
+        assert_eq!(json_of("PUT", &format!("/api/v1/chapters/{chapter}"), sam, json!({ "times": [noon, noon + 3_600] })).0, 204);
+        assert_eq!(page(sam, &key).1["chapters"][0]["times"], json!([noon, noon + 3_600]));
+        assert_eq!(json_of("PUT", &format!("/api/v1/chapters/{chapter}"), sam, json!({ "days": [first, first] })).0, 204);
+
         let (looker, stranger) = (account("Words Looker", Level::View), account("Words Stranger", Level::None));
         assert_eq!(page(&looker, &key).1["text"].as_str(), Some("Porto\n\n- by **train**"));
         for (who, want) in [(&looker, 403), (&stranger, 404)] {
@@ -774,7 +832,7 @@ mod tests {
             assert_eq!(json_of("POST", &format!("/api/v1/albums/{key}/days"), who, json!({ "day": day })).0, want);
             assert_eq!(json_of("DELETE", &format!("/api/v1/albums/{key}/days/{}", day + 40), who, Value::Null).0, want);
         }
-        assert_eq!(json_of("DELETE", &format!("/api/v1/albums/{key}/days/{}", day + 40), sam, Value::Null).0, 204);
+        assert_eq!(json_of("DELETE", &format!("/api/v1/albums/{key}/days/{}", day + 40), sam, Value::Null).0, 200);
         assert_eq!(page(sam, &key).1["days"].as_array().unwrap().iter().filter(|day| day["written"] == true).count(), 0);
         assert_eq!(json_of("DELETE", &format!("/api/v1/albums/{key}"), sam, Value::Null).0, 200);
     }

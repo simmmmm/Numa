@@ -1,3 +1,4 @@
+use crate::RawlerError;
 use crate::Result;
 use crate::bits::LEu16;
 use crate::{decoders::nef::NikonMakernote, formats::tiff::IFD};
@@ -55,11 +56,11 @@ impl NefLensDataF {
 
 pub(super) fn from_makernote(makernote: &IFD) -> Result<Option<NefLensData>> {
   if let Some(levels) = makernote.get_entry(NikonMakernote::LensData) {
-    let mut buf = levels.get_data().clone();
+    let mut buf = super::super::tag_data(levels, 4)?.to_vec();
 
     let mut version: u32 = 0;
     for i in 0..4 {
-      version = (version << 4) + (buf[i] - b'0') as u32;
+      version = (version << 4) + buf[i].wrapping_sub(b'0') as u32;
     }
 
     let lensdata = match version {
@@ -95,7 +96,7 @@ pub(super) fn from_makernote(makernote: &IFD) -> Result<Option<NefLensData>> {
         parse_lensdata_0x800(version, &buf)?
       }
 
-      _ => todo!("Lensdata version: 0x{:x} not implemented", version),
+      _ => return Err(decoder_error!("NEF lens data version 0x{:x} is not supported", version)),
     };
 
     log::debug!("NEF lens data version: 0x{:x}, lensdata: {:?}", version, lensdata);
@@ -113,13 +114,23 @@ fn parse_lensdata_0x100(version: u32, buf: &[u8]) -> Result<NefLensDataF> {
     af_aperture: 0,
     focus_position: 0,
     focus_distance: 0,
-    lens_id_number: *buf.get(NefLensData00::LensIDNumber as usize).ok_or(ERRMSG)?,
-    lens_fstops: *buf.get(NefLensData00::LensFStops as usize).ok_or(ERRMSG)?,
-    min_focal_len: *buf.get(NefLensData00::MinFocalLength as usize).ok_or(ERRMSG)?,
-    max_focal_len: *buf.get(NefLensData00::MaxFocalLength as usize).ok_or(ERRMSG)?,
-    max_aperture_at_min_focal: *buf.get(NefLensData00::MaxApertureAtMinFocal as usize).ok_or(ERRMSG)?,
-    max_aperture_at_max_focal: *buf.get(NefLensData00::MaxApertureAtMaxFocal as usize).ok_or(ERRMSG)?,
-    mcu_version: *buf.get(NefLensData00::MCUVersion as usize).ok_or(ERRMSG)?,
+    lens_id_number: *buf
+      .get(NefLensData00::LensIDNumber as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    lens_fstops: *buf.get(NefLensData00::LensFStops as usize).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    min_focal_len: *buf
+      .get(NefLensData00::MinFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_focal_len: *buf
+      .get(NefLensData00::MaxFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_min_focal: *buf
+      .get(NefLensData00::MaxApertureAtMinFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_max_focal: *buf
+      .get(NefLensData00::MaxApertureAtMaxFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    mcu_version: *buf.get(NefLensData00::MCUVersion as usize).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
     effective_max_aperture: 0,
     lens_model: None,
   })
@@ -128,18 +139,36 @@ fn parse_lensdata_0x100(version: u32, buf: &[u8]) -> Result<NefLensDataF> {
 fn parse_lensdata_0x101(version: u32, buf: &[u8]) -> Result<NefLensDataF> {
   Ok(NefLensDataF {
     version,
-    exit_pupil_position: *buf.get(NefLensData01::ExitPupilPosition as usize).ok_or(ERRMSG)?,
-    af_aperture: *buf.get(NefLensData01::AFAperture as usize).ok_or(ERRMSG)?,
-    focus_position: *buf.get(NefLensData01::FocusPosition as usize).ok_or(ERRMSG)?,
-    focus_distance: *buf.get(NefLensData01::FocusDistance as usize).ok_or(ERRMSG)?,
-    lens_id_number: *buf.get(NefLensData01::LensIDNumber as usize).ok_or(ERRMSG)?,
-    lens_fstops: *buf.get(NefLensData01::LensFStops as usize).ok_or(ERRMSG)?,
-    min_focal_len: *buf.get(NefLensData01::MinFocalLength as usize).ok_or(ERRMSG)?,
-    max_focal_len: *buf.get(NefLensData01::MaxFocalLength as usize).ok_or(ERRMSG)?,
-    max_aperture_at_min_focal: *buf.get(NefLensData01::MaxApertureAtMinFocal as usize).ok_or(ERRMSG)?,
-    max_aperture_at_max_focal: *buf.get(NefLensData01::MaxApertureAtMaxFocal as usize).ok_or(ERRMSG)?,
-    mcu_version: *buf.get(NefLensData01::MCUVersion as usize).ok_or(ERRMSG)?,
-    effective_max_aperture: *buf.get(NefLensData01::EffectiveMaxAperture as usize).ok_or(ERRMSG)?,
+    exit_pupil_position: *buf
+      .get(NefLensData01::ExitPupilPosition as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    af_aperture: *buf.get(NefLensData01::AFAperture as usize).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    focus_position: *buf
+      .get(NefLensData01::FocusPosition as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    focus_distance: *buf
+      .get(NefLensData01::FocusDistance as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    lens_id_number: *buf
+      .get(NefLensData01::LensIDNumber as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    lens_fstops: *buf.get(NefLensData01::LensFStops as usize).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    min_focal_len: *buf
+      .get(NefLensData01::MinFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_focal_len: *buf
+      .get(NefLensData01::MaxFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_min_focal: *buf
+      .get(NefLensData01::MaxApertureAtMinFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_max_focal: *buf
+      .get(NefLensData01::MaxApertureAtMaxFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    mcu_version: *buf.get(NefLensData01::MCUVersion as usize).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    effective_max_aperture: *buf
+      .get(NefLensData01::EffectiveMaxAperture as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
     lens_model: None,
   })
 }
@@ -147,18 +176,42 @@ fn parse_lensdata_0x101(version: u32, buf: &[u8]) -> Result<NefLensDataF> {
 fn parse_lensdata_0x204(version: u32, buf: &[u8]) -> Result<NefLensDataF> {
   Ok(NefLensDataF {
     version,
-    exit_pupil_position: *buf.get(NefLensData204::ExitPupilPosition as usize).ok_or(ERRMSG)?,
-    af_aperture: *buf.get(NefLensData204::AFAperture as usize).ok_or(ERRMSG)?,
-    focus_position: *buf.get(NefLensData204::FocusPosition as usize).ok_or(ERRMSG)?,
-    focus_distance: *buf.get(NefLensData204::FocusDistance as usize).ok_or(ERRMSG)?,
-    lens_id_number: *buf.get(NefLensData204::LensIDNumber as usize).ok_or(ERRMSG)?,
-    lens_fstops: *buf.get(NefLensData204::LensFStops as usize).ok_or(ERRMSG)?,
-    min_focal_len: *buf.get(NefLensData204::MinFocalLength as usize).ok_or(ERRMSG)?,
-    max_focal_len: *buf.get(NefLensData204::MaxFocalLength as usize).ok_or(ERRMSG)?,
-    max_aperture_at_min_focal: *buf.get(NefLensData204::MaxApertureAtMinFocal as usize).ok_or(ERRMSG)?,
-    max_aperture_at_max_focal: *buf.get(NefLensData204::MaxApertureAtMaxFocal as usize).ok_or(ERRMSG)?,
-    mcu_version: *buf.get(NefLensData204::MCUVersion as usize).ok_or(ERRMSG)?,
-    effective_max_aperture: *buf.get(NefLensData204::EffectiveMaxAperture as usize).ok_or(ERRMSG)?,
+    exit_pupil_position: *buf
+      .get(NefLensData204::ExitPupilPosition as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    af_aperture: *buf
+      .get(NefLensData204::AFAperture as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    focus_position: *buf
+      .get(NefLensData204::FocusPosition as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    focus_distance: *buf
+      .get(NefLensData204::FocusDistance as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    lens_id_number: *buf
+      .get(NefLensData204::LensIDNumber as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    lens_fstops: *buf
+      .get(NefLensData204::LensFStops as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    min_focal_len: *buf
+      .get(NefLensData204::MinFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_focal_len: *buf
+      .get(NefLensData204::MaxFocalLength as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_min_focal: *buf
+      .get(NefLensData204::MaxApertureAtMinFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    max_aperture_at_max_focal: *buf
+      .get(NefLensData204::MaxApertureAtMaxFocal as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    mcu_version: *buf
+      .get(NefLensData204::MCUVersion as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+    effective_max_aperture: *buf
+      .get(NefLensData204::EffectiveMaxAperture as usize)
+      .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
     lens_model: None,
   })
 }
@@ -175,35 +228,60 @@ fn parse_lensdata_0x4xx(version: u32, buf: &[u8], model_offset: usize) -> Result
 fn parse_lensdata_0x800(version: u32, buf: &[u8]) -> Result<NefLensData> {
   // This check comes from exiftool. If the buffer contains only zeros,
   // we consider the block as unused. Hopefully we find another method...
-  let old_data_avail = !buf[0x04..0x04 + 16].iter().all(|&x| x == 0);
-  let new_data_avail = !buf[48..].iter().all(|&x| x == 0);
+  let has_data = |range: Option<&[u8]>| range.is_some_and(|data| data.iter().any(|&x| x != 0));
+  let old_data_avail = has_data(buf.get(0x04..0x04 + 16));
+  let new_data_avail = has_data(buf.get(48..));
   if old_data_avail {
     log::debug!("NEF lensdata 0x80X: Found old lensdata block");
     Ok(NefLensData::FMount(NefLensDataF {
       version,
-      exit_pupil_position: *buf.get(NefLensData800::ExitPupilPosition as usize).ok_or(ERRMSG)?,
-      af_aperture: *buf.get(NefLensData800::AFAperture as usize).ok_or(ERRMSG)?,
-      focus_position: *buf.get(NefLensData800::FocusPosition as usize).ok_or(ERRMSG)?,
-      focus_distance: *buf.get(NefLensData800::FocusDistance as usize).ok_or(ERRMSG)?,
-      lens_id_number: *buf.get(NefLensData800::LensIDNumber as usize).ok_or(ERRMSG)?,
-      lens_fstops: *buf.get(NefLensData800::LensFStops as usize).ok_or(ERRMSG)?,
-      min_focal_len: *buf.get(NefLensData800::MinFocalLength as usize).ok_or(ERRMSG)?,
-      max_focal_len: *buf.get(NefLensData800::MaxFocalLength as usize).ok_or(ERRMSG)?,
-      max_aperture_at_min_focal: *buf.get(NefLensData800::MaxApertureAtMinFocal as usize).ok_or(ERRMSG)?,
-      max_aperture_at_max_focal: *buf.get(NefLensData800::MaxApertureAtMaxFocal as usize).ok_or(ERRMSG)?,
-      mcu_version: *buf.get(NefLensData800::MCUVersion as usize).ok_or(ERRMSG)?,
-      effective_max_aperture: *buf.get(NefLensData800::EffectiveMaxAperture as usize).ok_or(ERRMSG)?,
+      exit_pupil_position: *buf
+        .get(NefLensData800::ExitPupilPosition as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      af_aperture: *buf
+        .get(NefLensData800::AFAperture as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      focus_position: *buf
+        .get(NefLensData800::FocusPosition as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      focus_distance: *buf
+        .get(NefLensData800::FocusDistance as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      lens_id_number: *buf
+        .get(NefLensData800::LensIDNumber as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      lens_fstops: *buf
+        .get(NefLensData800::LensFStops as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      min_focal_len: *buf
+        .get(NefLensData800::MinFocalLength as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      max_focal_len: *buf
+        .get(NefLensData800::MaxFocalLength as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      max_aperture_at_min_focal: *buf
+        .get(NefLensData800::MaxApertureAtMinFocal as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      max_aperture_at_max_focal: *buf
+        .get(NefLensData800::MaxApertureAtMaxFocal as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      mcu_version: *buf
+        .get(NefLensData800::MCUVersion as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
+      effective_max_aperture: *buf
+        .get(NefLensData800::EffectiveMaxAperture as usize)
+        .ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?,
       lens_model: None,
     }))
   } else if new_data_avail {
     log::debug!("NEF lensdata 0x80X: Found new lensdata block");
     let mut data = NefLensDataZ { version, ..Default::default() };
-    data.lens_id = LEu16(buf, 0x30);
+    data.lens_id = buf.get(0x30..0x32).map(|id| LEu16(id, 0)).ok_or_else(|| RawlerError::decoder_failed(ERRMSG))?;
     log::debug!("NEF lensdata 0x80X: lens_id: {}", data.lens_id);
 
     Ok(NefLensData::ZMount(data))
   } else {
-    Err("NEF lens data 0x80X contains neither old and new data".into())
+    Err(RawlerError::decoder_failed("NEF lens data 0x80X contains neither old and new data"))
   }
 }
 
@@ -280,4 +358,40 @@ enum NefLensData800 {
   MaxApertureAtMaxFocal = 0x12,
   MCUVersion = 0x13,
   EffectiveMaxAperture = 0x14,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn lensdata_0x800_of_short_data() {
+    // Too short for the old block, the new block has one byte of the lens ID
+    let mut buf = vec![0; 49];
+    buf[48] = 1;
+    assert!(parse_lensdata_0x800(0x800, &buf).is_err());
+    assert!(parse_lensdata_0x800(0x800, &[0; 8]).is_err());
+    buf.push(2);
+    assert!(matches!(
+      parse_lensdata_0x800(0x800, &buf),
+      Ok(NefLensData::ZMount(NefLensDataZ { lens_id: 0x0201, .. }))
+    ));
+  }
+
+  #[test]
+  fn unknown_lensdata_version_is_an_error() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::formats::tiff::GenericTiffReader;
+    use crate::formats::tiff::reader::TiffReader;
+    use crate::formats::tiff::writer::TiffWriter;
+    use std::io::Cursor;
+
+    let mut file = Cursor::new(Vec::new());
+    let tiff = TiffWriter::new(&mut file)?;
+    let mut root = tiff.new_directory();
+    root.add_tag_undefined(NikonMakernote::LensData, b"0999\0\0\0\0".to_vec());
+    tiff.build(root)?;
+    let makernote = GenericTiffReader::new(&mut Cursor::new(file.into_inner()), 0, 0, None, &[])?.root_ifd().clone();
+    assert!(from_makernote(&makernote).is_err());
+    Ok(())
+  }
 }

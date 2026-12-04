@@ -7,7 +7,8 @@ pub(super) fn build_page(column: &gtk::Box) -> gtk::ScrolledWindow {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
     scroller.set_vexpand(true);
-    column.set_margin_top(24);
+
+    column.set_margin_top(4);
     column.set_margin_bottom(32);
     column.set_margin_start(24);
     column.set_margin_end(24);
@@ -319,12 +320,10 @@ fn folder(state: &App, place: &Place, on_home_page: bool) -> gtk::Button {
 }
 
 fn library_menu(state: &App, button: &gtk::Button, library: Library, at_home: bool, on_home_page: bool) {
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_SECONDARY);
-    click.connect_pressed(glib::clone!(
+    right_click(button, glib::clone!(
         #[strong] state,
         #[weak] button,
-        move |_, _, x, y| {
+        move |x, y| {
             let model = gio::Menu::new();
             let actions = gio::SimpleActionGroup::new();
             let popover = gtk::PopoverMenu::from_model(Some(&model));
@@ -377,8 +376,8 @@ fn library_menu(state: &App, button: &gtk::Button, library: Library, at_home: bo
                 let popover = popover.clone();
                 glib::idle_add_local_once(move || popover.unparent());
             });
+            pass_right_clicks(&popover);
             popover.popup();
         }
     ));
-    button.add_controller(click);
 }

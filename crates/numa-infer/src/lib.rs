@@ -308,6 +308,11 @@ fn on_gpu(path: &Path) -> bool {
     path.file_name().is_some_and(|name| ON_GPU.iter().any(|wanted| name == *wanted))
 }
 
+fn environment() -> Result<&'static ort::environment::Environment, ort::Error> {
+    static ENVIRONMENT: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
+    ENVIRONMENT.get_or_init(|| ort::init().build().map_err(|err| err.to_string())).as_ref().map_err(ort::Error::new)
+}
+
 fn gpu_registered() -> bool {
     static REGISTERED: OnceLock<bool> = OnceLock::new();
     *REGISTERED.get_or_init(|| {
@@ -320,8 +325,7 @@ fn gpu_registered() -> bool {
             log::warn!("no GPU: the safe-mode marker could not be written: {err}");
             return false;
         }
-        match ort::environment::Environment::current()
-            .and_then(|env| env.register_ep_library(WEBGPU, &gpu.plugin))
+        match environment().and_then(|env| env.register_ep_library(WEBGPU, &gpu.plugin))
         {
             Ok(_) => true,
             Err(err) => {
@@ -354,7 +358,7 @@ fn gpu_fell_back(why: &str) {
 }
 
 fn device_name() -> String {
-    ort::environment::Environment::current()
+    environment()
         .ok()
         .and_then(|env| {
             env.devices().find(|device| device.ep().is_ok_and(|ep| ep == WEBGPU)).map(|device| {
@@ -370,13 +374,13 @@ fn device_name() -> String {
 }
 
 fn build(path: &Path, on_gpu: bool, size: Option<(usize, usize)>, threads: usize) -> Result<Session, ort::Error> {
-    let mut builder = Session::builder()?
+    let mut builder = Session::builder(environment()?)?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(threads)?
 
         .with_intra_op_spinning(false)?;
     if on_gpu {
-        let environment = ort::environment::Environment::current()?;
+        let environment = environment()?;
 
         let mut webgpu: Vec<_> =
             environment.devices().filter(|device| device.ep().is_ok_and(|ep| ep == WEBGPU)).collect();
@@ -410,20 +414,26 @@ fn build(path: &Path, on_gpu: bool, size: Option<(usize, usize)>, threads: usize
             .with_dimension_override("width", edge)?;
         let compiled = numa_core_cache().join("coreml");
         let _ = std::fs::create_dir_all(&compiled);
-        let coreml = ort::ep::CoreML::default()
-            .with_model_format(ModelFormat::MLProgram)
-            .with_compute_units(ComputeUnits::All)
-            .with_model_cache_dir(compiled.display());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
 
-        let refused = match builder.with_execution_providers([coreml.build()]) {
-            Ok(mut with_core_ml) => match with_core_ml.commit_from_file(path) {
-                Ok(session) => return Ok(session),
-                Err(err) => err.to_string(),
-            },
-            Err(err) => err.to_string(),
+        let tried = on_a_rung(&core_ml_markers(), &name, |rung| {
+            let units = match rung {
+                "all" => ComputeUnits::All,
+                _ => ComputeUnits::CPUAndNeuralEngine,
+            };
+            let coreml = ort::ep::CoreML::default()
+                .with_model_format(ModelFormat::MLProgram)
+                .with_compute_units(units)
+                .with_model_cache_dir(compiled.display());
+            let mut with_core_ml = builder.clone().with_execution_providers([coreml.build()]).map_err(|err| err.to_string())?;
+            with_core_ml.commit_from_file(path).map_err(|err| err.to_string())
+        });
+        let refused = match tried {
+            Ok(session) => return Ok(session),
+            Err(err) => err,
         };
         log::warn!("{}: not through Core ML: {refused}", path.display());
-        return Session::builder()?
+        return Session::builder(environment()?)?
             .with_optimization_level(GraphOptimizationLevel::Level3)?
             .with_intra_threads(threads)?
             .with_intra_op_spinning(false)?
@@ -485,6 +495,38 @@ fn numa_core_cache() -> std::path::PathBuf {
         .join("Library/Caches/numa")
 }
 
+#[cfg(target_os = "ios")]
+fn core_ml_markers() -> std::path::PathBuf {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Library/Application Support/numa/coreml-tried")
+}
+
+#[cfg(any(target_os = "ios", test))]
+const RUNGS: &[&str] = &["all", "cpu-and-neural-engine"];
+
+#[cfg(any(target_os = "ios", test))]
+fn on_a_rung<T>(markers: &Path, model: &str, mut attempt: impl FnMut(&str) -> Result<T, String>) -> Result<T, String> {
+    let mut why = "Core ML crashed on every setting here before".to_string();
+    for rung in RUNGS {
+        let marker = markers.join(format!("{model}.{rung}"));
+        if marker.exists() {
+            continue;
+        }
+        if let Err(err) = std::fs::create_dir_all(markers).and_then(|_| std::fs::write(&marker, b"")) {
+            return Err(format!("the Core ML marker could not be written: {err}"));
+        }
+        let result = attempt(rung);
+        let _ = std::fs::remove_file(&marker);
+        match result {
+            Ok(session) => return Ok(session),
+            Err(err) => why = err,
+        }
+    }
+    Err(why)
+}
+
 fn threads() -> usize {
     if let Some(asked) = std::env::var("NUMA_MODEL_THREADS").ok().and_then(|value| value.parse().ok()) {
         return asked;
@@ -529,6 +571,26 @@ mod tests {
         assert_eq!(super::first_plugin(Some(&shipped), &models), Some(shipped.join(super::GPU_PLUGIN)));
         assert_eq!(super::first_plugin(None, &models), Some(models.join(super::GPU_PLUGIN)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_core_ml_crash_is_not_repeated() {
+        let markers = std::env::temp_dir().join(format!("numa-coreml-markers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&markers);
+        let crash = |rung: &str| -> Result<String, String> { panic!("Core ML died on {rung}") };
+        let fine = |rung: &str| -> Result<String, String> { Ok(rung.to_string()) };
+
+        assert_eq!(super::on_a_rung(&markers, "scunet.onnx", fine), Ok("all".into()), "nothing crashed yet");
+        assert!(std::panic::catch_unwind(|| super::on_a_rung(&markers, "scunet.onnx", crash)).is_err());
+        assert_eq!(super::on_a_rung(&markers, "scunet.onnx", fine), Ok("cpu-and-neural-engine".into()));
+        assert_eq!(super::on_a_rung(&markers, "lama.onnx", fine), Ok("all".into()), "one model's crash is its own");
+        assert!(std::panic::catch_unwind(|| super::on_a_rung(&markers, "scunet.onnx", crash)).is_err());
+        assert!(super::on_a_rung(&markers, "scunet.onnx", fine).is_err(), "the processor's turn");
+
+        let refused = |_: &str| -> Result<String, String> { Err("refused".into()) };
+        assert_eq!(super::on_a_rung(&markers, "sharpen.onnx", refused), Err("refused".into()));
+        assert_eq!(super::on_a_rung(&markers, "sharpen.onnx", fine), Ok("all".into()), "an error is no crash");
+        let _ = std::fs::remove_dir_all(&markers);
     }
 
     #[test]

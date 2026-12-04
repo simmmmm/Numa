@@ -1,11 +1,6 @@
 use super::*;
 
 #[derive(Clone)]
-struct Shot {
-    card: usize,
-}
-
-#[derive(Clone)]
 pub(super) struct State {
     strip: gtk::Box,
 
@@ -13,14 +8,11 @@ pub(super) struct State {
 
     position: gtk::Label,
 
-    shots: Rc<RefCell<Vec<Shot>>>,
-    pub(super) times: Rc<RefCell<Vec<i64>>>,
+    shots: Rc<Cell<usize>>,
 
     place: Rc<RefCell<Vec<usize>>>,
 
-    unsettled: Rc<Cell<bool>>,
-    pub(super) quiet: Rc<Cell<bool>>,
-    pub(super) review: review::State,
+    pub(super) choosing: choosing::State,
 }
 
 impl State {
@@ -30,11 +22,8 @@ impl State {
             slot: gtk::Box::new(gtk::Orientation::Vertical, 0),
             position: gtk::Label::new(None),
             shots: Rc::default(),
-            times: Rc::default(),
             place: Rc::default(),
-            unsettled: Rc::default(),
-            quiet: Rc::default(),
-            review: review::State::new(),
+            choosing: choosing::State::new(),
         }
     }
 }
@@ -49,11 +38,20 @@ pub(super) fn build(state: &App) -> gtk::Box {
     band.position.add_css_class("loupe-caption");
     band.position.add_css_class("numeric");
     caption.insert_child_after(&band.position, Some(&state.loupe.caption));
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    start.append(&choosing::build_steps(state));
+    start.append(&choosing::build_place(state));
+    start.append(&loupe_group::build_pages(state));
+    start.append(&caption);
     let end = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+    end.append(&loupe_group::build_button(state));
     end.append(&build_loupe_bar(state));
-    end.append(&review::build_button(state));
+    end.append(&choosing::build_primary(state));
     let line = gtk::CenterBox::new();
-    line.set_start_widget(Some(&caption));
+    line.add_css_class("loupe-line");
+    line.set_start_widget(Some(&start));
+    line.set_center_widget(Some(&build_loupe_rating(state)));
     line.set_end_widget(Some(&end));
     strip.append(&line);
 
@@ -71,7 +69,7 @@ fn clock(photo: &Photo) -> i64 {
 
 pub(super) fn rebuild(state: &App) {
     let band = &state.loupe.band;
-    let (shots, times, place) = {
+    let (shots, place) = {
         let lazy = state.grid.lazy.borrow();
         let cards = state.grid.cards.borrow();
         let photos: Vec<Option<&Photo>> = lazy.iter().map(|card| cards.get(&card.id)).collect();
@@ -90,29 +88,21 @@ pub(super) fn rebuild(state: &App) {
             .map(|(at, photo)| (photo.map_or(0, clock), raw_of(*photo).is_some(), at))
             .collect();
         order.sort_unstable();
-        let mut shots: Vec<Shot> = Vec::with_capacity(order.len());
-        let mut times = Vec::with_capacity(order.len());
+        let mut shots = 0;
         let mut place = vec![0; lazy.len()];
-        for (time, _, card) in order {
+        for (_, _, card) in order {
             if let Some(raw) = raw_of(photos[card]) {
                 let shot = place[raw];
                 place[card] = shot;
                 continue;
             }
-            place[card] = shots.len();
-            shots.push(Shot { card });
-            times.push(time);
+            place[card] = shots;
+            shots += 1;
         }
-        (shots, times, place)
+        (shots, place)
     };
-    *band.shots.borrow_mut() = shots;
-    *band.times.borrow_mut() = times;
+    band.shots.set(shots);
     *band.place.borrow_mut() = place;
-}
-
-pub(super) fn reset(state: &App) {
-    review::halt(state);
-    state.loupe.band.unsettled.set(false);
 }
 
 pub(super) fn current(state: &App) -> Option<usize> {
@@ -120,33 +110,18 @@ pub(super) fn current(state: &App) -> Option<usize> {
     state.loupe.band.place.borrow().get(at).copied()
 }
 
-pub(super) fn card_of(state: &App, shot: usize) -> Option<usize> {
-    state.loupe.band.shots.borrow().get(shot).map(|shot| shot.card)
-}
-
 pub(super) fn shot_count(state: &App) -> usize {
-    state.loupe.band.shots.borrow().len()
+    state.loupe.band.shots.get()
 }
 
-pub(super) fn show_quietly(state: &App, card: usize) {
-    let band = &state.loupe.band;
-    band.quiet.set(true);
-    state.grid.wall.select_only(card);
-    show_loupe(state, card);
-    band.quiet.set(false);
-    band.unsettled.set(true);
-}
-
-pub(super) fn settle(state: &App) {
-    if state.loupe.band.unsettled.replace(false) {
-        if let Some(at) = state.loupe.at.get() {
-            go_to(state, at);
-        }
-    }
+pub(super) fn show_line(state: &App, shown: bool) {
+    state.loupe.band.strip.set_visible(shown);
 }
 
 pub(super) fn refresh(state: &App) {
     let total = shot_count(state);
     let here = current(state).map_or(0, |shot| shot + 1);
     state.loupe.band.position.set_text(&format!("Frame {} of {}", places::grouped(here as i64), places::grouped(total as i64)));
+
+    state.loupe.band.position.set_visible(!choosing::running(state));
 }

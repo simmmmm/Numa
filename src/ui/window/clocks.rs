@@ -155,6 +155,7 @@ fn offer_frame(state: &App, id: i64) -> adw::Clamp {
             &path,
             mtime,
             numa::io::thumbs::LIBRARY_EDGE,
+            None,
             move || wanted.upgrade().is_some(),
             move |texture| {
                 if let Some(picture) = shown.upgrade() {

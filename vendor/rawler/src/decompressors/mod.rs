@@ -41,6 +41,7 @@ use crate::{
 use rayon::prelude::*;
 
 pub mod arw6;
+#[cfg(feature = "crx")]
 pub mod crx;
 pub mod deflate;
 pub mod jpeg;
@@ -121,6 +122,13 @@ where
   /// bitstream, is unable to skip the previous rows as the compressed row length
   /// vary because of entropy coding.
   fn can_skip_rows(&self) -> bool;
+
+  /// Bytes of `rows` lines of `line_width` samples if the data has a fixed
+  /// size, like packed uncompressed data. `None` for data whose size depends
+  /// on its content, like compressed data, or a size that overflows.
+  fn data_size(&self, _rows: usize, _line_width: usize) -> Option<usize> {
+    None
+  }
 }
 
 /// Decompresses a full image by calling a closure once per row in parallel.
@@ -294,8 +302,8 @@ where
 /// entropy-coded formats).
 ///
 /// The closure receives a mutable pixel slice of length `chunksize` and the
-/// zero-based chunk index. Errors cannot be signalled from the closure; use
-/// [`decompress_lines_fn`] when fallible per-row processing is needed.
+/// zero-based chunk index, and is responsible for writing the decompressed
+/// pixel data.
 ///
 /// # Arguments
 /// * `width` - Width of the image in pixels (used only for buffer allocation).
@@ -307,16 +315,19 @@ where
 ///
 /// # Returns
 /// * `Ok(Pix2D<T>)` on success.
+/// * `Err(String)` if any chunk's closure returns an error.
 #[inline(always)]
 pub fn decompress_chunked_fn<T, F>(width: usize, height: usize, chunksize: usize, dummy: bool, closure: &F) -> std::result::Result<Pix2D<T>, String>
 where
-  F: Fn(&mut [T], usize) + Sync,
+  F: Fn(&mut [T], usize) -> std::result::Result<(), String> + Sync,
   T: SubPixel,
 {
   let mut out: Pix2D<T> = alloc_image_typed_ok!(T, width, height, dummy);
-  out.pixels_mut().par_chunks_mut(chunksize).enumerate().for_each(|(chunk_id, chunk)| {
-    closure(chunk, chunk_id);
-  });
+  out
+    .pixels_mut()
+    .par_chunks_mut(chunksize)
+    .enumerate()
+    .try_for_each(|(chunk_id, chunk)| closure(chunk, chunk_id))?;
   Ok(out)
 }
 
@@ -355,6 +366,8 @@ where
 }
 
 #[cfg(test)]
+// The tests pass lines as &mut [T], like the decoders
+#[allow(clippy::chunks_exact_to_as_chunks)]
 mod tests {
   use super::*;
 

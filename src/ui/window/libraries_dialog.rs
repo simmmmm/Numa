@@ -138,27 +138,38 @@ fn locate_button(
         #[weak] dialog,
         #[weak] window,
         move |_| {
-            let picker = gtk::FileDialog::new();
-            picker.set_title(&format!("Where is {} now?", library.label()));
-            let (state, library) = (state.clone(), library.clone());
-            let (dialog, parent) = (dialog.clone(), window.clone());
-            glib::spawn_future_local(async move {
-                let Ok(file) = picker.select_folder_future(Some(&parent)).await else { return };
-                let Some(path) = file.path() else { return };
-                match state.catalog.relocate_library(library.id, &path) {
-                    Ok(()) => {
-                        reload_libraries(&state);
-                        select_library(&state, library.id);
-                        state.toast(&format!("{} is now {}", library.label(), path.display()));
-                        dialog.close();
-                        libraries_dialog(&state, &parent);
-                    }
-                    Err(err) => state.toast(&err.to_string()),
-                }
+            let (again, dialog, parent) = (state.clone(), dialog.clone(), window.clone());
+            find_library_folder(&state, &window, &library, move || {
+                dialog.close();
+                libraries_dialog(&again, &parent);
             });
         }
     ));
     locate
+}
+
+pub(super) fn find_library_folder(state: &App, parent: &adw::ApplicationWindow, library: &Library, then: impl FnOnce() + 'static) {
+    let picker = gtk::FileDialog::new();
+    picker.set_title(&format!("Where is {} now?", library.label()));
+    let (state, library, parent) = (state.clone(), library.clone(), parent.clone());
+    glib::spawn_future_local(async move {
+        let Ok(file) = picker.select_folder_future(Some(&parent)).await else { return };
+        let Some(path) = file.path() else { return };
+
+        if !path.join(numa::io::catalog::LIBRARY_DIR).join("catalog.db").is_file() {
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+            return state.toast(&format!("{name} has no Numa library in it"));
+        }
+        match state.catalog.relocate_library(library.id, &path) {
+            Ok(()) => {
+                reload_libraries(&state);
+                select_library(&state, library.id);
+                state.toast(&format!("{} is now {}", library.label(), path.display()));
+                then();
+            }
+            Err(err) => state.toast(&err.to_string()),
+        }
+    });
 }
 
 fn remove_button(

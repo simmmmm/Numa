@@ -60,6 +60,7 @@ async fn doc(server: &Arc<Server>, me: &Account, key: &str) -> Result<AlbumDoc, 
             words: chapter.words.clone(),
             place: chapter.place.as_ref().map(|place| PlaceDoc { name: place.name.clone(), position: [place.latitude, place.longitude] }),
             days: chapter.days.map(|(first, last)| [first, last]),
+            times: Some(chapter.times.map_or_else(Vec::new, |(starts, ends)| vec![starts, ends])),
             photos: BTreeSet::new(),
         })
         .collect();
@@ -109,6 +110,7 @@ fn kept(album: &str, doc: &ChapterDoc) -> AlbumChapter {
         words: doc.words.clone(),
         place: doc.place.as_ref().map(|place| ChapterPlace { name: place.name.clone(), latitude: place.position[0], longitude: place.position[1] }),
         days: doc.days.map(|[first, last]| (first, last)),
+        times: numa_io::home::album_sync::times_kept(doc),
     }
 }
 
@@ -192,28 +194,28 @@ pub fn routes() -> Router<Arc<Server>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::share::tests::http::{account, ask, fixture};
     use numa_io::catalog::{AtHome, Catalog, Filter, Flag};
     use numa_io::home::album_sync::{Done, Round};
     use numa_io::home::sync::LINK;
 
-    fn json_of(method: &str, path: &str, who: &str, body: Value) -> (u16, Value) {
+    pub(crate) fn json_of(method: &str, path: &str, who: &str, body: Value) -> (u16, Value) {
         let body = if body.is_null() { String::new() } else { body.to_string() };
         let answer = ask(method, path, Some(who), &body, "");
         let said = if answer.body.is_empty() { Value::Null } else { serde_json::from_slice(&answer.body).unwrap_or(Value::Null) };
         (answer.status, said)
     }
 
-    fn device(tag: &str) -> (Catalog, [i64; 2]) {
+    pub(crate) fn device(tag: &str) -> (Catalog, [i64; 2]) {
         let dir = std::env::temp_dir().join(format!("numa-album-sync-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("lib")).unwrap();
         let catalog = Catalog::open(&dir.join("home.db")).unwrap();
         let library = catalog.add_library(&dir.join("lib")).unwrap();
         let ids = fixture().ids;
-        let rows: Vec<AtHome> = (0..2).map(|n| AtHome { path: format!("p{n}.jpg"), id: ids[n].to_string(), size: 1, mtime: 1_775_304_000 + n as i64, taken: None, rating: 0, flag: Flag::None, caption: String::new() }).collect();
+        let rows: Vec<AtHome> = (0..2).map(|n| AtHome { path: format!("p{n}.jpg"), id: ids[n].to_string(), size: 1, mtime: 1_775_304_000 + n as i64, taken: None, rating: 0, flag: Flag::None, caption: String::new(), label: Default::default(), info: Default::default() }).collect();
         catalog.add_at_home(library.id, &rows).unwrap();
         let photos: serde_json::Map<String, Value> = (0..2).map(|n| (format!("p{n}.jpg"), json!({ "id": ids[n].to_string(), "edits": "", "rating": 0, "flag": "none", "updated": 0 }))).collect();
         let link = json!({ "address": "home", "library": "1", "name": "lib", "since": 0, "photos": photos });
@@ -223,7 +225,7 @@ mod tests {
         (catalog, [id("p0.jpg"), id("p1.jpg")])
     }
 
-    fn round(catalog: &Catalog, who: &str) -> Done {
+    pub(crate) fn round(catalog: &Catalog, who: &str) -> Done {
         let said = |calls: Vec<numa_io::home::album_sync::Call>| -> Vec<(u16, String)> {
             calls.iter().map(|call| {
                 let answer = ask(call.method, &format!("/api/v1/{}", call.path), Some(who), call.body.as_deref().unwrap_or(""), "");
@@ -237,15 +239,15 @@ mod tests {
         round.answered(catalog, &said(ups)).unwrap()
     }
 
-    fn sent(catalog: &Catalog, who: &str) -> bool {
+    pub(crate) fn sent(catalog: &Catalog, who: &str) -> bool {
         (0..4).any(|_| round(catalog, who).went >= 1)
     }
 
-    fn key_of(catalog: &Catalog, name: &str) -> Option<String> {
+    pub(crate) fn key_of(catalog: &Catalog, name: &str) -> Option<String> {
         catalog.albums().unwrap().into_iter().find(|(_, have)| have == name).map(|(key, _)| key)
     }
 
-    fn home_doc(who: &str, key: &str) -> Value {
+    pub(crate) fn home_doc(who: &str, key: &str) -> Value {
         json_of("GET", &format!("/api/v1/sync/albums/{key}"), who, Value::Null).1
     }
 

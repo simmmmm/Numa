@@ -180,6 +180,7 @@ mod tests {
             taken: None,
             rating: 0,
             flag: Flag::None,
+            label: crate::catalog::Label::None,
             sharpness: Some(0.42),
             blown: Some(0.12),
             best_of_burst: false,

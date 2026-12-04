@@ -264,6 +264,7 @@ fn mark_found(state: &App, ids: &[i64], frames: usize, how: MakeThem, album: &st
                 let back = match action {
                     Action::Flag(_) => Action::Flag(flag),
                     Action::Rate(_) => Action::Rate(rating),
+                    Action::Label(_) => action,
                 };
                 match was.iter_mut().find(|(have, _)| *have == back) {
                     Some((_, group)) => group.push(*id),

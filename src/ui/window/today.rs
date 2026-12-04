@@ -161,6 +161,7 @@ fn fill(state: &App) {
         Place::Library(library) if !home_sync::is_home(state, library.id) && !state.catalog.is_offline(library.id) => Some(library.clone()),
         _ => None,
     }).collect();
+    let reading = std::time::Instant::now();
     let shelves: Vec<(Library, Vec<Shot>)> = here
         .into_iter()
         .map(|library| {
@@ -176,6 +177,7 @@ fn fill(state: &App) {
             (library, shots)
         })
         .collect();
+    log::info!("Today: {} ms reading the shelves", reading.elapsed().as_millis());
     let extras = waiting_here(state, &shelves);
     let mut shown = false;
     let mut years = numa::io::import::on_this_day(shelves.iter().flat_map(|(_, shots)| shots.iter().map(|shot| (shot.id, shot.when, shot.rating, shot.flag))), &date, YEARS);
@@ -1011,6 +1013,8 @@ fn wait_line(state: &App, wait: &Waits) -> gtk::Box {
     }
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
     words.set_hexpand(true);
+
+    words.set_valign(gtk::Align::Center);
     let what = if wait.count == 1 { wait.one } else { wait.more };
     let name = gtk::Label::new(Some(&format!("{} {what}", places::grouped(wait.count as i64))));
     name.set_xalign(0.0);
@@ -1053,6 +1057,11 @@ pub(super) fn open_these(state: &App, ids: &[i64], at: usize) {
         state.toast("Those photographs are not in the grid's filter");
         return;
     };
+
+    let only = state.grid.lazy.borrow().get(first).map(|card| card.id).filter(|_| indices.len() == 1);
+    if only.is_some_and(|id| choosing::loupe_on(state, id)) {
+        return;
+    }
     state.grid.wall.select_these(&indices, first);
     state.grid.wall.reveal(first);
     if indices.len() > 1 {

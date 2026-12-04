@@ -119,7 +119,7 @@ pub(super) fn rescan_in_background(state: &App, changed: bool) {
         }
         let known = state.catalog.known_files(&library).unwrap_or_default();
         let root = library.path.clone();
-        let found = gio::spawn_blocking(move || (numa::io::catalog::scan(&root, &known), far(&root))).await;
+        let found = gio::spawn_blocking(move || (first_walk(numa::io::catalog::scan(&root, &known), &known), far(&root))).await;
         state.libraries.scanning.set(false);
         let Ok((found, far)) = found else { return };
 
@@ -137,6 +137,10 @@ pub(super) fn rescan_in_background(state: &App, changed: bool) {
         if !changes.any() {
             return;
         }
+        if changes.added > 0 {
+            sidecars::walked(&state, library.id);
+        }
+        tell_sidecars(&state, &changes.sidecars);
         if state.stack.visible_child_name().as_deref() != Some("library") {
             state.grid.stale.set(true);
             return;
@@ -217,9 +221,12 @@ pub(super) fn sync_in_background(state: &App, libraries: Vec<Library>, done: imp
         for library in libraries {
             let known = state.catalog.known_files(&library).unwrap_or_default();
             let root = library.path.clone();
-            let Ok(found) = gio::spawn_blocking(move || numa::io::catalog::scan(&root, &known)).await else { continue };
+            let Ok(found) = gio::spawn_blocking(move || first_walk(numa::io::catalog::scan(&root, &known), &known)).await else { continue };
             match state.catalog.apply_scan(&library, &found) {
-                Ok(changes) => added += changes.added,
+                Ok(changes) => {
+                    added += changes.added;
+                    tell_sidecars(&state, &changes.sidecars);
+                }
                 Err(err) => log::warn!("rescan of {}: {err}", library.path.display()),
             }
         }
@@ -227,13 +234,20 @@ pub(super) fn sync_in_background(state: &App, libraries: Vec<Library>, done: imp
     });
 }
 
+fn first_walk(mut found: numa::io::catalog::Scan, known: &numa::io::catalog::Known) -> numa::io::catalog::Scan {
+    found.offer_sidecars_on_first_walk(known);
+    found
+}
+
 pub(super) async fn sync_library_beside(state: &App, library: &Library, label: &str) -> Result<usize, String> {
     let known = state.catalog.known_files(library).unwrap_or_default();
     let root = library.path.clone();
-    let found = busy(state, label, move || numa::io::catalog::scan(&root, &known))
+    let found = busy(state, label, move || first_walk(numa::io::catalog::scan(&root, &known), &known))
         .await
         .map_err(|_| "the folder could not be read".to_string())?;
-    state.catalog.apply_scan(library, &found).map(|changes| changes.added)
+    let changes = state.catalog.apply_scan(library, &found)?;
+    tell_sidecars(state, &changes.sidecars);
+    Ok(changes.added)
 }
 
 pub(super) fn refused_offline(state: &App, ids: impl IntoIterator<Item = i64>, what: &str) -> bool {
@@ -325,6 +339,8 @@ pub(super) fn select_library_index(state: &App, index: u32) {
     remember_library(state, selected.as_ref());
 
     if let Some(leaving) = state.libraries.current.borrow().as_ref().filter(|leaving| selected.as_ref().map(|s| s.id) != Some(leaving.id)) {
+
+        flush_decisions(state);
         state.catalog.keep_for_offline(leaving.id);
     }
     if let Some(library) = &selected {
@@ -339,6 +355,7 @@ pub(super) fn select_library_index(state: &App, index: u32) {
 
     reload_grid(state);
     offer_clocks(state);
+    sidecars::offer(state);
 
     rescan_in_background(state, false);
 

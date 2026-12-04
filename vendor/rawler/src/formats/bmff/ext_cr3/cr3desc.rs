@@ -15,7 +15,7 @@ use super::{
 };
 use crate::formats::bmff::{free::FreeBox, skip::SkipBox};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cr3DescBox {
@@ -26,7 +26,8 @@ pub struct Cr3DescBox {
   pub cmt1: Cmt1Box,
   pub cmt2: Cmt2Box,
   pub cmt3: Cmt3Box,
-  pub cmt4: Cmt4Box,
+  /// GPS. A file whose GPS was taken out (exiftool -gps:all=) has none.
+  pub cmt4: Option<Cmt4Box>,
   pub thmb: ThmbBox,
 }
 
@@ -51,7 +52,7 @@ impl<R: Read + Seek> ReadBox<&mut R> for Cr3DescBox {
     while current < header.end_offset() {
       // get box?
 
-      let header = BoxHeader::parse(&mut reader)?;
+      let header = BoxHeader::parse_child(&mut reader, &header)?;
 
       match header.typ {
         CncvBox::TYP => {
@@ -94,7 +95,7 @@ impl<R: Read + Seek> ReadBox<&mut R> for Cr3DescBox {
       current = reader.stream_position()?;
     }
 
-    reader.seek(SeekFrom::Start(header.end_offset()))?;
+    header.finish(&mut *reader)?;
 
     Ok(Self {
       header,
@@ -104,7 +105,7 @@ impl<R: Read + Seek> ReadBox<&mut R> for Cr3DescBox {
       cmt1: cmt1.ok_or_else(|| BmffError::Parse("cmt1 box not found, corrupt file?".into()))?,
       cmt2: cmt2.ok_or_else(|| BmffError::Parse("cmt2 box not found, corrupt file?".into()))?,
       cmt3: cmt3.ok_or_else(|| BmffError::Parse("cmt3 box not found, corrupt file?".into()))?,
-      cmt4: cmt4.ok_or_else(|| BmffError::Parse("cmt4 box not found, corrupt file?".into()))?,
+      cmt4,
       thmb: thmb.ok_or_else(|| BmffError::Parse("thmb box not found, corrupt file?".into()))?,
     })
   }

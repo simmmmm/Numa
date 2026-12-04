@@ -3,7 +3,7 @@ members = ["crates/*"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.53.0"
+version = "0.54.0"
 edition = "2021"
 rust-version = "1.93"
 license = "GPL-3.0-or-later"
@@ -64,7 +64,7 @@ log = "0.4.34"
 byteorder = "1.5.0"
 env_logger = "0.11.11"
 libc = "0.2"
-ort = { version = "2.0.0-rc.13", features = ["ndarray"] }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "copy-dylibs", "api-27"] }
 ndarray = "0.17"
 roxmltree = "0.20"
 heic-rs = "0.1.1"

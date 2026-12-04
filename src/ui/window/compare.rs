@@ -74,8 +74,10 @@ pub(super) fn compare_these(state: &App, chosen: Vec<(i64, PathBuf, i64)>) {
         compare.row.append(&column);
         let view = pane.view.clone();
         let open = compare.open.clone();
-        thumbnail::load_thumbnail_while(&path, mtime, LOUPE_EDGE, None, None, move || open.get(), move |texture| {
-            view.set_texture(texture)
+
+        let edits = state.catalog.edits_json(id).ok().flatten();
+        thumbnail::load_thumbnail_while(&path, mtime, LOUPE_EDGE, edits, None, move || open.get(), move |texture| {
+            view.set_texture(Some(texture))
         });
         panes.push(pane);
     }
@@ -83,6 +85,25 @@ pub(super) fn compare_these(state: &App, chosen: Vec<(i64, PathBuf, i64)>) {
     refresh_compare(state);
     compare.reveal.set_visible(true);
     compare.reveal.set_reveal_child(true);
+}
+
+pub(super) fn clear_of(state: &App, bar: &gtk::ActionBar) {
+    let fit = Rc::new(glib::clone!(
+        #[weak] bar,
+        #[weak(rename_to = compare)] state.compare.reveal,
+        move || {
+
+            let tall = bar.first_child().and_then(|revealer| revealer.first_child()).map_or(0, |content| content.measure(gtk::Orientation::Vertical, -1).1);
+            let clear = if bar.is_revealed() && tall > 0 { tall + bar.margin_bottom() + 8 } else { 0 };
+
+            if let Some(last) = compare.child().and_then(|root| root.last_child()) {
+                last.set_margin_bottom(clear);
+            }
+        }
+    ));
+    let again = fit.clone();
+    bar.connect_revealed_notify(move |_| again());
+    state.compare.reveal.connect_reveal_child_notify(move |_| fit());
 }
 
 pub(super) fn close_compare(state: &App) {
@@ -173,10 +194,27 @@ fn build_pane(state: &App, index: usize, id: i64) -> (Pane, gtk::Box) {
 }
 
 fn pixels_per_frame(state: &App, picture: &gtk::Picture, index: usize) -> Option<(f64, f64)> {
-    let (tw, th) = state.compare.panes.borrow().get(index)?.view.size()?;
-    let (w, h) = (picture.width() as f64, picture.height() as f64);
-    let scale = (w / tw).min(h / th) * state.compare.zoom.get();
-    Some((tw * scale, th * scale))
+    let size = state.compare.panes.borrow().get(index)?.view.size()?;
+    Some(span(size, (picture.width() as f64, picture.height() as f64), state.compare.zoom.get()))
+}
+
+pub(super) fn span((tw, th): (f64, f64), (w, h): (f64, f64), zoom: f64) -> (f64, f64) {
+    let scale = (w / tw).min(h / th) * zoom;
+    (tw * scale, th * scale)
+}
+
+pub(super) fn centre_about(centre: (f64, f64), pane: (f64, f64), before: (f64, f64), after: (f64, f64), at: (f64, f64)) -> (f64, f64) {
+    let (w, h) = pane;
+    let point = (centre.0 + (at.0 - w / 2.0) / before.0, centre.1 + (at.1 - h / 2.0) / before.1);
+    (point.0 - (at.0 - w / 2.0) / after.0, point.1 - (at.1 - h / 2.0) / after.1)
+}
+
+pub(super) fn kept_centre(centre: (f64, f64), pane: (f64, f64), span: (f64, f64)) -> (f64, f64) {
+    let keep = |at: f64, room: f64, span: f64| match span > room {
+        true => at.clamp(room / 2.0 / span, 1.0 - room / 2.0 / span),
+        false => 0.5,
+    };
+    (keep(centre.0, pane.0, span.0), keep(centre.1, pane.1, span.1))
 }
 
 fn one_to_one(state: &App, picture: &gtk::Picture, index: usize) -> f64 {
@@ -187,22 +225,15 @@ fn one_to_one(state: &App, picture: &gtk::Picture, index: usize) -> f64 {
 
 fn zoom_about(state: &App, picture: &gtk::Picture, index: usize, zoom: f64, at: (f64, f64)) {
     let Some(before) = pixels_per_frame(state, picture, index) else { return };
-    let (w, h) = (picture.width() as f64, picture.height() as f64);
-    let (cx, cy) = state.compare.centre.get();
-    let point = (cx + (at.0 - w / 2.0) / before.0, cy + (at.1 - h / 2.0) / before.1);
+    let pane = (picture.width() as f64, picture.height() as f64);
     state.compare.zoom.set(zoom);
     let Some(after) = pixels_per_frame(state, picture, index) else { return };
-    set_centre(state, picture, index, (point.0 - (at.0 - w / 2.0) / after.0, point.1 - (at.1 - h / 2.0) / after.1));
+    set_centre(state, picture, index, centre_about(state.compare.centre.get(), pane, before, after, at));
 }
 
 fn set_centre(state: &App, picture: &gtk::Picture, index: usize, centre: (f64, f64)) {
     let Some(span) = pixels_per_frame(state, picture, index) else { return };
-    let (w, h) = (picture.width() as f64, picture.height() as f64);
-    let keep = |at: f64, room: f64, span: f64| match span > room {
-        true => at.clamp(room / 2.0 / span, 1.0 - room / 2.0 / span),
-        false => 0.5,
-    };
-    state.compare.centre.set((keep(centre.0, w, span.0), keep(centre.1, h, span.1)));
+    state.compare.centre.set(kept_centre(centre, (picture.width() as f64, picture.height() as f64), span));
     refresh_compare(state);
 }
 
@@ -233,6 +264,7 @@ pub(super) fn compare_key(state: &App, key: gtk::gdk::Key) -> glib::Propagation 
     let under = state.compare.panes.borrow().get(state.compare.under.get()).map(|pane| pane.id);
     let action = match key.to_unicode() {
         Some(digit @ '0'..='5') => Some(Action::Rate(digit as u8 - b'0')),
+        Some(digit @ '6'..='9') => Label::from_key(digit as u8 - b'0').map(Action::Label),
         Some('p' | 'P') => Some(Action::Flag(Flag::Picked)),
         Some('x' | 'X') => Some(Action::Flag(Flag::Rejected)),
         Some('u' | 'U') => Some(Action::Flag(Flag::None)),
@@ -267,7 +299,7 @@ struct Pane {
 
 #[derive(Clone)]
 pub(super) struct State {
-    reveal: gtk::Revealer,
+    pub(super) reveal: gtk::Revealer,
     row: gtk::Box,
     panes: Rc<RefCell<Vec<Pane>>>,
 
@@ -292,7 +324,7 @@ impl State {
     }
 }
 
-mod view {
+pub(super) mod view {
     use gtk::subclass::prelude::*;
     use gtk::{gdk, glib, graphene, gsk, prelude::*};
 
@@ -356,9 +388,13 @@ mod view {
     }
 
     impl View {
-        pub fn set_texture(&self, texture: gdk::Texture) {
-            self.imp().texture.replace(Some(texture));
+        pub fn set_texture(&self, texture: Option<gdk::Texture>) {
+            self.imp().texture.replace(texture);
             self.invalidate_contents();
+        }
+
+        pub fn texture(&self) -> Option<gdk::Texture> {
+            self.imp().texture.borrow().clone()
         }
 
         pub fn set_view(&self, zoom: f64, centre: (f64, f64)) {

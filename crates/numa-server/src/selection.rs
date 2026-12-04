@@ -148,11 +148,14 @@ pub struct Marks {
     ids: Vec<i64>,
     rating: Option<u8>,
     flag: Option<String>,
+
+    label: Option<String>,
 }
 
 pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Marks>) -> Result<Json<Value>, Fail> {
     let photos = chosen(&server, &me, &asked.ids, false, false, Level::Edit)?;
     let flag = asked.flag.as_deref().map(crate::photos::flag_from).transpose()?;
+    let label = asked.label.as_deref().map(crate::photos::label_from).transpose()?;
     if asked.rating.is_some_and(|rating| rating > 5) {
         return Err(Fail::bad("A rating is 0 to 5 stars."));
     }
@@ -164,8 +167,9 @@ pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Json(a
         .ask(move |catalog| {
             let rated = asked.rating.map_or(Ok(()), |rating| catalog.set_ratings(&changed, rating));
             let flagged = flag.map_or(Ok(()), |flag| catalog.set_flags(&changed, flag));
+            let labelled = label.map_or(Ok(()), |label| catalog.set_labels(&changed, label));
             libraries.into_iter().for_each(|id| home.shelve(Some(id), catalog));
-            rated.and(flagged)
+            rated.and(flagged).and(labelled)
         })
         .await?
         .map_err(Fail::internal)?;

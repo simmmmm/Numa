@@ -288,6 +288,7 @@ pub fn run(items: Vec<Item>, check: bool, stop: Arc<AtomicBool>, step: Step) -> 
             }
         };
         step(Stage::Library);
+        crate::sidecar::copy_beside(&card, &to);
         match raw::is_raw(&to) && decode.send(to.clone()).is_ok() {
             true => {}
             false => step(Stage::Card),

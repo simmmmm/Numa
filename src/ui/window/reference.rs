@@ -96,7 +96,7 @@ pub(super) fn set_reference(state: &App) {
                 Source::Photo { path, .. } => {
                     path.file_name().map(|name| name.to_string_lossy().into_owned())
                 }
-                Source::Bracket { paths } => Some(format!("Merge of {} frames", paths.len())),
+                Source::Bracket { paths, .. } => Some(format!("Merge of {} frames", paths.len())),
             };
 
             let key = colour_key(&photo.document);

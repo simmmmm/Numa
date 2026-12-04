@@ -96,7 +96,7 @@ pub fn find(words: &str, most: usize) -> Vec<&'static Place> {
     begins.chain(contains).map(|(_, place)| place).take(most).collect()
 }
 
-fn joined(names: &[&str]) -> String {
+pub fn joined(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),

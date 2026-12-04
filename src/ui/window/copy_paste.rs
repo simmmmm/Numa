@@ -90,6 +90,7 @@ pub(super) fn save_preset_dialog(state: &App, window: &adw::ApplicationWindow, s
 
 pub(super) fn copy_settings(state: &App) {
     let copied = state.open.borrow().as_ref().map(|photo| photo.document.clone());
+    copy_info(state, audit::open_id(state));
     match copied {
         Some(document) => hold(state, document),
         None => state.toast("Open a photo to copy its settings"),
@@ -112,12 +113,50 @@ pub(super) fn copy_from_selection(state: &App) {
         state.toast("Select a photo to copy its settings");
         return;
     };
+    copy_info(state, Some(id));
 
     match state.catalog.load_edits(id) {
         Ok(Some(document)) => hold(state, document),
 
         Ok(None) => state.toast("That photo has no edits to copy"),
         Err(err) => state.toast(&format!("Could not read its settings: {err}")),
+    }
+}
+
+fn copy_info(state: &App, id: Option<i64>) {
+    *state.copy_paste.info.borrow_mut() = id.and_then(|id| state.catalog.info(id).ok());
+}
+
+fn info_switch(state: &App, group: &adw::PreferencesGroup) -> gtk::Switch {
+    let row = adw::ActionRow::new();
+    row.set_title("Keywords and Info");
+    let switch = gtk::Switch::new();
+    switch.set_active(state.copy_paste.paste_info.get());
+    switch.set_valign(gtk::Align::Center);
+    row.add_suffix(&switch);
+    row.set_activatable_widget(Some(&switch));
+    group.add(&row);
+    switch
+}
+
+fn paste_info(state: &App) {
+    let info = state.copy_paste.info.borrow().clone().filter(|info| state.copy_paste.paste_info.get() && !info.is_empty());
+    let Some(info) = info else { return };
+    let ids: Vec<i64> = match state.stack.visible_child_name().as_deref() == Some("editor") {
+        true => audit::open_id(state).into_iter().collect(),
+        false => selected_ids(state),
+    };
+    for id in &ids {
+        if let Err(err) = state.catalog.set_info(*id, &info) {
+            state.toast(&format!("The info was not pasted: {err}"));
+            return;
+        }
+    }
+    if let Some(library) = ids.first().map(|id| numa::io::catalog::library_of(*id)) {
+        home_sync::edited(state, library);
+    }
+    if state.stack.visible_child_name().as_deref() == Some("editor") {
+        refresh_info(state);
     }
 }
 
@@ -145,6 +184,7 @@ pub(super) fn paste_settings(state: &App, window: &adw::ApplicationWindow, ask: 
     ));
 
     let chosen = parts_checklist(&group, state.copy_paste.parts.get());
+    let with_info = info_switch(state, &group);
 
     let apply = primary_button("Paste");
     apply.connect_clicked(glib::clone!(
@@ -152,6 +192,7 @@ pub(super) fn paste_settings(state: &App, window: &adw::ApplicationWindow, ask: 
         #[weak] dialog,
         move |_| {
             state.copy_paste.parts.set(chosen());
+            state.copy_paste.paste_info.set(with_info.is_active());
             dialog.close();
             apply_clipboard(&state);
         }
@@ -201,6 +242,7 @@ pub(super) fn apply_clipboard(state: &App) {
     let parts = state.copy_paste.parts.get();
     let source = state.copy_paste.document.borrow().clone();
     let Some(source) = source else { return };
+    paste_info(state);
     apply_edit(state, &source, parts, "Pasted onto", None);
 }
 
@@ -317,6 +359,9 @@ pub(super) struct State {
     pub(super) document: Rc<RefCell<Option<Document>>>,
     pub(super) parts: Rc<Cell<EditParts>>,
 
+    pub(super) info: Rc<RefCell<Option<Info>>>,
+    pub(super) paste_info: Rc<Cell<bool>>,
+
     pub(super) presets_menu: gio::Menu,
 
     pub(super) paste: [gio::SimpleAction; 2],
@@ -327,6 +372,8 @@ impl State {
         Self {
             document: Rc::new(RefCell::new(None)),
             parts: Rc::new(Cell::new(EditParts::default())),
+            info: Rc::default(),
+            paste_info: Rc::new(Cell::new(false)),
             presets_menu: gio::Menu::new(),
             paste: ["photo-paste", "photo-paste-choose"].map(|name| {
                 let action = gio::SimpleAction::new(name, None);

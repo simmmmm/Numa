@@ -8,8 +8,6 @@
 
 //! Low-level bit operations
 
-use std::iter::repeat;
-
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use serde::{Deserialize, Serialize};
 
@@ -58,16 +56,11 @@ pub fn scale_u16(p: u16, bits: u32) -> u16 {
   ((p as f32 / max as f32) * u16::MAX as f32) as u16
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub enum Endian {
   Big,
+  #[default]
   Little,
-}
-
-impl Default for Endian {
-  fn default() -> Self {
-    Self::Little
-  }
 }
 
 impl Endian {
@@ -219,8 +212,9 @@ impl LookupTable {
       let center = table[i];
       let lower = if i > 0 { table[i - 1] } else { center };
       let upper = if i < (table.len() - 1) { table[i + 1] } else { center };
-      let base = if center == 0 { 0 } else { center - ((upper - lower + 2) / 4) };
-      let delta = upper - lower;
+      // Tables from files may decrease or have steps up to the full range
+      let delta = upper.saturating_sub(lower);
+      let base = (center as u32).saturating_sub((delta as u32 + 2) / 4) as u16;
       tbl[i] = (center, base, delta);
     }
     LookupTable { table: tbl }
@@ -233,7 +227,7 @@ impl LookupTable {
     } else {
       let mut expanded = Vec::with_capacity(1 << bits);
       expanded.extend_from_slice(table);
-      expanded.extend(repeat(table.last().expect("Need one element")).take((1 << bits) - table.len()));
+      expanded.extend(std::iter::repeat_n(table.last().expect("Need one element"), (1 << bits) - table.len()));
       Self::new(&expanded)
     }
   }
@@ -243,14 +237,16 @@ impl LookupTable {
   //    val
   //  }
 
+  /// Value of the table at `value`, dithered with `rand`. Values beyond the
+  /// table use its last entry, an empty table gives 0.
   #[inline(always)]
   pub fn dither(&self, value: u16, rand: &mut u32) -> u16 {
-    let (_, sbase, sdelta) = self.table[value as usize];
+    let (_, sbase, sdelta) = self.table.get(value as usize).or(self.table.last()).copied().unwrap_or_default();
     let base = sbase as u32;
     let delta = sdelta as u32;
     let pixel = base + ((delta * (*rand & 2047) + 1024) >> 12);
     *rand = 15700 * (*rand & 65535) + (*rand >> 16);
-    pixel as u16
+    pixel.min(u32::from(u16::MAX)) as u16
   }
 }
 
@@ -350,7 +346,7 @@ pub(crate) fn extend_binary_floating_point<NARROW: FloatingPointParameters, WIDE
     }
   }
 
-  return (sign << WIDE::SIGN_BIT_POS) | (wide_exponent << WIDE::EXPONENT_POS) | wide_fraction;
+  (sign << WIDE::SIGN_BIT_POS) | (wide_exponent << WIDE::EXPONENT_POS) | wide_fraction
 }
 
 #[cfg(test)]
@@ -376,5 +372,38 @@ mod tests {
     assert_eq!(Binary32::EXPONENT_POS, 23);
     assert_eq!(Binary32::SIGN_BIT_POS, 31);
     assert_eq!(Binary32::STORAGE_BYTES, 4);
+  }
+
+  #[test]
+  fn test_dither_clamps_interpolated_value_to_u16_max() {
+    let table = LookupTable::new(&[64000, 65535]);
+    let mut random = 2047;
+
+    assert_eq!(table.dither(1, &mut random), u16::MAX);
+  }
+
+  #[test]
+  fn lookup_table_from_any_table() {
+    // A steep start, a decreasing table, a step over the full range
+    for values in [&[0, 1, 17][..], &[0, 4095, 100, 50], &[0, 65535, 65535]] {
+      let table = LookupTable::new(values);
+      let mut random = 0;
+      for value in 0..values.len() {
+        table.dither(value as u16, &mut random);
+      }
+    }
+    let table = LookupTable::new(&[0, 1, 17]);
+    assert_eq!(table.table, [(0, 0, 1), (1, 0, 17), (17, 13, 16)]);
+  }
+
+  #[test]
+  fn dither_beyond_the_table() {
+    let table = LookupTable::new(&[100, 200, 300]);
+    for value in [2, 3, u16::MAX] {
+      let mut random = 0;
+      assert_eq!(table.dither(value, &mut random), table.dither(2, &mut 0));
+    }
+    let mut random = 0;
+    assert_eq!(LookupTable::new(&[]).dither(5, &mut random), 0);
   }
 }

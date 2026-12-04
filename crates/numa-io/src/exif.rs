@@ -44,6 +44,9 @@ fn camera_in(exif: &::exif::Exif) -> String {
 
 const HEAD: u64 = 256 << 10;
 
+const GPS_ROOM: u64 = 4 << 10;
+const GPS_FAR: u64 = 64 << 20;
+
 fn from_head(path: &Path) -> Option<(String, String)> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
@@ -273,7 +276,15 @@ fn exifs(path: &Path) -> Vec<::exif::Exif> {
             let mut tiff = head.clone();
             let magic: [u8; 2] = if tiff[0] == b'I' { [42, 0] } else { [0, 42] };
             tiff[2..4].copy_from_slice(&magic);
-            found.extend(directories(&tiff));
+            let mut exif = directories(&tiff);
+
+            if let Some(at) = gps_pointer(&tiff).filter(|at| *at + GPS_ROOM > head.len() as u64 && *at < GPS_FAR) {
+                let mut longer = Vec::new();
+                std::fs::File::open(path).ok()?.take(at + GPS_ROOM).read_to_end(&mut longer).ok()?;
+                longer[2..4].copy_from_slice(&magic);
+                exif = directories(&longer).or(exif);
+            }
+            found.extend(exif);
         }
         if let Some(at) = head.windows(6).position(|w| w == b"Exif\0\0") {
             found.extend(directories(&head[at + 6..]));
@@ -287,10 +298,23 @@ fn exifs(path: &Path) -> Vec<::exif::Exif> {
     std::panic::catch_unwind(read).ok().flatten().unwrap_or_default()
 }
 
+fn gps_pointer(tiff: &[u8]) -> Option<u64> {
+    let little = tiff.first() == Some(&b'I');
+    let u16_at = |at: usize| tiff.get(at..at + 2).map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
+    let u32_at = |at: usize| tiff.get(at..at + 4).map(|b| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+    let first = u32_at(4)? as usize;
+    (0..u16_at(first)? as usize).map(|n| first + 2 + n * 12).find(|&entry| u16_at(entry) == Some(0x8825)).and_then(|entry| u32_at(entry + 8)).map(u64::from)
+}
+
 pub fn position(path: &Path) -> Option<(f64, f64)> {
     let found = exifs(path);
-    let field = |number: u16| found.iter().flat_map(|exif| exif.fields()).find(|field| field.tag.number() == number && field.ifd_num == ::exif::In::PRIMARY
-        && matches!(field.tag.context(), ::exif::Context::Gps | ::exif::Context::Tiff));
+
+    let within = |number: u16, context: ::exif::Context| {
+        found.iter().flat_map(|exif| exif.fields()).find(|field| field.tag.number() == number && field.ifd_num == ::exif::In::PRIMARY && field.tag.context() == context)
+    };
+    let gps = (2..=4).step_by(2).all(|number| matches!(within(number, ::exif::Context::Gps).map(|field| &field.value), Some(::exif::Value::Rational(_))));
+    let context = if gps { ::exif::Context::Gps } else { ::exif::Context::Tiff };
+    let field = |number: u16| within(number, context);
     let degrees = |number: u16| match &field(number)?.value {
         ::exif::Value::Rational(parts) if parts.len() >= 3 => Some(parts[0].to_f64() + parts[1].to_f64() / 60.0 + parts[2].to_f64() / 3600.0),
         _ => None,
@@ -346,6 +370,47 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+
+    fn gps_tiff(magic: [u8; 2], gps: usize) -> Vec<u8> {
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| -> Vec<u8> {
+            [tag.to_le_bytes().as_slice(), &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat()
+        };
+        let mut file = vec![b'I', b'I', magic[0], magic[1], 8, 0, 0, 0];
+        file.extend(2u16.to_le_bytes());
+        file.extend(entry(2, 3, 1, 3_680));
+        file.extend(entry(0x8825, 4, 1, gps as u32));
+        file.extend(0u32.to_le_bytes());
+        file.resize(gps, 0);
+        let data = gps + 2 + 4 * 12 + 4;
+        file.extend(4u16.to_le_bytes());
+        file.extend(entry(1, 2, 2, u32::from(b'N')));
+        file.extend(entry(2, 5, 3, data as u32));
+        file.extend(entry(3, 2, 2, u32::from(b'E')));
+        file.extend(entry(4, 5, 3, (data + 24) as u32));
+        file.extend(0u32.to_le_bytes());
+        for (number, over) in [(52u32, 1u32), (22, 1), (1272, 100), (4, 1), (53, 1), (4272, 100)] {
+            file.extend(number.to_le_bytes());
+            file.extend(over.to_le_bytes());
+        }
+        file
+    }
+
+    #[test]
+    fn gps_is_read_past_the_head_and_not_taken_from_a_panasonic_first_directory() {
+        let dir = std::env::temp_dir().join(format!("numa-exif-gps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let near = |at: Option<(f64, f64)>| at.is_some_and(|(lat, lon)| (lat - 52.3702).abs() < 1e-4 && (lon - 4.8952).abs() < 1e-4);
+
+        let rw2 = dir.join("P1000001.RW2");
+        std::fs::write(&rw2, gps_tiff(*b"U\0", 4_096)).unwrap();
+        assert!(near(position(&rw2)), "{:?}", position(&rw2));
+
+        let orf = dir.join("P1000001.ORF");
+        std::fs::write(&orf, gps_tiff(*b"RO", 600_000)).unwrap();
+        assert!(near(position(&orf)), "{:?}", position(&orf));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     #[test]

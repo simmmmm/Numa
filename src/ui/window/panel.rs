@@ -30,7 +30,7 @@ pub(super) fn build_adjustment_panel(state: &App) -> gtk::Box {
     pages.add_named(&wrap_page(&build_light(state, &all, &global_only)), Some("light"));
 
     pages.add_named(&wrap_page(&build_colour(state, &all, &global_only, &mask_only)), Some("colour"));
-    pages.add_named(&wrap_page(&build_effects(state, &all, &global_only)), Some("effects"));
+    pages.add_named(&wrap_page(&build_effects(state, &all, &global_only, &mask_only)), Some("effects"));
     pages.add_named(&wrap_page(&build_grade(state, &global_only)), Some("grade"));
 
     pages.add_named(&wrap_page(&build_detail(state, &all, &global_only)), Some("detail"));
@@ -363,6 +363,8 @@ pub(super) struct State {
     pub(super) looks_searches: gtk::Stack,
 
     pub(super) history_list: gtk::ListBox,
+
+    pub(super) mask_unrecognisable: gtk::Scale,
 }
 
 impl State {
@@ -376,6 +378,7 @@ impl State {
             looks_first: gtk::ToggleButton::new(),
             looks_searches: gtk::Stack::new(),
             history_list: gtk::ListBox::new(),
+            mask_unrecognisable: signed_scale(),
         }
     }
 }

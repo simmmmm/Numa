@@ -57,6 +57,8 @@ pub(super) struct State {
 
     pub(super) brush_at: Rc<Cell<Option<(f32, f32)>>>,
     pub(super) mask_empty: gtk::Label,
+
+    pub(super) faces_wanted: Rc<Cell<Option<u64>>>,
 }
 
 impl State {
@@ -80,6 +82,7 @@ impl State {
             looking: Rc::new(Cell::new(false)),
             brush_at: Rc::new(Cell::new(None)),
             mask_empty: gtk::Label::new(None),
+            faces_wanted: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -113,10 +116,6 @@ pub(super) fn build_masks(state: &App) -> gtk::Box {
     }
     column.append(&add);
 
-    if !clicks {
-        column.append(&mask_note("Click needs a model. Preferences says which and where.", true));
-    }
-
     let ranges = chip_row();
     ranges.set_homogeneous(true);
     for (label, kind, tooltip) in [
@@ -137,6 +136,26 @@ pub(super) fn build_masks(state: &App) -> gtk::Box {
     }
     column.append(&ranges);
 
+    let faces = chip_row();
+    let button = gtk::Button::with_label("Faces");
+    button.add_css_class("panel-action");
+    if cull::faces::is_installed() {
+        button.set_tooltip_text(Some("A mask over each face found, made unrecognisable"));
+    } else {
+        button.set_sensitive(false);
+        button.set_tooltip_text(Some("Needs a model — see Preferences"));
+    }
+    button.connect_clicked(glib::clone!(
+        #[strong] state,
+        move |_| add_face_masks(&state)
+    ));
+    faces.append(&button);
+    column.append(&faces);
+
+    if !clicks {
+        column.append(&mask_note("Click needs a model. Preferences says which and where.", true));
+    }
+
     column.append(&section_header("Your masks"));
     state.masks.mask_list.set_selection_mode(gtk::SelectionMode::None);
     state.masks.mask_list.add_css_class("boxed-list");
@@ -150,9 +169,7 @@ pub(super) fn build_masks(state: &App) -> gtk::Box {
     let empty = state.masks.mask_empty.clone();
 
     empty.set_text("No Masks Yet");
-    empty.set_xalign(0.0);
-    empty.set_wrap(true);
-    empty.add_css_class("note");
+    empty_line(&empty);
     column.append(&empty);
 
     column.append(&section_header("In this photograph"));
@@ -160,8 +177,8 @@ pub(super) fn build_masks(state: &App) -> gtk::Box {
     found.set_selection_mode(gtk::SelectionMode::None);
     found.set_max_children_per_line(2);
     found.set_homogeneous(true);
-    found.set_row_spacing(8);
-    found.set_column_spacing(8);
+    found.set_row_spacing(GROUP_GAP);
+    found.set_column_spacing(GROUP_GAP);
 
     found.add_css_class("found-chips");
     if segment::is_installed() {

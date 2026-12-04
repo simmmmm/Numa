@@ -35,6 +35,15 @@ impl Catalog {
             .optional()
             .map_err(text)?;
 
+        let label: Option<i64> = from.conn.query_row("SELECT label FROM labels WHERE photo_id = ?1", [jpeg], |row| row.get(0)).optional().map_err(text)?;
+        let info: Option<(String, String, String, String, i64)> = from
+            .conn
+            .query_row("SELECT title, copyright, location, keywords, changed FROM photo_info WHERE photo_id = ?1", [jpeg], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+            })
+            .optional()
+            .map_err(text)?;
+
         let tx = to.conn.unchecked_transaction().map_err(text)?;
         tx.execute("UPDATE photos SET rating = ?1 WHERE id = ?2 AND rating = 0", params![rating, raw]).map_err(text)?;
         tx.execute("UPDATE photos SET flag = ?1 WHERE id = ?2 AND flag = 0", params![flag, raw]).map_err(text)?;
@@ -60,6 +69,17 @@ impl Catalog {
             Some((caption, changed)) => tx.execute("INSERT OR IGNORE INTO captions VALUES (?1, ?2, ?3)", params![raw, caption, changed]).map_err(text)? > 0,
             None => false,
         };
+        let labelled = match label {
+            Some(label) => tx.execute("INSERT OR IGNORE INTO labels (photo_id, label) VALUES (?1, ?2)", params![raw, label]).map_err(text)? > 0,
+            None => false,
+        };
+        let filed = match &info {
+            Some((title, copyright, location, keywords, changed)) => {
+                let sql = "INSERT OR IGNORE INTO photo_info (photo_id, title, copyright, location, keywords, changed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+                tx.execute(sql, params![raw, title, copyright, location, keywords, changed]).map_err(text)? > 0
+            }
+            None => false,
+        };
         tx.commit().map_err(text)?;
 
         let tx = from.conn.unchecked_transaction().map_err(text)?;
@@ -68,6 +88,12 @@ impl Catalog {
         tx.execute("DELETE FROM chapter_photos WHERE photo_id = ?1", [jpeg]).map_err(text)?;
         if moved {
             tx.execute("DELETE FROM captions WHERE photo_id = ?1", [jpeg]).map_err(text)?;
+        }
+        if labelled {
+            tx.execute("DELETE FROM labels WHERE photo_id = ?1", [jpeg]).map_err(text)?;
+        }
+        if filed {
+            tx.execute("DELETE FROM photo_info WHERE photo_id = ?1", [jpeg]).map_err(text)?;
         }
         tx.commit().map_err(text)
     }
@@ -159,6 +185,23 @@ impl Catalog {
     }
 }
 
+const GPS_READ: &str = "2";
+
+pub(super) fn read_gps_again(conn: &rusqlite::Connection) {
+    let done = conn.query_row("SELECT value FROM settings WHERE key = 'gps-read'", [], |row| row.get::<_, String>(0)).ok();
+    if done.as_deref() == Some(GPS_READ) {
+        return;
+    }
+    let again = conn.execute_batch(&format!(
+        "BEGIN; DELETE FROM file_positions WHERE latitude IS NULL; \
+         INSERT INTO settings (key, value) VALUES ('gps-read', '{GPS_READ}') ON CONFLICT(key) DO UPDATE SET value = excluded.value; COMMIT;"
+    ));
+    if let Err(err) = again {
+        let _ = conn.execute_batch("ROLLBACK");
+        log::warn!("places: {err}");
+    }
+}
+
 pub fn read_where(photos: &[Photo]) -> Vec<(i64, i64, Option<(f64, f64)>)> {
     photos.iter().map(|photo| (photo.id, photo.mtime, crate::exif::position(&photo.path))).collect()
 }
@@ -180,6 +223,31 @@ mod tests {
         (catalog, library, dir)
     }
 
+    #[test]
+    fn files_read_as_having_no_gps_are_read_again_once_by_a_better_reading() {
+        let (catalog, library, dir) = catalog_with(&["P0000001.ORF", "P0000002.ORF", "P0000003.ORF", "P0000004.ORF", "P0000005.ORF", "P0000006.ORF", "P0000007.ORF"]);
+        let photos = catalog.photos(library.id, &Filter::default()).unwrap();
+        let read: Vec<(i64, i64, Option<(f64, f64)>)> = photos.iter().enumerate().map(|(n, photo)| (photo.id, photo.mtime, (n == 0).then_some((41.15, -8.61)))).collect();
+        catalog.keep_where(&read).unwrap();
+        assert!(catalog.where_taken(&photos).unwrap().1.is_empty(), "all read");
+
+        catalog.set_library_setting(library.id, "gps-read", None).unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(&dir.join("home.db")).unwrap();
+        let (known, unread) = catalog.where_taken(&photos).unwrap();
+        assert_eq!(known.len(), 1, "the place found is kept");
+        assert_eq!(unread.len(), 6, "those read as having no GPS are read again");
+        catalog.keep_where(&catalog_read(&unread)).unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(&dir.join("home.db")).unwrap();
+        assert!(catalog.where_taken(&photos).unwrap().1.is_empty(), "and only once");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn catalog_read(photos: &[Photo]) -> Vec<(i64, i64, Option<(f64, f64)>)> {
+        photos.iter().map(|photo| (photo.id, photo.mtime, None)).collect()
+    }
+
     fn id_of(catalog: &Catalog, library: &Library, name: &str) -> i64 {
         let photos = catalog.photos(library.id, &Filter::default()).unwrap();
         photos.iter().find(|photo| photo.path.ends_with(name)).map(|photo| photo.id).expect(name)
@@ -195,6 +263,8 @@ mod tests {
         catalog.set_in_album(&album, &[jpeg], true).unwrap();
         catalog.set_positions(&[(jpeg, 35.0, 135.0)]).unwrap();
         catalog.set_caption(jpeg, "Written on the train.").unwrap();
+        catalog.set_label(jpeg, crate::catalog::Label::Green).unwrap();
+        catalog.set_info(jpeg, &crate::catalog::Info { keywords: vec!["Trains".into()], ..Default::default() }).unwrap();
         let chapter = catalog.add_chapter(&album, "Evening", None, None).unwrap();
         catalog.put_in_chapter(&album, Some(&chapter.key), &[jpeg]).unwrap();
         let mut tone = Document::new("DSCF0001.JPG".into());
@@ -213,6 +283,9 @@ mod tests {
         assert_eq!(catalog.load_edits(raw).unwrap().and_then(|edit| edit.crop()), edit.crop());
         assert_eq!(catalog.positions(&[raw, jpeg]).unwrap().len(), 2);
         assert_eq!(catalog.captions_of(&[raw, jpeg]).unwrap(), HashMap::from([(raw, "Written on the train.".to_string())]), "the caption is the raw's now");
+        assert_eq!(catalog.labels_of(&[raw, jpeg]).unwrap(), HashMap::from([(raw, crate::catalog::Label::Green)]), "LIB-066: and the label");
+        assert_eq!(catalog.info(raw).unwrap().keywords, ["Trains"], "LIB-067: and the keywords");
+        assert!(catalog.info(jpeg).unwrap().is_empty());
         assert_eq!(catalog.chapter_of(&album).unwrap(), HashMap::from([(raw, chapter.key.clone())]), "LIB-064: the chapter is the raw's now");
         assert!(catalog.chapters_of(jpeg).unwrap().is_empty());
         let in_album = catalog.photos(library.id, &Filter { album: Some(album), ..Filter::default() }).unwrap();

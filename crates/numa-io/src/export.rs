@@ -209,6 +209,10 @@ pub struct Description {
     pub caption: Option<String>,
 
     pub position: Option<(f64, f64)>,
+
+    pub label: crate::catalog::Label,
+
+    pub info: crate::catalog::Info,
 }
 
 impl Default for ExportSettings {
@@ -400,14 +404,19 @@ pub enum Developed {
 
     Hdr(RgbImage, crate::gainmap::Gains),
 
-    Dng(RgbImage, String),
+    Dng(RgbImage, String, Option<Merged>),
+}
+
+pub struct Merged {
+    pub pixels: LinearImage,
+    pub frame: PathBuf,
 }
 
 impl Developed {
 
     pub fn size(&self) -> (u32, u32) {
         match self {
-            Developed::Eight(image) | Developed::Hdr(image, _) | Developed::Dng(image, _) => image.dimensions(),
+            Developed::Eight(image) | Developed::Hdr(image, _) | Developed::Dng(image, ..) => image.dimensions(),
             Developed::Sixteen(image) => image.dimensions(),
         }
     }
@@ -424,7 +433,7 @@ pub fn develop<'a>(
         let preview = ExportSettings { size: Size::LongEdge(2048), sharpen: true, ..settings.clone() };
         let (source, scale) = for_size(document, source.into(), &preview);
         let frame = fit(numa_render::develop_at(document, source, inputs, scale), &preview);
-        return Developed::Dng(frame, crate::foreign::to_lightroom(document));
+        return Developed::Dng(frame, crate::foreign::to_lightroom(document), None);
     }
     let (source, scale) = for_size(document, source.into(), settings);
     if settings.hdr && settings.format == Format::Jpeg && settings.proof_applies().is_none() {
@@ -444,6 +453,24 @@ pub fn develop<'a>(
     match settings.format.is_deep() {
         true => Developed::Sixteen(fit(numa_render::develop16_at(document, source, inputs, scale), settings)),
         false => Developed::Eight(fit(numa_render::develop_at(document, source, inputs, scale), settings)),
+    }
+}
+
+pub fn develop_merge(
+    document: &numa_core::document::Document,
+    merged: LinearImage,
+    frame: &Path,
+    inputs: &RenderInputs,
+    settings: &ExportSettings,
+) -> Developed {
+    if settings.format != Format::Dng {
+        return develop(document, merged, inputs, settings);
+    }
+    match develop(document, &merged, inputs, settings) {
+        Developed::Dng(preview, camera_raw, _) => {
+            Developed::Dng(preview, camera_raw, Some(Merged { pixels: merged, frame: frame.to_path_buf() }))
+        }
+        other => other,
     }
 }
 
@@ -511,10 +538,14 @@ pub fn write(frame: &Developed, path: &Path, settings: &ExportSettings, source: 
     match frame {
         Developed::Eight(image) => save_jpeg_or_png(image, None, path, settings, source, about),
         Developed::Hdr(image, gains) => save_jpeg_or_png(image, Some(gains), path, settings, source, about),
-        Developed::Dng(preview, camera_raw) => {
-            let source = source.ok_or_else(|| format!("{}: a DNG is made from a raw file", path.display()))?;
+        Developed::Dng(preview, camera_raw, merged) => {
             let description = crate::xmp::description(settings, about, Some((camera_raw.clone(), String::new())));
-            crate::dng::write(source, path, preview, &crate::xmp::packet(&description.unwrap_or_default()))
+            let xmp = crate::xmp::packet(&description.unwrap_or_default());
+            if let Some(merged) = merged {
+                return crate::dng::write_linear(&merged.frame, &merged.pixels, path, preview, &xmp);
+            }
+            let source = source.ok_or_else(|| format!("{}: a DNG is made from a raw file", path.display()))?;
+            crate::dng::write(source, path, preview, &xmp)
         }
         Developed::Sixteen(image) => match settings.format {
             Format::Avif | Format::Jxl => save_coded(image, path, settings, source, about),
@@ -536,7 +567,8 @@ fn carried_exif(settings: &ExportSettings, source: Option<&Path>, position: Opti
 
 fn described_exif(settings: &ExportSettings, source: Option<&Path>, about: &Description) -> Option<Vec<u8>> {
     let mut own: Vec<(u16, Value)> = Vec::new();
-    for (tag, text) in [(0x013B, &settings.creator), (0x8298, &settings.copyright)] {
+    let copyright = Some(&about.info.copyright).filter(|own| !own.trim().is_empty()).unwrap_or(&settings.copyright);
+    for (tag, text) in [(0x013B, &settings.creator), (0x8298, copyright)] {
         if !text.trim().is_empty() {
             own.push((tag, Value::from(text.trim())));
         }
@@ -548,7 +580,11 @@ fn described_exif(settings: &ExportSettings, source: Option<&Path>, about: &Desc
         if let Some(caption) = about.caption.as_deref().map(str::trim).filter(|caption| !caption.is_empty()) {
             own.push((0x010E, Value::from(caption)));
         }
-        let keywords: Vec<&str> = about.people.iter().chain(&about.albums).map(String::as_str).collect();
+        if !about.info.title.is_empty() {
+            let text = about.info.title.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+            own.push((0x9C9B, Value::Byte(text)));
+        }
+        let keywords = crate::xmp::subjects(about);
         if !keywords.is_empty() {
 
             let text = keywords.join(";").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
@@ -1003,7 +1039,7 @@ mod tests {
             copyright: "© 2026 Sam".into(),
             ..ExportSettings::default()
         };
-        let about = Description { rating: 4, people: vec!["Alex".into()], albums: vec!["Beach best".into()], caption: Some("The tide going out.".into()), position: None };
+        let about = Description { rating: 4, people: vec!["Alex".into()], albums: vec!["Beach best".into()], caption: Some("The tide going out.".into()), ..Description::default() };
         let block = described_exif(&settings, None, &about).expect("an EXIF block");
         let exif = ::exif::Reader::new().read_raw(block[10..].to_vec()).expect("a TIFF a reader can read");
 

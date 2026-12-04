@@ -2,6 +2,18 @@
   "note": "What is new, in plain words, for people who just updated. One list per version, newest first, at most six lines, each one sentence. Every client shows the same lines (Linux, Mac, iPad, iPhone, Numa Home) and numa.photo shows them on its download and What's New pages.",
   "versions": [
     {
+      "version": "0.54.0",
+      "date": "2026-12-03",
+      "lines": [
+        "Choose a shoot moment by moment, in place of Review: a burst lies side by side with Numa's pick ringed, and one key keeps it and moves on.",
+        "Merge a burst for less noise or into a long exposure, and export the merge as a DNG.",
+        "Hide a face or a number plate: a mask's Pixelate ↔ Blur makes that part unrecognisable.",
+        "Give a photo a red, yellow, green or blue label with 6 to 9, and keywords, a title and a place on the Info page.",
+        "Read from Sidecars brings in the edits, stars, labels and keywords another raw developer saved beside your raws.",
+        "Raws develop more faithfully: a DNG's own corrections are applied, strong colours are no longer clipped and hot pixels are repaired."
+      ]
+    },
+    {
       "version": "0.53.0",
       "date": "2026-11-23",
       "lines": [

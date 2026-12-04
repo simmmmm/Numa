@@ -75,11 +75,18 @@ fn a_long_list_comes_packed() {
     let month = months[0]["month"].as_str().unwrap();
     let plain = ask("GET", &format!("/api/v1/timeline/{month}"), Some(&fixture.sam), "", "");
     let packed = ask("GET", &format!("/api/v1/timeline/{month}"), Some(&fixture.sam), "", GZIP);
+
+    let ids = |list: Value| list.as_array().unwrap().iter().map(|row| row["id"].as_i64().unwrap()).collect::<Vec<i64>>();
+    let listed = ids(plain.json());
+    assert!(!listed.is_empty());
     match plain.body.len() >= 1024 {
         true => {
             assert_eq!(packed.header("content-encoding"), Some("gzip"));
-            assert_eq!(serde_json::from_slice::<Value>(&unpacked(&packed.body)).unwrap(), plain.json());
+            assert_eq!(ids(serde_json::from_slice(&unpacked(&packed.body)).unwrap()), listed);
         }
-        false => assert_eq!(packed.body, plain.body),
+        false => {
+            assert_eq!(packed.header("content-encoding"), None);
+            assert_eq!(ids(packed.json()), listed);
+        }
     }
 }

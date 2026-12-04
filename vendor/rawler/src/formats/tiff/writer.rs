@@ -6,7 +6,7 @@ use std::{
   io::{Seek, SeekFrom, Write},
 };
 
-use byteorder::{LittleEndian, NativeEndian, WriteBytesExt};
+use byteorder::{NativeEndian, WriteBytesExt};
 use image::EncodableLayout;
 use rayon::prelude::*;
 use weezl::LzwError;
@@ -29,8 +29,14 @@ where
   W: Write + Seek,
 {
   pub fn new(writer: W) -> Result<Self> {
+    Self::new_with_magic(writer, TIFF_MAGIC)
+  }
+
+  /// Writer for a TIFF like structure with another magic number in the
+  /// header, like DNG camera profiles
+  pub fn new_with_magic(writer: W, magic: u16) -> Result<Self> {
     let mut tmp = Self { writer, ifd_location: 0 };
-    tmp.write_header()?;
+    tmp.write_header(magic)?;
     Ok(tmp)
   }
 
@@ -38,44 +44,54 @@ where
     DirectoryWriter::new()
   }
 
-  fn write_header(&mut self) -> Result<()> {
+  fn write_header(&mut self, magic: u16) -> Result<()> {
     #[cfg(target_endian = "little")]
     let boi: u8 = 0x49;
     #[cfg(not(target_endian = "little"))]
     let boi: u8 = 0x4d;
 
     self.writer.write_all(&[boi, boi])?;
-    self.writer.write_u16::<NativeEndian>(TIFF_MAGIC)?;
+    self.writer.write_u16::<NativeEndian>(magic)?;
     self.ifd_location = self.writer.stream_position()?;
     self.writer.write_u32::<NativeEndian>(0_u32)?;
 
     Ok(())
   }
 
-  pub fn write_strips_lzw(&mut self, data: &[u16], cpp: usize, dim: Dim2, mut strip_lines: usize) -> Result<(u32, Vec<(u32, u32)>)> {
-    if strip_lines == 0 {
-      if dim.h > 256 {
-        strip_lines = 256;
-      } else {
-        strip_lines = dim.h; // Use single strip
-      }
-    }
-    let mut tag_data = Vec::with_capacity(dim.h / strip_lines + 1);
+  pub fn write_strips_lzw(&mut self, data: &[u16], cpp: usize, dim: Dim2, strip_lines: usize) -> Result<(u32, Vec<(u32, u32)>)> {
+    check_image_size(data.len(), cpp, dim)?;
+    let strip_lines = default_strip_lines(dim, strip_lines);
     let strips = data
       .par_chunks(cpp * dim.w * strip_lines)
-      .map(|strip| {
-        let mut encoder = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
-        encoder.encode(strip.as_bytes())
-      })
+      .map(|strip| lzw_encode(strip.as_bytes()))
       .collect::<std::result::Result<Vec<Vec<u8>>, LzwError>>()
       .map_err(|err| TiffError::General(err.to_string()))?;
+    Ok((strip_lines as u32, self.write_strips(strips)?))
+  }
 
+  /// Write `data` of `cpp` 32-bit floating point samples per pixel as LZW
+  /// compressed strips with the floating point predictor (Predictor 3)
+  pub fn write_strips_lzw_f32(&mut self, data: &[f32], cpp: usize, dim: Dim2, strip_lines: usize) -> Result<(u32, Vec<(u32, u32)>)> {
+    check_image_size(data.len(), cpp, dim)?;
+    let strip_lines = default_strip_lines(dim, strip_lines);
+    let row_samples = cpp * dim.w;
+    let strips = data
+      .par_chunks(row_samples * strip_lines)
+      .map(|strip| lzw_encode(&strip.chunks(row_samples).flat_map(|row| float_predictor_row(row, cpp)).collect::<Vec<u8>>()))
+      .collect::<std::result::Result<Vec<Vec<u8>>, LzwError>>()
+      .map_err(|err| TiffError::General(err.to_string()))?;
+    Ok((strip_lines as u32, self.write_strips(strips)?))
+  }
+
+  /// Write encoded strips, returns the offset and size of each strip
+  fn write_strips(&mut self, strips: Vec<Vec<u8>>) -> Result<Vec<(u32, u32)>> {
+    let mut tag_data = Vec::with_capacity(strips.len());
     for strip in strips {
       let offset = self.write_data(&strip)?;
-      let bytes = strip.len() as u32;
-      tag_data.push((offset, bytes));
+      let len = u32::try_from(strip.len()).map_err(|_| TiffError::Overflow(format!("TIFF strip of {} bytes exceeds 4 GiB", strip.len())))?;
+      tag_data.push((offset, len));
     }
-    Ok((strip_lines as u32, tag_data))
+    Ok(tag_data)
   }
 
   pub fn write_data(&mut self, data: &[u8]) -> Result<u32>
@@ -88,26 +104,28 @@ where
     Ok(offset)
   }
 
-  pub fn write_data_u16_le(&mut self, data: &[u16]) -> Result<u32>
+  /// Write `data` in the byte order of the TIFF, the host byte order
+  pub fn write_data_u16(&mut self, data: &[u16]) -> Result<u32>
   where
     W: Seek + Write,
   {
     self.pad_word_boundary()?;
     let offset = self.position()?;
     for v in data {
-      self.writer.write_u16::<LittleEndian>(*v)?;
+      self.writer.write_u16::<NativeEndian>(*v)?;
     }
     Ok(offset)
   }
 
-  pub fn write_data_f32_le(&mut self, data: &[f32]) -> Result<u32>
+  /// Write `data` in the byte order of the TIFF, the host byte order
+  pub fn write_data_f32(&mut self, data: &[f32]) -> Result<u32>
   where
     W: Seek + Write,
   {
     self.pad_word_boundary()?;
     let offset = self.position()?;
     for v in data {
-      self.writer.write_f32::<LittleEndian>(*v)?;
+      self.writer.write_f32::<NativeEndian>(*v)?;
     }
     Ok(offset)
   }
@@ -133,8 +151,11 @@ impl<W> TiffWriter<W>
 where
   W: Seek,
 {
+  /// Position in the output, an error beyond the 4 GiB a TIFF offset can
+  /// address
   pub fn position(&mut self) -> Result<u32> {
-    Ok(self.writer.stream_position().map(|v| v as u32)?) // TODO: try_from?
+    let pos = self.writer.stream_position()?;
+    u32::try_from(pos).map_err(|_| TiffError::Overflow(format!("TIFF output exceeds 4 GiB at position {}", pos)))
   }
 }
 
@@ -194,8 +215,6 @@ impl DirectoryWriter {
 
   pub fn add_tag_undefined<T: TiffTag>(&mut self, tag: T, data: Vec<u8>) {
     let tag: u16 = tag.into();
-    //let data = data.as_ref();
-    //let offset = self.write_data(data)?;
     self.entries.insert(
       tag,
       Entry {
@@ -230,13 +249,20 @@ impl DirectoryWriter {
   where
     W: Seek + Write,
   {
+    // Values copied from other files can be empty, TIFF does not allow that
+    self.entries.retain(|tag, entry| {
+      if entry.value.count() == 0 {
+        log::warn!("TIFF value of tag 0x{:X} is empty, the tag is not written", tag);
+      }
+      entry.value.count() > 0
+    });
     if self.entries.is_empty() {
       return Err(TiffError::General("IFD is empty, not allowed by TIFF specification".to_string()));
     }
     for &mut Entry {
       ref mut value,
       ref mut embedded,
-      ref tag,
+      ..
     } in self.entries.values_mut()
     {
       let data_bytes = 4;
@@ -245,11 +271,8 @@ impl DirectoryWriter {
         tiff.pad_word_boundary()?;
         let offset = tiff.position()?;
         value.write(&mut tiff.writer)?;
-        embedded.replace(offset as u32);
+        embedded.replace(offset);
       } else {
-        if value.count() == 0 {
-          panic!("TIFF value is empty, tag: {:?}", tag);
-        }
         embedded.replace(value.as_embedded()?);
       }
     }
@@ -261,22 +284,20 @@ impl DirectoryWriter {
 
     for (tag, entry) in self.entries {
       tiff.writer.write_u16::<NativeEndian>(tag)?;
-      tiff.writer.write_u16::<NativeEndian>(entry.value_type())?;
+      // The count of an unknown type is its number of bytes, which is
+      // valid for UNDEFINED only
+      let value_type = if matches!(entry.value, Value::Unknown(..)) { 7 } else { entry.value_type() };
+      tiff.writer.write_u16::<NativeEndian>(value_type)?;
       tiff.writer.write_u32::<NativeEndian>(entry.count())?;
-      tiff
-        .writer
-        .write_u32::<NativeEndian>(entry.embedded.expect("embedded attribute must contain a value"))?;
+      let embedded = entry
+        .embedded
+        .ok_or_else(|| TiffError::General(format!("TIFF value of tag 0x{:X} has no offset", tag)))?;
+      tiff.writer.write_u32::<NativeEndian>(embedded)?;
     }
     tiff.writer.write_u32::<NativeEndian>(self.next_ifd)?; // Next IFD
 
     Ok(offset)
   }
-
-  /*
-  pub fn add_entry(&mut self, entry: Entry) {
-    self.ifd.insert(tag.into(), entry);
-  }
-   */
 }
 
 impl crate::decoders::RawMetadata {
@@ -339,7 +360,6 @@ impl crate::decoders::RawMetadata {
   where
     W: Write + Seek,
   {
-    transfer_entry(root_ifd, ExifTag::Orientation, &self.exif.orientation)?;
     transfer_entry(root_ifd, ExifTag::ModifyDate, &self.exif.modify_date)?;
     transfer_entry(root_ifd, ExifTag::Copyright, &self.exif.copyright)?;
     transfer_entry(root_ifd, ExifTag::Artist, &self.exif.artist)?;
@@ -409,4 +429,187 @@ where
     ifd.add_tag_undefined(tag, entry.clone());
   }
   Ok(())
+}
+
+/// Check that an image of `dim` with `cpp` samples per pixel is not empty
+/// and has `len` samples
+fn check_image_size(len: usize, cpp: usize, dim: Dim2) -> Result<()> {
+  if cpp == 0 || dim.w == 0 || dim.h == 0 || cpp.checked_mul(dim.w).and_then(|v| v.checked_mul(dim.h)) != Some(len) {
+    return Err(TiffError::General(format!(
+      "Image of {}x{} pixels with {} samples does not match {} samples of data",
+      dim.w, dim.h, cpp, len
+    )));
+  }
+  Ok(())
+}
+
+/// Rows per strip: `strip_lines`, or 256 rows if it is 0, a single strip
+/// for images of up to 256 rows
+fn default_strip_lines(dim: Dim2, strip_lines: usize) -> usize {
+  match strip_lines {
+    0 if dim.h > 256 => 256,
+    0 => dim.h.max(1),
+    lines => lines,
+  }
+}
+
+fn lzw_encode(data: &[u8]) -> std::result::Result<Vec<u8>, LzwError> {
+  weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8).encode(data)
+}
+
+/// Bytes of a row of 32-bit floating point samples with the floating point
+/// predictor of TIFF (Predictor 3, Adobe Photoshop TIFF Technical Note 3)
+///
+/// The bytes of the samples are split into planes, the most significant
+/// bytes first. Then each byte is replaced by its difference to the byte of
+/// the previous pixel, `cpp` bytes before it.
+fn float_predictor_row(row: &[f32], cpp: usize) -> Vec<u8> {
+  let samples = row.len();
+  let mut bytes = vec![0_u8; samples * 4];
+  for (i, value) in row.iter().enumerate() {
+    for (plane, byte) in value.to_be_bytes().into_iter().enumerate() {
+      bytes[plane * samples + i] = byte;
+    }
+  }
+  for i in (cpp..bytes.len()).rev() {
+    bytes[i] = bytes[i].wrapping_sub(bytes[i - cpp]);
+  }
+  bytes
+}
+
+/// Samples of a row encoded by [`float_predictor_row`]
+#[cfg(test)]
+pub(crate) fn float_predictor_decode(mut bytes: Vec<u8>, cpp: usize) -> Vec<f32> {
+  for i in cpp..bytes.len() {
+    bytes[i] = bytes[i].wrapping_add(bytes[i - cpp]);
+  }
+  let samples = bytes.len() / 4;
+  (0..samples)
+    .map(|i| f32::from_be_bytes([0, 1, 2, 3].map(|plane| bytes[plane * samples + i])))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Output that discards the data and only keeps the position
+  #[derive(Default)]
+  struct PositionOnly {
+    pos: u64,
+  }
+
+  impl Write for PositionOnly {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+      self.pos += buf.len() as u64;
+      Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+      Ok(())
+    }
+  }
+
+  impl Seek for PositionOnly {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+      match pos {
+        SeekFrom::Start(pos) => self.pos = pos,
+        SeekFrom::Current(delta) => self.pos = self.pos.saturating_add_signed(delta),
+        SeekFrom::End(_) => return Err(std::io::Error::other("no end")),
+      }
+      Ok(self.pos)
+    }
+  }
+
+  #[test]
+  fn data_is_written_in_host_byte_order() -> Result<()> {
+    let mut tiff = TiffWriter::new(std::io::Cursor::new(Vec::new()))?;
+    let offset = tiff.write_data_u16(&[0x0102, 0x0304])? as usize;
+    tiff.write_data_f32(&[1.5])?;
+    let data = tiff.writer.into_inner();
+    let expected: Vec<u8> = [0x0102_u16.to_ne_bytes(), 0x0304_u16.to_ne_bytes()].concat();
+    assert_eq!(&data[offset..offset + 4], expected.as_slice());
+    assert_eq!(&data[offset + 4..offset + 8], 1.5_f32.to_ne_bytes().as_slice());
+    Ok(())
+  }
+
+  #[test]
+  fn lzw_strips_need_a_matching_image() -> Result<()> {
+    let mut tiff = TiffWriter::new(std::io::Cursor::new(Vec::new()))?;
+    assert!(tiff.write_strips_lzw(&[], 1, Dim2::new(0, 4), 0).is_err());
+    assert!(tiff.write_strips_lzw(&[1, 2, 3], 0, Dim2::new(1, 3), 0).is_err());
+    assert!(tiff.write_strips_lzw(&[1, 2, 3], 1, Dim2::new(2, 2), 0).is_err());
+    assert!(tiff.write_strips_lzw_f32(&[], 3, Dim2::new(2, 0), 0).is_err());
+    let (rows, strips) = tiff.write_strips_lzw(&[1, 2, 3, 4], 1, Dim2::new(2, 2), 0)?;
+    assert_eq!((rows, strips.len()), (2, 1));
+    Ok(())
+  }
+
+  #[test]
+  fn empty_values_are_skipped() -> Result<()> {
+    let mut output = std::io::Cursor::new(Vec::new());
+    let tiff = TiffWriter::new(&mut output)?;
+    let mut dir = tiff.new_directory();
+    dir.add_untyped_tag(0x100, Value::Short(vec![]));
+    dir.add_untyped_tag(0x101, Value::Short(vec![7]));
+    tiff.build(dir)?;
+    let reader = super::super::GenericTiffReader::new_with_buffer(output.into_inner(), 0, 0, None)?;
+    use super::super::reader::TiffReader;
+    assert_eq!(reader.root_ifd().entry_count(), 1);
+    assert!(reader.root_ifd().has_entry(0x101_u16));
+    // An IFD of empty values only is empty
+    let mut output = std::io::Cursor::new(Vec::new());
+    let tiff = TiffWriter::new(&mut output)?;
+    let mut dir = tiff.new_directory();
+    dir.add_untyped_tag(0x100, Value::Long(vec![]));
+    assert!(tiff.build(dir).is_err());
+    Ok(())
+  }
+
+  #[test]
+  fn output_beyond_4gib_is_an_error() -> Result<()> {
+    let mut tiff = TiffWriter::new(PositionOnly::default())?;
+    tiff.writer.seek(SeekFrom::Start(5 << 30))?;
+    assert!(matches!(tiff.write_data(&[1, 2, 3, 4]), Err(TiffError::Overflow(_))));
+    Ok(())
+  }
+
+  #[test]
+  fn unknown_type_is_written_as_undefined() -> Result<()> {
+    let mut output = std::io::Cursor::new(Vec::new());
+    let tiff = TiffWriter::new(&mut output)?;
+    let mut dir = tiff.new_directory();
+    dir.add_untyped_tag(0x100, Value::Unknown(16, vec![1, 2, 3, 4, 5, 6, 7, 8]));
+    tiff.build(dir)?;
+    let reader = super::super::GenericTiffReader::new_with_buffer(output.into_inner(), 0, 0, None)?;
+    use super::super::reader::TiffReader;
+    assert_eq!(
+      reader.root_ifd().get_entry(0x100_u16).map(|entry| &entry.value),
+      Some(&Value::Undefined(vec![1, 2, 3, 4, 5, 6, 7, 8]))
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn float_predictor() {
+    // One RGB pixel: the planes of the most significant bytes first, then the
+    // differences to the previous byte of the same channel
+    let row = [1.0_f32, 2.0, -0.5];
+    let mut planes: Vec<u8> = (0..4).flat_map(|plane| row.map(|v| v.to_be_bytes()[plane])).collect();
+    for i in (3..planes.len()).rev() {
+      planes[i] = planes[i].wrapping_sub(planes[i - 3]);
+    }
+    assert_eq!(float_predictor_row(&row, 3), planes);
+    // Rows round-trip, including values above 1.0 and negative values
+    for cpp in [1, 3, 4] {
+      let row: Vec<f32> = (0..cpp * 7)
+        .map(|i| (i as f32 * 0.37).sin() * 4.0 + if i % 5 == 0 { 100.0 } else { 0.0 })
+        .collect();
+      let decoded = float_predictor_decode(float_predictor_row(&row, cpp), cpp);
+      assert_eq!(
+        decoded.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+        row.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+      );
+    }
+  }
 }

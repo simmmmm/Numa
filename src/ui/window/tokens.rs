@@ -1,6 +1,6 @@
 use super::*;
 
-const SECTIONS: [&str; 6] = ["Things", "Places", "People", "Cameras", "Dates", "Libraries"];
+const SECTIONS: [&str; 7] = ["Things", "Places", "People", "Keywords", "Cameras", "Dates", "Libraries"];
 
 const ROWS: usize = 3;
 
@@ -15,6 +15,8 @@ pub(super) enum Token {
     Person(String),
     Camera(String),
 
+    Keyword(String),
+
     Date(String),
     Library(Place),
 }
@@ -25,9 +27,10 @@ impl Token {
             Token::Thing(_) => 0,
             Token::Place(_) => 1,
             Token::Person(_) => 2,
-            Token::Camera(_) => 3,
-            Token::Date(_) => 4,
-            Token::Library(_) => 5,
+            Token::Keyword(_) => 3,
+            Token::Camera(_) => 4,
+            Token::Date(_) => 5,
+            Token::Library(_) => 6,
         }
     }
 }
@@ -292,6 +295,7 @@ fn choose(state: &App, token: Token) {
         Token::Place(name) => narrow.borrow_mut().place = Some(name),
         Token::Person(name) => narrow.borrow_mut().person = Some(name),
         Token::Camera(name) => narrow.borrow_mut().camera = Some(name),
+        Token::Keyword(name) => narrow.borrow_mut().keyword = Some(name),
         Token::Date(key) => narrow.borrow_mut().date = Some(key),
 
         Token::Library(place) => {

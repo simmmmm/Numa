@@ -178,6 +178,11 @@ pub struct Kept {
 
     #[serde(default)]
     chapters: Vec<String>,
+
+    #[serde(default)]
+    label: numa_io::catalog::Label,
+    #[serde(default)]
+    info: numa_io::catalog::Info,
 }
 
 pub fn keep(catalog: &Catalog, photo: &Photo, author: Option<String>) -> Kept {
@@ -186,13 +191,20 @@ pub fn keep(catalog: &Catalog, photo: &Photo, author: Option<String>) -> Kept {
     let edits = catalog.edits_json(photo.id).ok().flatten();
     let caption = catalog.caption(photo.id).ok().flatten();
     let chapters = catalog.chapters_of(photo.id).unwrap_or_default();
-    Kept { rating: photo.rating, flag: crate::photos::flag_name(photo.flag).into(), edits, albums, author, photo: photo.id, caption, chapters }
+    let info = catalog.info(photo.id).unwrap_or_default();
+    Kept { rating: photo.rating, flag: crate::photos::flag_name(photo.flag).into(), edits, albums, author, photo: photo.id, caption, chapters, label: photo.label, info }
 }
 
 impl Kept {
 
     fn without_edits(self) -> Self {
         Kept { edits: None, ..self }
+    }
+
+    fn onto_twin(self, label: numa_io::catalog::Label, info: numa_io::catalog::Info) -> Self {
+        let label = if self.label == numa_io::catalog::Label::None { label } else { self.label };
+        let info = if self.info.is_empty() { info } else { self.info.clone() };
+        Kept { label, info, ..self.without_edits() }
     }
 }
 
@@ -215,15 +227,18 @@ pub async fn keep_jpegs(server: Arc<Server>, raws: Vec<(Library, Photo)>) {
 
 fn keep_jpeg(server: &Arc<Server>, library: Library, raw: Photo) -> Result<(), String> {
     let path = within(&library, &raw.path);
-    let author = server.store.authors().get(&(library.id, path)).cloned();
+    let author = server.store.author(library.id, &path);
     let held = raw.clone();
     let kept = server.home.blocking(move |catalog| keep(catalog, &held, author)).ok_or("the catalog did not answer")?;
     let twins: Vec<Photo> = server.home.with_twins(&[raw.id]).into_iter().filter(|id| *id != raw.id).filter_map(|id| server.home.any_photo(id)).collect();
     let camera = twins.iter().find(|twin| matches!(twin.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("jpg" | "jpeg")));
     if let (Some(twin), None) = (camera, kept.edits.as_ref()) {
 
-        let (id, at, given) = (twin.id, twin.path.clone(), kept.without_edits());
-        server.home.blocking(move |catalog| give(catalog, id, &at, &given));
+        let (id, at) = (twin.id, twin.path.clone());
+        server.home.blocking(move |catalog| {
+            let given = kept.onto_twin(catalog.label(id).unwrap_or_default(), catalog.info(id).unwrap_or_default());
+            give(catalog, id, &at, &given)
+        });
         server.store.touch(id);
         trash(server, vec![(library, raw)]);
         return Ok(());
@@ -260,6 +275,9 @@ pub fn give(catalog: &Catalog, id: i64, path: &FilePath, kept: &Kept) {
     if let Some(caption) = &kept.caption {
         let _ = catalog.set_caption(id, caption);
     }
+
+    let _ = catalog.set_label(id, kept.label);
+    let _ = catalog.set_info(id, &kept.info);
 
     for key in &kept.chapters {
         if let Ok(Some(chapter)) = catalog.chapter(key) {
@@ -686,6 +704,18 @@ pub fn land(server: &Arc<Server>, landed: Vec<(Library, PathBuf, Kept)>) -> usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_twin_keeps_its_own_label_and_info_under_an_unlabelled_raw() {
+        use numa_io::catalog::{Info, Label};
+        let raw: Kept = serde_json::from_value(json!({ "rating": 3, "flag": "none", "edits": null, "albums": [] })).unwrap();
+        let own = Info { title: "The JPEG's".into(), ..Info::default() };
+        let given = raw.onto_twin(Label::Green, own.clone());
+        assert_eq!((given.rating, given.label, given.info.title.as_str()), (3, Label::Green, "The JPEG's"));
+        let labelled = Kept { label: Label::Red, info: Info { title: "The raw's".into(), ..Info::default() }, ..given };
+        let given = labelled.onto_twin(Label::Green, own);
+        assert_eq!((given.label, given.info.title.as_str()), (Label::Red, "The raw's"));
+    }
 
     #[test]
     fn a_taken_name_gets_a_number_and_a_move_lands() {

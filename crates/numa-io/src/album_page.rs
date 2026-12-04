@@ -63,6 +63,8 @@ pub struct DayLayout {
     pub strip: bool,
 
     pub report: String,
+
+    pub removable: bool,
 }
 
 pub struct Layout {
@@ -75,6 +77,8 @@ pub struct Layout {
     pub days: Vec<DayLayout>,
     pub loose: usize,
     pub places: Vec<PlaceOffered>,
+
+    pub times: Vec<(String, i64, i64)>,
 }
 
 fn span(shots: &[Shot]) -> Option<(i64, i64)> {
@@ -104,6 +108,9 @@ pub fn lay_out(facts: &Facts) -> Layout {
     let mut rows: HashMap<Option<&str>, Vec<&AlbumDay>> = HashMap::new();
     for row in facts.days {
         let chapter = row.chapter.as_deref().filter(|key| keys.contains(key));
+        if is_left_over(row, facts.chapters) {
+            continue;
+        }
         rows.entry(chapter).or_default().push(row);
     }
     let chapters = facts
@@ -116,24 +123,49 @@ pub fn lay_out(facts: &Facts) -> Layout {
                 true => offers_of(chapter, mine.is_empty(), &pool, album_span, &by_pause),
                 false => Vec::new(),
             };
-            let by_day = with_written(by_day(mine), rows.get(&Some(chapter.key.as_str())).map(Vec::as_slice).unwrap_or_default());
+            let by_day = in_its_dates(with_written(by_day(mine), rows.get(&Some(chapter.key.as_str())).map(Vec::as_slice).unwrap_or_default()), chapter);
             ChapterLayout { count: mine.len(), first, last, days: days_of(mine), shown: chapters::shown(mine, SHOWN), offers, by_day }
         })
         .collect();
     let places = match facts.trip && offering {
-        true => chapters::places_of(&loose).into_iter().filter(|offered| !facts.chapters.iter().any(|chapter| is_place_of(chapter, &offered.town))).collect(),
+        true => chapters::places_of(&loose).into_iter().filter(|offered| !facts.chapters.iter().any(|chapter| is_visit_of(chapter, offered))).collect(),
         false => Vec::new(),
     };
     let (first, last) = span(facts.shots).unzip();
+    let times = facts
+        .chapters
+        .iter()
+        .filter(|chapter| chapter.days.is_none() && chapter.place.is_none())
+        .filter_map(|chapter| by_pause.get(&chapter.key).map(|(run, _)| (chapter.key.clone(), window(run.first, run.last))))
+        .map(|(key, (first, last))| (key, first, last))
+        .collect();
+    let mut loose_days = with_written(by_day(&loose), rows.get(&None).map(Vec::as_slice).unwrap_or_default());
+    for day in &mut loose_days {
+        day.removable = day.count == 0;
+    }
     Layout {
         count: facts.shots.len(),
         picks: facts.shots.iter().filter(|shot| shot.picked).count(),
         first,
         last,
         chapters,
-        days: with_written(by_day(&loose), rows.get(&None).map(Vec::as_slice).unwrap_or_default()),
+        days: loose_days,
         loose: loose.len(),
         places,
+        times,
+    }
+}
+
+pub fn is_left_over(day: &AlbumDay, chapters: &[AlbumChapter]) -> bool {
+    let in_none = day.chapter.as_deref().is_none_or(|key| !chapters.iter().any(|chapter| chapter.key == key));
+    in_none && !chapters.is_empty() && day.text.trim().is_empty()
+}
+
+pub fn widen_days(chapters: &mut [AlbumChapter], layout: &Layout) {
+    for (chapter, laid) in chapters.iter_mut().zip(&layout.chapters) {
+        if let (Some((first, last)), Some(from), Some(to)) = (chapter.days, laid.first, laid.last) {
+            chapter.days = Some((first.min(day_of(from)), last.max(day_of(to))));
+        }
     }
 }
 
@@ -150,6 +182,10 @@ fn days_of(shots: &[Shot]) -> Vec<(i64, usize)> {
     days
 }
 
+fn is_visit_of(chapter: &AlbumChapter, offered: &PlaceOffered) -> bool {
+    is_place_of(chapter, &offered.town) && chapter.days.is_none_or(|(first, last)| first <= offered.last_day && offered.first_day <= last)
+}
+
 fn is_place_of(chapter: &AlbumChapter, town: &Town) -> bool {
     chapter.place.as_ref().is_some_and(|place| (place.latitude - town.latitude).abs() <= SAME_TOWN && (place.longitude - town.longitude).abs() <= SAME_TOWN)
 }
@@ -163,7 +199,7 @@ fn by_day(loose: &[Shot]) -> Vec<DayLayout> {
         let shots = &of_day[&day.day];
         let strip = day.ids.len() > SHOWN;
         let shown = if strip { day.ids.clone() } else { chapters::shown(shots, SHOWN) };
-        DayLayout { day: day.day, towns: day.towns, count: day.ids.len(), rest: day.ids.len() - shown.len(), shown, strip, report: String::new() }
+        DayLayout { day: day.day, towns: day.towns, count: day.ids.len(), rest: day.ids.len() - shown.len(), shown, strip, report: String::new(), removable: true }
     };
     chapters::days(loose).into_iter().map(day).collect()
 }
@@ -172,11 +208,52 @@ fn with_written(mut days: Vec<DayLayout>, rows: &[&AlbumDay]) -> Vec<DayLayout> 
     for row in rows {
         match days.iter_mut().find(|day| day.day == row.day) {
             Some(day) => day.report = joined(&day.report, &row.text),
-            None => days.push(DayLayout { day: row.day, towns: Vec::new(), count: 0, shown: Vec::new(), rest: 0, strip: false, report: row.text.clone() }),
+            None => days.push(quiet(row.day, row.text.clone())),
         }
     }
     days.sort_by_key(|day| day.day);
     days
+}
+
+fn quiet(day: i64, report: String) -> DayLayout {
+    DayLayout { day, towns: Vec::new(), count: 0, shown: Vec::new(), rest: 0, strip: false, report, removable: true }
+}
+
+pub const MOST_DAYS: i64 = 62;
+
+fn in_its_dates(mut days: Vec<DayLayout>, chapter: &AlbumChapter) -> Vec<DayLayout> {
+    let Some((first, last)) = chapter.days.filter(|(first, last)| chapter.times.is_none() && last - first < MOST_DAYS) else { return days };
+    for day in first..=last {
+        if !days.iter().any(|have| have.day == day) {
+            days.push(DayLayout { removable: day == first || day == last, ..quiet(day, String::new()) });
+        }
+    }
+    days.sort_by_key(|day| day.day);
+    days
+}
+
+fn window(first: i64, last: i64) -> (i64, i64) {
+    let starts = first - first.rem_euclid(60);
+    let ends = last.max(starts + chapters::PAUSE);
+    (starts, ends - ends.rem_euclid(60) + 59)
+}
+
+pub fn next_day(layout: &Layout, chapter: Option<usize>, today: i64) -> i64 {
+    let last_of = |days: &[DayLayout]| days.last().map(|day| day.day);
+    let found = match chapter {
+        Some(at) => last_of(&layout.chapters[at].by_day).or_else(|| layout.chapters[..at].iter().rev().find_map(|before| last_of(&before.by_day))),
+        None => last_of(&layout.days),
+    };
+    found.or(layout.last.map(day_of)).map_or(today, |day| day + 1)
+}
+
+pub fn without_day(days: Option<(i64, i64)>, day: i64) -> Option<(i64, i64)> {
+    match days {
+        Some((first, last)) if first == day && last == day => None,
+        Some((first, last)) if first == day => Some((first + 1, last)),
+        Some((first, last)) if last == day => Some((first, last - 1)),
+        other => other,
+    }
 }
 
 fn pauses(chapters: &[AlbumChapter], in_chapter: &HashMap<&str, Vec<Shot>>, loose: &[Shot]) -> HashMap<String, (Run, Option<String>)> {
@@ -198,7 +275,7 @@ fn offers_of(chapter: &AlbumChapter, empty: bool, pool: &[&Shot], album_span: Op
             let here = (place.latitude, place.longitude);
 
             let window = chapter.days.or_else(|| match album_span {
-                Some((first, last)) => Some((day_of(first) - 1, day_of(last) + 1)),
+                Some((first, last)) => Some((day_of(first) - crate::trip_plan::NEAR, day_of(last) + crate::trip_plan::NEAR)),
                 None => newest_visit(pool, here),
             });
             offers.extend(offer("place", pool.iter().copied().filter(|shot| chapters::taken_there(shot, here, window)).collect()));
@@ -206,6 +283,15 @@ fn offers_of(chapter: &AlbumChapter, empty: bool, pool: &[&Shot], album_span: Op
                 offers.extend(offer("days", pool.iter().copied().filter(|shot| chapters::from_those_days(shot, chapter.days)).collect()));
             }
         }
+
+        None if chapter.times.is_some() => {
+            let (starts, ends) = chapter.times.unwrap_or_default();
+            if let Some(found) = offer("times", pool.iter().copied().filter(|shot| (starts..=ends).contains(&shot.taken)).collect()) {
+                offers.push(Offer { first: starts, last: ends, ..found });
+            }
+        }
+
+        None if chapter.days.is_some() => offers.extend(offer("days", pool.iter().copied().filter(|shot| chapters::on_days(shot, chapter.days)).collect())),
         None if empty => {
             if let Some((run, after)) = pauses.get(&chapter.key) {
                 let ids = run.ids.iter().copied().take(MOST_OFFERED).collect();
@@ -299,7 +385,7 @@ mod tests {
 
     fn chapter(key: &str, place: Option<(&str, f64, f64)>, days: Option<(i64, i64)>) -> AlbumChapter {
         let place = place.map(|(name, latitude, longitude)| ChapterPlace { name: name.into(), latitude, longitude });
-        AlbumChapter { key: key.into(), album: "a".into(), name: format!("Chapter {key}"), words: String::new(), place, days }
+        AlbumChapter { key: key.into(), album: "a".into(), name: format!("Chapter {key}"), words: String::new(), place, days, times: None }
     }
 
     struct Setup {
@@ -348,6 +434,18 @@ mod tests {
 
     fn offered<'a>(layout: &'a Layout, chapter: usize, why: &str) -> Option<&'a Offer> {
         layout.chapters[chapter].offers.iter().find(|offer| offer.why == why)
+    }
+
+    #[test]
+    fn an_unwritten_day_in_no_chapter_shows_only_in_an_album_without_chapters() {
+        let day = |text: &str| AlbumDay { chapter: None, day: 20_790, text: text.into(), changed: 0 };
+        let mut setup = Setup::new(vec![shot(1, at(0, 9, 0))]);
+        setup.days = vec![day("")];
+        assert_eq!(setup.laid().days.iter().filter(|laid| laid.count == 0).count(), 1, "Add a Day… of an album without chapters");
+        setup.chapters = vec![chapter("k", None, None)];
+        assert!(setup.laid().days.iter().all(|laid| laid.count > 0), "left by a chapter gone, under the chapters");
+        setup.days = vec![day("Rain.")];
+        assert_eq!(setup.laid().days.iter().filter(|laid| laid.report == "Rain.").count(), 1, "words are kept");
     }
 
     #[test]
@@ -465,7 +563,11 @@ mod tests {
         setup.chapters = vec![chapter("t", Some(TOKYO), Some((20_548, 20_549)))];
         let layout = setup.laid();
         let names: Vec<(&str, usize, (i64, i64))> = layout.places.iter().map(|place| (place.town.name.as_str(), place.ids.len(), (place.first_day, place.last_day))).collect();
-        assert_eq!(names, [("Kyoto", 2, (20_551, 20_552)), ("Osaka", 1, (20_553, 20_553))], "Tokyo is a chapter's place already");
+        assert_eq!(
+            names,
+            [("Kyoto", 2, (20_551, 20_552)), ("Osaka", 1, (20_553, 20_553)), ("Tokyo", 1, (20_554, 20_554))],
+            "the first Tokyo is a chapter already; the return to Tokyo after Osaka is a visit of its own (TRIP-010)"
+        );
         setup.trip = false;
         assert!(setup.laid().places.is_empty(), "only a trip is offered places");
         setup.trip = true;
@@ -524,7 +626,7 @@ mod tests {
         assert_eq!(layout.chapters[0].by_day[0].shown, (0..15).collect::<Vec<_>>(), "the strip holds them all, in time order");
         assert_eq!(layout.chapters[0].days, [(20_549, 15), (20_551, 1)], "the counts clients had stay as they were");
         let loose: Vec<(i64, usize, &str)> = layout.days.iter().map(|day| (day.day - 20_548, day.count, day.report.as_str())).collect();
-        assert_eq!(loose, [(2, 1, "Kept from a chapter that went.\n\nPacked."), (4, 0, "")]);
+        assert_eq!(loose, [(2, 1, "Kept from a chapter that went.\n\nPacked.")], "an unwritten day in none is not shown beside chapters");
         assert_eq!(layout.loose, 1, "a written day holds no photograph");
     }
 

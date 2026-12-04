@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
-use numa_io::catalog::{Library, Scan};
+use numa_io::catalog::{Catalog, Library, Scan, SidecarReport};
 use numa_io::import::{self, Found, Place, Shoot};
 use numa_io::offload::{self, Item, Stage, Target};
 use serde::Deserialize;
@@ -345,22 +345,10 @@ fn import_now(server: &Arc<Server>, items: Vec<Item>, places: &[Place]) -> (Stri
     let ratings: Vec<(PathBuf, u8)> = report.landed.iter().filter_map(|landed| Some((landed.to.clone(), landed.rating?))).collect();
     let home = server.clone();
     let catalogued = server.home.blocking(move |catalog| {
-        let mut rated = 0;
-        for root in roots.iter().filter(|root| root.is_dir()) {
-            let Ok(library) = catalog.add_library(root) else { continue };
-            let known = catalog.known_files(&library).unwrap_or_default();
-            let found: Scan = numa_io::catalog::scan(root, &known);
-            let _ = catalog.apply_scan(&library, &found);
-
-            for photo in catalog.photos(library.id, &Default::default()).unwrap_or_default() {
-                if let Some((_, stars)) = ratings.iter().find(|(path, _)| *path == photo.path).filter(|_| photo.rating == 0) {
-                    rated += usize::from(catalog.set_rating(photo.id, *stars).is_ok());
-                }
-            }
-        }
+        let done = catalogue(&home.store, catalog, &roots, &ratings);
         home.home.set_found(crate::manage::found(&home));
         home.shelve(None, catalog);
-        rated
+        done
     });
 
     let stamp = numa_io::import::day(crate::store::now(), 0);
@@ -386,11 +374,107 @@ fn import_now(server: &Arc<Server>, items: Vec<Item>, places: &[Place]) -> (Stri
             }
         })
         .collect();
-    let rated = catalogued.unwrap_or(0);
+    let (rated, sidecars) = catalogued.unwrap_or_default();
     let stars = if rated > 0 { format!(" {rated} kept the camera's stars.") } else { String::new() };
     let said = match problems.is_empty() {
         true => format!("Every photograph is on the NAS and checked; the card can be ejected.{stars}"),
         false => format!("{} of {total} photographs are on the NAS and checked. Keep the card: the others are not.", report.landed.len()),
     };
-    (said, problems)
+    (format!("{said}{}", read_from_sidecars(&sidecars)), problems)
+}
+
+fn catalogue(store: &crate::store::Store, catalog: &Catalog, roots: &[PathBuf], ratings: &[(PathBuf, u8)]) -> (usize, SidecarReport) {
+    let (mut rated, mut sidecars) = (0, SidecarReport::default());
+    for root in roots.iter().filter(|root| root.is_dir()) {
+        let Ok(library) = catalog.add_library(root) else { continue };
+        let known = catalog.known_files(&library).unwrap_or_default();
+        let mut found: Scan = numa_io::catalog::scan(root, &known);
+        found.marks_only();
+        if let Ok(changes) = catalog.apply_scan(&library, &found) {
+            crate::jobs::touch_marked(store, catalog, library.id, &found, &changes);
+            sidecars.add(changes.sidecars);
+        }
+
+        for photo in catalog.photos(library.id, &Default::default()).unwrap_or_default() {
+            if let Some((_, stars)) = ratings.iter().find(|(path, _)| *path == photo.path).filter(|_| photo.rating == 0) {
+                rated += usize::from(catalog.set_rating(photo.id, *stars).is_ok());
+            }
+        }
+    }
+    (rated, sidecars)
+}
+
+fn read_from_sidecars(report: &SidecarReport) -> String {
+    let photos = |n: usize| if n == 1 { "1 photo".to_string() } else { format!("{n} photos") };
+    let said: Vec<String> = [(report.stars, "Stars"), (report.labels, "Labels"), (report.info, "Keywords and info")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{what} read for {}", photos(n)))
+        .collect();
+    match said.is_empty() {
+        true => String::new(),
+        false => format!(" {}.", said.join(" · ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use numa_io::catalog::Label;
+
+    const MARKED: &str = include_str!("../../numa-io/tests/sidecars/marked.xmp");
+    const EDITED: &str = include_str!("../../numa-io/tests/sidecars/edited.xmp");
+
+    #[test]
+    fn a_card_brings_the_sidecars_marks_and_never_their_edit() {
+        let dir = std::env::temp_dir().join(format!("numa-home-card-sidecars-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (card, root) = (dir.join("card/DCIM/100_FUJI"), dir.join("photos/2026/Harbour"));
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let items = [("D.RAF", MARKED), ("A.RAF", EDITED)]
+            .into_iter()
+            .map(|(raw, sidecar)| {
+                std::fs::write(card.join(raw), b"").unwrap();
+                std::fs::write(card.join(raw).with_extension("xmp"), sidecar).unwrap();
+                Item { card: card.join(raw), size: 0, to: Target::Free(root.clone(), raw.into()), second: None }
+            })
+            .collect();
+        let step: offload::Step = Arc::new(|_: Stage| {});
+        let (report, later) = offload::run(items, true, Arc::new(AtomicBool::new(false)), step);
+        later.join(report);
+        assert!(root.join("D.xmp").is_file() && root.join("A.xmp").is_file(), "the sidecars come along");
+
+        let store = crate::store::Store::open(FilePath::new(":memory:")).unwrap();
+        let catalog = Catalog::open(&dir.join("home.db")).unwrap();
+        let (_, read) = catalogue(&store, &catalog, &[root.clone()], &[]);
+        assert_eq!((read.edits, read.aside, read.stars, read.labels, read.info), (0, 0, 1, 2, 2));
+        assert!(read.ignored.is_empty(), "nothing of an edit not taken is said: {:?}", read.ignored);
+        assert_eq!(read_from_sidecars(&read), " Stars read for 1 photo · Labels read for 2 photos · Keywords and info read for 2 photos.");
+
+        let library = catalog.libraries().unwrap().into_iter().find(|library| library.path == root).unwrap();
+        let id = |name: &str| catalog.photos(library.id, &Default::default()).unwrap().into_iter().find(|photo| photo.path.ends_with(name)).unwrap().id;
+        let (d, a) = (id("D.RAF"), id("A.RAF"));
+        assert_eq!(catalog.label(d).unwrap(), Label::Yellow);
+        let info = catalog.info(d).unwrap();
+        assert_eq!(info.keywords, ["Places|Coast|Harbour", "Boats|Ferry", "evening"]);
+        assert_eq!(info.title, "Low tide & the ferry");
+        assert!(catalog.own_edits(a).unwrap().is_none(), "no other app's edit at Home");
+        assert!(catalog.load_snapshot(a, numa_io::catalog::SIDECAR_SNAPSHOT).is_err(), "nor as a snapshot");
+        assert_eq!(catalog.label(a).unwrap(), Label::Red);
+        let updated = store.updated();
+        assert!(updated.contains_key(&d) && updated.contains_key(&a), "dated for the devices: {updated:?}");
+
+        catalog.set_label(d, Label::Blue).unwrap();
+        std::fs::write(root.join("E.RAF"), b"").unwrap();
+        std::fs::write(root.join("E.xmp"), EDITED).unwrap();
+        let found = numa_io::catalog::scan_with_videos(&root, &Default::default());
+        let again = catalog.apply_scan(&library, &found).unwrap();
+        assert_eq!((again.added, again.sidecars.edits, again.sidecars.labels), (1, 0, 1), "only the new raw's");
+        assert_eq!(catalog.label(d).unwrap(), Label::Blue);
+        let e = id("E.RAF");
+        assert_eq!(catalog.label(e).unwrap(), Label::Red);
+        assert!(catalog.own_edits(e).unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

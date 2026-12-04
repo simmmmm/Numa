@@ -66,10 +66,11 @@ pub fn load_thumbnail_first<W: Fn() -> bool + 'static, F: Fn(gdk::Texture) + 'st
     path: &Path,
     mtime: i64,
     max_edge: u32,
+    edits: Option<String>,
     still_wanted: W,
     apply: F,
 ) {
-    enqueue(path, mtime, max_edge, None, None, Box::new(still_wanted), Box::new(apply), true);
+    enqueue(path, mtime, max_edge, edits, None, Box::new(still_wanted), Box::new(apply), true);
 }
 
 fn enqueue(
@@ -154,7 +155,8 @@ fn next_job() -> Option<Job> {
             let mut queue = queue.borrow_mut();
             let at = match RENDERING.get() {
                 false => 0,
-                true => queue.iter().position(|job| job.edits.is_none())?,
+
+                true => queue.iter().position(|job| job.edits.is_none() || thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref()))?,
             };
             queue.remove(at)
         })?;

@@ -3,7 +3,6 @@ use std::path::Path;
 
 use image::{DynamicImage, RgbImage};
 use rawler::decoders::RawDecodeParams;
-use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 
 use std::sync::Arc;
 
@@ -14,13 +13,16 @@ use crate::dcp;
 use numa_core::image::LinearImage;
 use numa_core::space::ColourSpace;
 
+mod calibration;
 mod embedded;
+pub mod high_efficiency;
 mod orf;
+pub mod photosites;
 mod proxy;
 pub mod rcd;
 pub mod region;
 
-const BASELINE_EV: f32 = 1.241;
+pub(crate) const BASELINE_EV: f32 = 1.241;
 
 fn raw_extensions() -> &'static [&'static str] {
     rawler::decoders::supported_extensions()
@@ -82,7 +84,7 @@ pub fn embedded_preview(path: &Path) -> Result<Option<DynamicImage>, String> {
         .raw_metadata(&source, &params)
         .ok()
         .and_then(|meta| meta.exif.orientation)
-        .map_or(rawler::Orientation::Normal, rawler::Orientation::from_u16);
+        .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal);
 
     Ok(Some(orient_image(image, orientation)))
 }
@@ -419,6 +421,93 @@ mod tests {
     ];
 
     #[test]
+    fn a_dngs_gain_map_is_applied_once() {
+        use rawler::dng::opcodes::OpcodeList;
+        let frame = |opcodes: Option<OpcodeList>| {
+            let mut camera = rawler::decoders::Camera::new();
+            camera.cfa = rawler::CFA::new("RGGB");
+            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(rawler::rawimage::CFAConfig::new_from_camera(&camera));
+            let mut raw = rawler::RawImage::new(
+                camera,
+                rawler::pixarray::PixU16::new_with(vec![1000; 8 * 8], 8, 8),
+                1,
+                [1.0, 1.0, 1.0, f32::NAN],
+                photometric,
+                Some(rawler::rawimage::BlackLevel::new(&[0_u32], 1, 1, 1)),
+                Some(rawler::rawimage::WhiteLevel::new(vec![4000])),
+                false,
+            );
+            raw.dng_opcodes_2 = opcodes;
+            raw
+        };
+
+        let mut params = Vec::new();
+        for value in [0u32, 0, 8, 8, 0, 1, 1, 1, 1, 1] {
+            params.extend(value.to_be_bytes());
+        }
+        for value in [1.0f64, 1.0, 0.0, 0.0] {
+            params.extend(value.to_be_bytes());
+        }
+        params.extend(1u32.to_be_bytes());
+        params.extend(2.0f32.to_be_bytes());
+        let mut list = Vec::new();
+        for value in [1u32, 9, 0x0103_0000, 0, params.len() as u32] {
+            list.extend(value.to_be_bytes());
+        }
+        list.extend(params);
+        let gain_map = OpcodeList::parse(&list).unwrap();
+
+        let plain = frame(None);
+        let mapped = frame(Some(gain_map));
+        assert!(mosaic_levels(&plain).is_some() && mosaic_levels(&mapped).is_none(), "the card and the proxy leave it to the processor");
+        assert_eq!(covered(rawler::decoders::FormatHint::DNG, &mapped), Covered { vignetting: true, geometry: false });
+
+        let develop = |raw| flat(bayer_develop(raw, Demosaic::Draft, [1.0; 3]).unwrap().ok().unwrap());
+        let (plain, mapped) = (develop(plain), develop(mapped));
+        assert!(plain.iter().all(|v| (v - 0.25).abs() < 1e-6), "{:?}", &plain[..3]);
+        assert!(mapped.iter().all(|v| (v - 0.5).abs() < 1e-6), "{:?}", &mapped[..3]);
+    }
+
+    #[test]
+    fn only_a_linear_dng_has_its_lens_covered() {
+        use rawler::decoders::FormatHint;
+        let mut raw = rawler::RawImage::new(
+            rawler::decoders::Camera::new(),
+            rawler::pixarray::PixU16::new_with(vec![1000; 8 * 8 * 3], 8 * 3, 8),
+            3,
+            [1.0, 1.0, 1.0, f32::NAN],
+            rawler::rawimage::RawPhotometricInterpretation::LinearRaw,
+            Some(rawler::rawimage::BlackLevel::new(&[0_u32, 0, 0], 1, 1, 3)),
+            Some(rawler::rawimage::WhiteLevel::new(vec![4000; 3])),
+            false,
+        );
+        assert_eq!(covered(FormatHint::DNG, &raw), Covered { vignetting: true, geometry: true });
+        assert_eq!(covered(FormatHint::ARW, &raw), Covered::default());
+        raw.cpp = 1;
+        assert_eq!(covered(FormatHint::DNG, &raw), Covered::default());
+    }
+
+    #[test]
+    fn a_dngs_baseline_exposure_is_its_lift() {
+        use rawler::decoders::FormatHint;
+        use rawler::formats::tiff::SRational;
+        let mut raw = rawler::RawImage::new(
+            rawler::decoders::Camera::new(),
+            rawler::pixarray::PixU16::new_with(vec![0; 4], 2, 2),
+            1,
+            [1.0, 1.0, 1.0, f32::NAN],
+            rawler::rawimage::RawPhotometricInterpretation::BlackIsZero,
+            None,
+            Some(rawler::rawimage::WhiteLevel::new(vec![65535])),
+            false,
+        );
+        assert_eq!(dng_baseline(FormatHint::DNG, &raw), 1.0);
+        raw.baseline_exposure = Some(SRational::new(3, 2));
+        assert_eq!(dng_baseline(FormatHint::DNG, &raw), 1.5f32.exp2());
+        assert_eq!(dng_baseline(FormatHint::CR3, &raw), 1.0);
+    }
+
+    #[test]
     fn a_header_that_declares_billions_of_pixels_is_refused() {
         let dir = std::env::temp_dir().join(format!("numa-bomb-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -528,14 +617,7 @@ mod tests {
         let decoder = rawler::get_decoder(&source).unwrap();
         let raw = decoder.raw_image(&source, &RawDecodeParams::default(), false).unwrap();
 
-        let steps: Vec<ProcessingStep> = RawDevelop::default()
-            .steps
-            .into_iter()
-            .filter(|step| !matches!(step, ProcessingStep::SRgb | ProcessingStep::Calibrate | ProcessingStep::WhiteBalance))
-            .collect();
-        let Intermediate::ThreeColor(rawlers) = RawDevelop::new_with(&steps).develop_intermediate(&raw).unwrap() else {
-            panic!("a Bayer frame develops to three colours");
-        };
+        let rawlers = rawler_develop(&raw).unwrap();
         let ours = bayer_develop(raw, Demosaic::Draft, [1.0; 3]).unwrap().ok().expect("a Bayer frame is ours to develop");
 
         assert_eq!(ours.dim(), rawlers.dim());
@@ -940,6 +1022,16 @@ fn dump_without_vignetting() -> bool {
 }
 
 #[cfg(feature = "dump-switches")]
+fn dump_without_lens() -> bool {
+    std::env::var("NUMA_DUMP_NO_LENS").is_ok()
+}
+
+#[cfg(not(feature = "dump-switches"))]
+fn dump_without_lens() -> bool {
+    false
+}
+
+#[cfg(feature = "dump-switches")]
 fn dump_without_rendering() -> bool {
     std::env::var("NUMA_DUMP_PROFILE").as_deref() == Ok("none")
 }
@@ -1069,16 +1161,20 @@ fn decode_beside(
     let (mut camera_midtone, mut asked) = (Some(camera_midtone), None);
     let mut wanted = || *asked.get_or_insert_with(|| camera_midtone.take().and_then(|midtone| midtone()));
 
-    let (developed, profile, rendering, flips, film_mode, exposure, markesteijn, grey, small) = {
+    let (developed, profile, rendering, flips, film_mode, exposure, markesteijn, grey, small, lift, covered) = {
         let source = rawler::rawsource::RawSource::new(path).map_err(|e| fail(e.to_string()))?;
         let decoder = rawler::get_decoder(&source).map_err(|e| fail(e.to_string()))?;
         laps.lap("read");
-        let raw = decoder
+        let mut raw = decoder
             .raw_image(&source, &RawDecodeParams::default(), false)
-            .map_err(|e| fail(e.to_string()))?;
+            .map_err(|e| fail(high_efficiency::explained(path, e)))?;
         laps.lap("decode");
+        photosites::fix(&mut raw);
+        laps.lap("photosites");
         stopped()?;
         let grey = monochrome(&raw);
+        let lift = dng_baseline(decoder.format_hint(), &raw);
+        let covered = covered(decoder.format_hint(), &raw);
 
         let mut profile = camera_profile(&raw);
 
@@ -1095,7 +1191,7 @@ fn decode_beside(
         let flips = metadata
             .as_ref()
             .and_then(|meta| meta.exif.orientation)
-            .map_or(rawler::Orientation::Normal, rawler::Orientation::from_u16)
+            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
             .to_flips();
 
         let film_mode = film_mode(path).map(str::to_string);
@@ -1106,7 +1202,7 @@ fn decode_beside(
 
         #[cfg(feature = "gpu")]
         if card {
-            if let Some((image, full)) = gpu::develop(&raw, path, demosaic, flips, profile.as_ref(), &mut wanted, &mut laps, false) {
+            if let Some((image, full)) = gpu::develop(&raw, path, demosaic, flips, profile.as_ref(), &mut wanted, lift, &mut laps, false) {
                 laps.report("decode", path);
                 return Ok((dressed(image, profile, rendering, film_mode), exposure, full));
             }
@@ -1122,7 +1218,7 @@ fn decode_beside(
                 (developed, markesteijn_ran, None)
             }
         };
-        (developed, profile, rendering, flips, film_mode, exposure, markesteijn_ran, grey, small)
+        (developed, profile, rendering, flips, film_mode, exposure, markesteijn_ran, grey, small, lift, covered)
     };
     laps.lap("free raw");
     stopped()?;
@@ -1138,7 +1234,7 @@ fn decode_beside(
     stopped()?;
     let mut image = match &small {
         Some(_) => image,
-        None => undo_the_lens(image, path, markesteijn, grey, baseline, &mut laps),
+        None => undo_the_lens(image, path, markesteijn, grey, covered, baseline, &mut laps),
     };
     stopped()?;
 
@@ -1147,7 +1243,7 @@ fn decode_beside(
     let (read, stride) = small.as_ref().map_or((&image.data[..], EXPOSURE_STRIDE), |(_, samples)| (&samples[..], 1));
     let factor = wanted()
         .and_then(|wanted| match_camera_exposure(wanted, read, stride, profile.as_ref()))
-        .unwrap_or(1.0);
+        .unwrap_or(lift);
     if factor != 1.0 {
         image.data.par_iter_mut().for_each(|value| *value *= factor);
     }
@@ -1199,23 +1295,136 @@ fn demosaic_on_processor(
 }
 
 fn rawler_develop(raw: &rawler::RawImage) -> Result<rawler::pixarray::Color2D<f32, 3>, String> {
-    let steps: Vec<ProcessingStep> = RawDevelop::default()
-        .steps
-        .into_iter()
-        .filter(|step| !matches!(step, ProcessingStep::SRgb | ProcessingStep::Calibrate | ProcessingStep::WhiteBalance))
+    use rawler::imgop::render::{render, ProcessingStep, RenderOptions};
 
-        .filter(|step| !(monochrome(raw) && *step == ProcessingStep::Demosaic))
-        .collect();
+    let steps = [
+        ProcessingStep::OpcodeList1,
+        ProcessingStep::Rescale,
+        ProcessingStep::OpcodeList2,
+        ProcessingStep::Demosaic,
+        ProcessingStep::OpcodeList3,
+        ProcessingStep::FujiRotate,
+        ProcessingStep::CropActiveArea,
+        ProcessingStep::CropDefault,
+    ]
+    .into_iter()
 
-    match RawDevelop::new_with(&steps).develop_intermediate(raw).map_err(|e| e.to_string())? {
-        Intermediate::ThreeColor(pixels) => Ok(pixels),
+    .filter(|step| !(monochrome(raw) && *step == ProcessingStep::Demosaic))
+    .collect();
+    let options = RenderOptions { steps, ..Default::default() };
+    let image = render(raw.clone(), &options).map_err(|e| e.to_string())?;
+    let (width, height) = (image.width, image.height);
+    match image.channels {
+        3 => Ok(rawler::pixarray::Color2D::new_with(image.data.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect(), width, height)),
 
-        Intermediate::Monochrome(pixels) => {
-            let (width, height) = (pixels.width, pixels.height);
-            Ok(rawler::pixarray::Color2D::new_with(pixels.data.into_iter().map(|value| [value; 3]).collect(), width, height))
-        }
+        1 => Ok(rawler::pixarray::Color2D::new_with(image.data.into_iter().map(|value| [value; 3]).collect(), width, height)),
         _ => Err("unsupported sensor colour layout".to_string()),
     }
+}
+
+fn has_opcodes(raw: &rawler::RawImage) -> bool {
+    [&raw.dng_opcodes_1, &raw.dng_opcodes_2, &raw.dng_opcodes_3].into_iter().flatten().any(|list| !list.is_empty())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Covered {
+
+    pub vignetting: bool,
+
+    pub geometry: bool,
+}
+
+pub(crate) fn covered(format: rawler::decoders::FormatHint, raw: &rawler::RawImage) -> Covered {
+    use rawler::dng::opcodes::Opcode;
+
+    if format == rawler::decoders::FormatHint::DNG
+        && raw.cpp == 3
+        && matches!(raw.photometric, rawler::rawimage::RawPhotometricInterpretation::LinearRaw)
+    {
+        return Covered { vignetting: true, geometry: true };
+    }
+    let mut covered = Covered::default();
+    for opcode in [&raw.dng_opcodes_1, &raw.dng_opcodes_2, &raw.dng_opcodes_3].into_iter().flatten().flat_map(|list| list.opcodes()) {
+        match opcode {
+            Opcode::GainMap(_) | Opcode::FixVignetteRadial(_) => covered.vignetting = true,
+            Opcode::WarpRectilinear(_) | Opcode::WarpRectilinear2(_) | Opcode::WarpFisheye(_) => covered.geometry = true,
+            _ => {}
+        }
+    }
+    covered
+}
+
+fn scale_with_opcodes(raw: &mut rawler::RawImage) -> Result<ListThree, String> {
+    use rawler::dng::opcodes::OpcodeStage;
+    let warn = |stage: OpcodeStage| move |err: rawler::RawlerError| log::warn!("DNG {stage}: {err}");
+    raw.apply_opcode_list(OpcodeStage::List1).unwrap_or_else(warn(OpcodeStage::List1));
+    raw.apply_scaling().map_err(|err| err.to_string())?;
+    raw.apply_opcode_list(OpcodeStage::List2).unwrap_or_else(warn(OpcodeStage::List2));
+    Ok(ListThree {
+        list: raw.take_opcode_list(OpcodeStage::List3).filter(|list| !list.is_empty()),
+        aspect: raw.camera.default_scale.pixel_aspect_ratio(),
+        scaled: raw.scaled_from_integer,
+    })
+}
+
+struct ListThree {
+    list: Option<rawler::dng::opcodes::OpcodeList>,
+    aspect: f64,
+    scaled: bool,
+}
+
+impl ListThree {
+
+    fn apply(
+        self,
+        rgb: rawler::pixarray::Color2D<f32, 3>,
+        crop: Option<rawler::imgop::Rect>,
+    ) -> (rawler::pixarray::Color2D<f32, 3>, Option<rawler::imgop::Rect>) {
+        use rawler::dng::opcodes::{OpcodeData, OpcodeImage, OpcodeStage};
+        let Some(list) = self.list else { return (rgb, crop) };
+        let (width, height) = (rgb.width, rgb.height);
+        let mut data = rgb.into_inner();
+        let mut image = OpcodeImage {
+            data: OpcodeData::Float(rawler::pixarray::ImageViewMut::new(data.as_flattened_mut(), width, height, 3)),
+            active_area: None,
+            crop_area: crop,
+            black_areas: Vec::new(),
+            scaled_from_integer: self.scaled,
+            float_range: 1.0,
+            aspect_ratio: self.aspect,
+            raw_trim: None,
+        };
+        if let Err(err) = list.apply_to(&mut image, OpcodeStage::List3) {
+            log::warn!("DNG {}: {err}", OpcodeStage::List3);
+        }
+        let (width, height, crop) = (image.width(), image.height(), image.crop_area);
+        data.truncate(width * height);
+        (rawler::pixarray::Color2D::new_with(data, width, height), crop)
+    }
+}
+
+pub(crate) fn dng_baseline(format: rawler::decoders::FormatHint, raw: &rawler::RawImage) -> f32 {
+    let Some(ev) = raw.baseline_exposure.filter(|_| format == rawler::decoders::FormatHint::DNG) else {
+        return 1.0;
+    };
+    let ev = ev.as_f32() + raw.baseline_exposure_offset().unwrap_or(0.0);
+    if ev.is_finite() { ev.clamp(-8.0, 8.0).exp2() } else { 1.0 }
+}
+
+pub(crate) fn mosaic_levels(raw: &rawler::RawImage) -> Option<([f32; 4], [f32; 4])> {
+    let black = &raw.blacklevel;
+
+    if raw.linearization_table.is_some() || has_opcodes(raw) || !black.delta_h.is_empty() || !black.delta_v.is_empty() || black.width > 2 || black.height > 2 || black.cpp != 1 {
+        return None;
+    }
+    let whole = rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
+    let active = raw.active_area.unwrap_or(whole);
+    let range = *raw.whitelevel.0.first()? as f32 - black.max_level(0, active);
+    if !range.is_finite() || range <= 0.0 {
+        return None;
+    }
+    let levels = [0, 1, 2, 3].map(|k| black.level(k / 2, k % 2, 0, active));
+    Some((levels, levels.map(|level| level + range)))
 }
 
 fn monochrome(raw: &rawler::RawImage) -> bool {
@@ -1242,12 +1451,12 @@ fn bayer_develop(
     let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else {
         return Ok(Err(raw));
     };
-    if config.sensor != SensorType::Bayer || !config.cfa.is_rgb() || raw.fuji_rotation_width.is_some() || raw.cpp != 1 {
+    if config.sensor != SensorType::Bayer || !config.cfa.is_rgb() || config.layout != rawler::cfa::CFALayout::Rectangular || raw.cpp != 1 {
         return Ok(Err(raw));
     }
     let config = config.clone();
 
-    raw.apply_scaling().map_err(|err| err.to_string())?;
+    let list3 = scale_with_opcodes(&mut raw)?;
     let (width, height) = (raw.width, raw.height);
     let (active_area, crop_area) = (raw.active_area, raw.crop_area);
     let floats = match std::mem::replace(&mut raw.data, RawImageData::Integer(Vec::new())) {
@@ -1259,17 +1468,16 @@ fn bayer_develop(
     let pixels = PixF32::new_with(floats, width, height);
     let roi = active_area.unwrap_or_else(|| pixels.rect());
     let rgb = match demosaic {
-        Demosaic::Draft => PPGDemosaic::new().demosaic(&pixels, &config.cfa, &config.colors, roi),
+        Demosaic::Draft => PPGDemosaic::new().demosaic(pixels.region(roi), &config.cfa, &config.colors).map_err(|err| err.to_string())?,
         Demosaic::Best | Demosaic::Proxy(_) => rcd::develop(pixels.pixels(), width, &config.cfa, roi, balance),
     };
     drop(pixels);
 
-    Ok(Ok(match crop_area.or(active_area) {
-        Some(crop) => {
-            let crop = active_area.map_or(crop, |active| crop.adapt(&active));
-            if crop.d == rgb.dim() { rgb } else { cropped_in_place(rgb, crop) }
-        }
-        None => rgb,
+    let crop = crop_area.or(active_area).map(|crop| active_area.map_or(crop, |active| crop.adapt(&active)));
+    let (rgb, crop) = list3.apply(rgb, crop);
+    Ok(Ok(match crop {
+        Some(crop) if crop.d != rgb.dim() => cropped_in_place(rgb, crop),
+        _ => rgb,
     }))
 }
 
@@ -1313,12 +1521,12 @@ fn markesteijn_develop(
         return Ok(None);
     }
 
-    if raw.fuji_rotation_width.is_some() {
+    if config.layout != rawler::cfa::CFALayout::Rectangular {
         return Ok(None);
     }
 
     let mut scaled = raw.clone();
-    scaled.apply_scaling().map_err(|err| err.to_string())?;
+    let list3 = scale_with_opcodes(&mut scaled)?;
 
     let (width, height) = (scaled.width, scaled.height);
     let (active_area, crop_area) = (scaled.active_area, scaled.crop_area);
@@ -1332,15 +1540,13 @@ fn markesteijn_develop(
 
     let active = active_area.unwrap_or_else(|| pixels.rect());
 
-    let rgb = XTransMarkesteijnDemosaic::new(1).demosaic(&pixels, &config.cfa, &config.colors, active);
+    let rgb = XTransMarkesteijnDemosaic::new(1).demosaic(pixels.region(active), &config.cfa, &config.colors).map_err(|err| err.to_string())?;
     drop(pixels);
 
-    Ok(Some(match crop_area {
-        Some(crop) => {
-            let adapted = crop.adapt(&active);
-            if adapted.d == rgb.dim() { rgb } else { cropped_in_place(rgb, adapted) }
-        }
-        None => rgb,
+    let (rgb, crop) = list3.apply(rgb, crop_area.map(|crop| crop.adapt(&active)));
+    Ok(Some(match crop {
+        Some(adapted) if adapted.d != rgb.dim() => cropped_in_place(rgb, adapted),
+        _ => rgb,
     }))
 }
 
@@ -1349,10 +1555,11 @@ fn undo_the_lens(
     path: &Path,
     markesteijn: bool,
     grey: bool,
+    covered: Covered,
     baseline: f32,
     laps: &mut Laps,
 ) -> LinearImage {
-    let lens = lens_for(path, grey);
+    let lens = lens_for(path, grey, covered).filter(|_| !dump_without_lens());
     laps.lap("lens lookup");
     if let Some(profile) = &lens {
         if !dump_without_vignetting() {
@@ -1477,30 +1684,29 @@ fn camera_profile(raw: &rawler::RawImage) -> Option<CameraProfile> {
         Illuminant::CloudyWeather,
         Illuminant::Shade,
     ];
-    let xyz_to_cam_4 = raw
-        .color_matrix_find_first(daylight_first)
-        .or_else(|| raw.color_matrix.iter().min_by_key(|(illuminant, _)| **illuminant as u16).map(|(illuminant, flat)| (*illuminant, flat.clone())))
-        .and_then(|(_, flat)| {
-            (flat.len() == 9).then(|| {
-                let mut matrix = [[0.0f32; 3]; 4];
-                for row in 0..3 {
-                    matrix[row].copy_from_slice(&flat[row * 3..row * 3 + 3]);
-                }
-                matrix
-            })
+    let three_by_three = |flat: &[f32]| {
+        (flat.len() == 9).then(|| {
+            let mut matrix = [[0.0f32; 3]; 4];
+            for row in 0..3 {
+                matrix[row].copy_from_slice(&flat[row * 3..row * 3 + 3]);
+            }
+            matrix
         })
-        .unwrap_or(raw.xyz_to_cam);
+    };
+
+    let slots = raw.as_shot_camera_profile_index().map(|index| raw.calibration_slots(index)).unwrap_or_default();
+    let first_slot = daylight_first
+        .iter()
+        .find_map(|wanted| slots.iter().find(|slot| slot.illuminant == *wanted))
+        .or_else(|| slots.iter().min_by_key(|slot| slot.illuminant as u16));
+    let first = first_slot.and_then(|slot| Some((slot.illuminant, three_by_three(slot.color_matrix)?)));
+    let mut xyz_to_cam_4 = first.map_or([[0.0; 3]; 4], |(_, matrix)| matrix);
 
     if xyz_to_cam_4[..3].iter().flatten().all(|value| *value == 0.0) {
         return None;
     }
-
-    let cam_to_rgb = pseudo_inverse(normalize(multiply(&xyz_to_cam_4, &SRGB_TO_XYZ_D65)));
-
-    let mut cam_to_srgb = [[0.0f32; 3]; 3];
     let mut xyz_to_cam = [[0.0f32; 3]; 3];
     for row in 0..3 {
-        cam_to_srgb[row].copy_from_slice(&cam_to_rgb[row][..3]);
         xyz_to_cam[row] = xyz_to_cam_4[row];
     }
 
@@ -1514,11 +1720,41 @@ fn camera_profile(raw: &rawler::RawImage) -> Option<CameraProfile> {
         [raw.wb_coeffs[0], raw.wb_coeffs[1], raw.wb_coeffs[blue]]
     };
 
-    Some(CameraProfile {
-        as_shot: coefficients,
-        xyz_to_cam,
-        cam_to_srgb,
-    })
+    let second = first
+        .filter(|_| coefficients != [1.0; 3])
+        .and_then(|(illuminant, _)| second_calibration(&slots, illuminant));
+    let calibration = first_slot.and_then(|slot| calibration::of(raw.analog_balance.as_deref(), slot, second.map(|(_, other)| other)));
+
+    if let Some(calibration) = calibration {
+        let folded = numa_core::profile::multiply_matrix(&calibration.camera[0], &xyz_to_cam);
+        xyz_to_cam_4[..3].copy_from_slice(&folded);
+    }
+    let cam_to_rgb = pseudo_inverse(normalize(multiply(&xyz_to_cam_4, &SRGB_TO_XYZ_D65)));
+    let mut cam_to_srgb = [[0.0f32; 3]; 3];
+    for row in 0..3 {
+        cam_to_srgb[row].copy_from_slice(&cam_to_rgb[row][..3]);
+    }
+
+    Some(CameraProfile { as_shot: coefficients, xyz_to_cam, cam_to_srgb, second: second.map(|(second, _)| second), calibration })
+}
+
+fn second_calibration<'a, 'b>(slots: &'a [rawler::camera_profile::CalibrationSlot<'b>], first: rawler::imgop::xyz::Illuminant) -> Option<(numa_core::color::SecondCalibration, &'a rawler::camera_profile::CalibrationSlot<'b>)> {
+    use numa_core::profile::illuminant_temperature;
+    let kelvin = illuminant_temperature(first as u16);
+    let mut others: Vec<(f32, u16, &rawler::camera_profile::CalibrationSlot<'b>)> = slots
+        .iter()
+        .map(|slot| (illuminant_temperature(slot.illuminant as u16), slot.illuminant as u16, slot))
+        .filter(|(other, _, slot)| slot.color_matrix.len() == 9 && (other - kelvin).abs() >= 1.0)
+        .collect();
+    others.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
+    let distance = |other: f32| (1.0 / other - 1.0 / kelvin).abs();
+    let (other, _, slot) = others.into_iter().reduce(|best, next| if distance(next.0) > distance(best.0) { next } else { best })?;
+    let flat = slot.color_matrix;
+    let mut xyz_to_cam = [[0.0f32; 3]; 3];
+    for row in 0..3 {
+        xyz_to_cam[row].copy_from_slice(&flat[row * 3..row * 3 + 3]);
+    }
+    xyz_to_cam.iter().flatten().any(|value| *value != 0.0).then_some((numa_core::color::SecondCalibration { xyz_to_cam, kelvin: [kelvin, other] }, slot))
 }
 
 fn canon_multi_exposure(path: &Path) -> Option<bool> {
@@ -1735,11 +1971,18 @@ pub fn lens_profile(path: &Path) -> Option<LensProfile> {
     fuji_lens_profile(path).or_else(|| lensfun_profile(path))
 }
 
-fn lens_for(path: &Path, grey: bool) -> Option<LensProfile> {
+fn lens_for(path: &Path, grey: bool, covered: Covered) -> Option<LensProfile> {
     let mut lens = lens_profile(path)?;
-    if grey {
+    if grey || covered.geometry {
         lens.red.fill(0.0);
         lens.blue.fill(0.0);
+    }
+
+    if covered.geometry {
+        lens.distortion.fill(0.0);
+    }
+    if covered.vignetting {
+        lens.transmission.fill(1.0);
     }
     Some(lens)
 }
@@ -1950,6 +2193,10 @@ pub fn raw_levels(path: &Path) -> Option<(f32, f32)> {
 
     let raw = std::panic::catch_unwind(|| rawler::decode_file(path).ok()).ok().flatten()?;
     let rawler::RawImageData::Integer(data) = &raw.data else { return None };
+
+    if raw.linearization_table.is_some() {
+        return None;
+    }
     let white = *raw.whitelevel.0.first()? as f32;
     let black = raw.blacklevel.levels.first().map_or(0.0, |level| level.as_f32());
     let clip = (white - (white - black) * 0.01) as u16;
@@ -2096,7 +2343,7 @@ pub fn readable(path: &Path) -> Result<(), String> {
     let decode = || -> Result<(), String> {
         let source = rawler::rawsource::RawSource::new(path).map_err(|err| err.to_string())?;
         let decoder = rawler::get_decoder(&source).map_err(|err| err.to_string())?;
-        decoder.raw_image(&source, &RawDecodeParams::default(), false).map(drop).map_err(|err| err.to_string())
+        decoder.raw_image(&source, &RawDecodeParams::default(), false).map(drop).map_err(|err| high_efficiency::explained(path, err))
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
         .unwrap_or_else(|_| Err("the decoder stopped part-way through it".to_string()))

@@ -441,6 +441,8 @@ fn camera() -> CameraProfile {
         as_shot: [1.0; 3],
         xyz_to_cam: [[0.6058, -0.1889, -0.0645], [-0.4797, 1.2681, 0.2447], [-0.0665, 0.0873, 0.6779]],
         cam_to_srgb: [[1.6, -0.5, -0.1], [-0.2, 1.5, -0.3], [0.0, -0.4, 1.4]],
+        second: None,
+        calibration: None,
     };
     camera.as_shot = camera.multipliers(WhiteBalance { temperature: 5500.0, tint: 0.0 });
     camera

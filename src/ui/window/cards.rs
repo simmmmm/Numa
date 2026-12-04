@@ -274,6 +274,9 @@ pub(super) fn refresh_thumbnail(state: &App, id: i64, edited: bool) {
         }
     }
 
+    loupe_zoom::forget(state, id);
+    loupe::reload_frame(state, id);
+
     schedule_thumbnails(state);
 }
 
@@ -313,6 +316,10 @@ pub(super) fn save_edits(state: &App, when: Saving) {
         match &photo.source {
             Source::Photo { id, path } => state.catalog.save_edits(*id, &photo.document).map_err(String::from).and_then(|()| {
 
+                if photo.history.is_kept() {
+                    return Ok(());
+                }
+
                 let states: Vec<Document> = photo
                     .history
                     .states
@@ -323,7 +330,9 @@ pub(super) fn save_edits(state: &App, when: Saving) {
                         document
                     })
                     .collect();
-                state.catalog.save_history(*id, &states, photo.history.position)
+                state.catalog.save_history(*id, &states, photo.history.position)?;
+                photo.history.mark_kept();
+                Ok(())
             }),
             Source::Bracket { .. } => Ok(()),
         }

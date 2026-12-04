@@ -39,6 +39,7 @@ async function albumPage(main, params, narrowed) {
   view.body = h('div', { class: 'album-page' });
 
   view.cover = h('section', { class: 'album-cover' });
+  dropsOn(view);
   main.append(filters.head, view.cover, view.body);
   albumNow = view;
   paint(view, page);
@@ -81,9 +82,10 @@ const hereNow = chapter => {
 const isAhead = (page, chapter) => page.kind === 'trip' && !chapter.count && !!chapter.place;
 
 function chapterLine(chapter, ahead) {
+
   if (chapter.days) {
     const [from, to] = chapter.days;
-    return [daysSpan(from, to), to > from && nightsSaid(to - from), chapter.count > 0 && counted(chapter.count), hereNow(chapter) ? S.hereNow : ahead && S.aheadHead].filter(Boolean).join(' · ');
+    return [!chapter.times && to > from && nightsSaid(to - from), chapter.count > 0 && counted(chapter.count), hereNow(chapter) ? S.hereNow : ahead && S.aheadHead].filter(Boolean).join(' · ') || S.noPhotosYetLine;
   }
   if (chapter.count && chapter.first != null) return `${timeSpan(chapter.first, chapter.last)} · ${counted(chapter.count)}`;
   return ahead ? S.aheadHead : S.noPhotosYetLine;
@@ -125,7 +127,8 @@ function figuresOf(page) {
     else if (long > 1) all.push([S.figDays, grouped(long)]);
   }
   if (trip) {
-    if (chapters.length) all.push([S.figPlaces, grouped(filled), phrase('ofN', { n: grouped(chapters.length) })]);
+
+    if (chapters.length) all.push([chapters.some(chapter => chapter.place) ? S.figPlaces : S.figChapters, grouped(filled), phrase('ofN', { n: grouped(chapters.length) })]);
 
     const km = routeLength(chapters.filter(chapter => chapter.count));
     if (km) all.push([S.figTravelled, grouped(km), S.kmUnit]);
@@ -183,6 +186,7 @@ function paint(view, page) {
   }
   const offered = trip && page.places?.length ? placesOffered(view, page) : null;
   if (offered) column.append(offered);
+  if (page.may_change && page.times?.length && !view.query) column.append(timesOffered(view, page));
 
   if (page.chapters.length) {
     const line = h('div', { class: 'album-line' });
@@ -250,6 +254,7 @@ function arrange(section) {
   if (section.rest) run.push({ rest: section.rest, aspect: 1 });
   flush();
   section.rows.replaceChildren(...parts);
+  draggableTiles(section.rows);
 }
 
 const TILE_HIGH = 148;
@@ -284,7 +289,10 @@ function stripOf(sections, photos) {
   };
   rows.addEventListener('scroll', ends, { passive: true });
   const section = { photos, rows, count: photos.length, load: async () => photos, arrange: () => {
-    if (!rows.childElementCount) rows.replaceChildren(...photos.map(photo => tile(section, photo, { width: aspect(photo) * TILE_HIGH + 'px', height: TILE_HIGH + 'px' }, TILE_HIGH, aspect(photo) * TILE_HIGH)));
+    if (!rows.childElementCount) {
+      rows.replaceChildren(...photos.map(photo => tile(section, photo, { width: aspect(photo) * TILE_HIGH + 'px', height: TILE_HIGH + 'px' }, TILE_HIGH, aspect(photo) * TILE_HIGH)));
+      draggableTiles(rows);
+    }
     ends();
   } };
   sections.push(section);
@@ -302,15 +310,19 @@ function chapterBlock(view, chapter, sections, number) {
 
   const days = chapter.by_day;
   const photos = !days && shown.length ? groupOf(sections, shown, { n: chapter.count - shown.length, href: albumLink(view, { chapter: chapter.key }) }) : null;
-  return h('section', { class: 'album-chapter' + (bare ? ' bare' : '') + (ahead ? ' ahead' : ''), 'data-chapter': chapter.key },
+  return h('section', { class: 'album-chapter' + (bare ? ' bare' : '') + (ahead ? ' ahead' : ''), 'data-chapter': chapter.key, 'data-drop': may ? chapter.key : null },
     markOf(page, chapter, number),
     h('div', { class: 'section-label' }, chapterLine(chapter, ahead)),
-    h('div', { class: 'album-title' }, h('h2', {}, chapter.name), may && chapterMenu(view, chapter)),
+    h('div', { class: 'album-title', 'data-move': may ? chapter.key : null, draggable: may && pointerDrags() ? 'true' : null },
+      h('h2', {}, chapter.name), may && !days.length && addPhotosButton(view, chapter, null), may && chapterMenu(view, chapter)),
+    rangeLine(view, chapter),
     textField(view, {
       spans: chapter.spans, label: S.chapterWords,
       placeholder: chapter.place ? S.writePlace : chapter.count ? S.writeAbout : S.writeWhat,
       keep: words => api(`chapters/${chapter.key}`, { method: 'PUT', body: JSON.stringify({ words }) }),
     }),
+
+    bare && may && !view.query && !days.length && h('p', { class: 'caption album-hint' }, matchMedia('(pointer: coarse)').matches ? S.dropHintTouch : S.dropHint),
     photos,
     days && days.map(day => dayBlock(view, day, sections, chapter)),
     days && may && addDayRow(view, chapter),
@@ -322,46 +334,75 @@ const dayHead = day => {
   return `${part(date, { weekday: 'long' })} ${date.getUTCDate()} ${part(date, { month: 'long' })}`;
 };
 
+const dayWhere = (view, number) => `albums/${encodeURIComponent(view.key)}/days/${number}`;
+const ofChapter = chapter => chapter ? '?chapter=' + encodeURIComponent(chapter.key) : '';
+
 function dayBlock(view, day, sections, chapter) {
   const may = view.page.may_change;
   if (!may && day.written && !day.spans?.length) return null;
-  const where = `albums/${encodeURIComponent(view.key)}/days/${day.number}`;
+  const where = dayWhere(view, day.number);
   const show = chapter ? { chapter: chapter.key, date: day.day } : { date: day.day };
   return h('section', { class: 'album-day', 'data-day': day.number },
-    h('div', { class: 'album-day-head' }, h('h3', {}, dayHead(day.day)), h('span', { class: 'caption' }, day.count ? counted(day.count) : S.noPhotosDay)),
+    h('div', { class: 'album-day-head' },
+      h('h3', {}, may && !day.count ? h('button', { type: 'button', class: 'album-day-date', title: S.changeDateEll, onclick: () => changeDate(view, chapter, day) }, dayHead(day.day)) : dayHead(day.day)),
+      h('span', { class: 'caption' }, day.count ? counted(day.count) : S.noPhotosDay),
+      may && addPhotosButton(view, chapter, day), may && dayMenu(view, chapter, day)),
     textField(view, {
       spans: day.spans, placeholder: phrase('writeAboutDay', { day: part(new Date(day.day + 'T00:00:00Z'), { weekday: 'long' }) }), label: S.dayReport,
       keep: text => api(where, { method: 'PUT', body: JSON.stringify({ chapter: chapter?.key ?? null, text }) }),
-      left: async text => {
-        if (!day.written || text) return;
-        try { await api(where + (chapter ? '?chapter=' + encodeURIComponent(chapter.key) : ''), { method: 'DELETE' }); await refill(view); } catch (error) { toast(error.message); }
-      },
     }),
     day.shown?.length > 0 && (day.strip ? stripOf(sections, day.shown) : groupOf(sections, day.shown, { n: day.rest, href: albumLink(view, show) })));
 }
 
 function addDayRow(view, chapter) {
-  const iso = number => new Date(number * 86400000).toISOString().slice(0, 10);
   return h('button', { class: 'album-add-day', type: 'button', onclick: async () => {
-    const page = view.page;
-    const span = page.kind === 'trip' ? daysOf(page) : null;
-    const shown = chapter ? page.chapters.find(one => one.key === chapter.key)?.by_day || [] : page.days;
-    const last = shown.length ? Math.max(...shown.map(day => day.number)) : null;
-    const keep = span || chapter?.days;
-    let first = last != null ? last + 1 : chapter?.days?.[0] ?? todayNumber();
-    if (keep) first = Math.min(keep[1], Math.max(keep[0], first));
-    const field = h('input', { type: 'date', name: 'day', required: true, 'aria-label': S.dayDate,
-      min: span && iso(span[0]), max: span && iso(span[1]), value: iso(first) });
-    const asked = await dialog(S.addDay, null, [field], S.add);
-    const number = asked?.day && Math.floor(Date.parse(asked.day + 'T00:00:00Z') / 86400000);
-    if (!Number.isFinite(number)) return;
+    let number;
     try {
-      await api(`albums/${encodeURIComponent(view.key)}/days`, { method: 'POST', body: JSON.stringify({ day: number, chapter: chapter?.key ?? null }) });
+      ({ number } = await api(`albums/${encodeURIComponent(view.key)}/days/next`, { method: 'POST', body: JSON.stringify({ chapter: chapter?.key ?? null }) }));
       await refill(view);
-      const scope = chapter ? view.body.querySelector(`.album-chapter[data-chapter="${chapter.key}"]`) : view.body;
-      scope?.querySelector(`.album-day[data-day="${number}"] .text-field`)?.open();
-    } catch (error) { toast(error.message); }
+    } catch (error) { toast(error.message); return; }
+    const scope = chapter ? view.body.querySelector(`.album-chapter[data-chapter="${chapter.key}"]`) : view.body;
+    scope?.querySelector(`.album-day[data-day="${number}"] .text-field`)?.open();
+    toast(phrase('dayAdded', { day: daysLong(number, number) }), { label: S.undo, run: async () => {
+      try { await api(dayWhere(view, number) + ofChapter(chapter), { method: 'DELETE' }); await refill(view); } catch (error) { toast(error.message); }
+    } });
   } }, icon('plus'), S.addDayEll);
+}
+
+function dayMenu(view, chapter, day) {
+  if (day.count && !day.removable) return null;
+  return h('button', { type: 'button', class: 'album-more', 'aria-label': phrase('dayMore', { day: dayHead(day.day) }), title: S.more, 'aria-haspopup': 'menu', onclick: event => {
+    event.stopPropagation();
+    const at = event.currentTarget.getBoundingClientRect();
+    menuAt(at.left, at.bottom + 6, [
+      !day.count && h('button', { onclick: () => changeDate(view, chapter, day) }, S.changeDateEll),
+      day.removable && h('button', { onclick: () => removeDay(view, chapter, day) }, S.removeDay),
+    ].filter(Boolean));
+  } }, icon('more'));
+}
+
+async function changeDate(view, chapter, day) {
+  const field = h('input', { type: 'date', name: 'day', required: true, 'aria-label': S.dayDate, value: day.day });
+  const asked = await dialog(S.changeDate, dayHead(day.day), [field], S.change);
+  const to = asked?.day ? Math.round(Date.parse(asked.day + 'T00:00:00Z') / 86400000) : NaN;
+  if (!Number.isFinite(to) || to === day.number) return;
+  try {
+    await api(dayWhere(view, day.number) + '/date', { method: 'PUT', body: JSON.stringify({ chapter: chapter?.key ?? null, to }) });
+    await refill(view);
+  } catch (error) { toast(error.message); }
+}
+
+async function removeDay(view, chapter, day) {
+  let removed;
+  try {
+    removed = await api(dayWhere(view, day.number) + ofChapter(chapter), { method: 'DELETE' });
+    await refill(view);
+  } catch (error) { toast(error.message); return; }
+  const n = removed?.photos?.length || 0;
+  const back = n === 1 ? S.onePhotoBack : n > 1 && phrase('photosBack', { n: grouped(n) });
+  toast([phrase('dayRemoved', { day: dayHead(day.day) }), back].filter(Boolean).join(' · '), { label: S.undo, run: async () => {
+    try { await api(`albums/${encodeURIComponent(view.key)}/days/back`, { method: 'POST', body: JSON.stringify(removed) }); await refill(view); } catch (error) { toast(error.message); }
+  } });
 }
 
 const TEXT_LIMIT = 10000;
@@ -488,7 +529,7 @@ function pastedHtml(blocks, text) {
   return box.innerHTML;
 }
 
-function textField(view, { spans, placeholder, label, keep, left }) {
+function textField(view, { spans, placeholder, label, keep }) {
   if (!view.page.may_change) return spans?.length ? h('div', { class: 'album-text' }, textNodes(spans)) : null;
   const area = h('div', { class: 'text-area', contenteditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': label, 'data-placeholder': placeholder }, textNodes(spans));
   const command = (name, said, symbol) => h('button', { type: 'button', tabindex: '-1', 'data-command': name, 'aria-label': said, title: said, 'aria-pressed': 'false',
@@ -533,7 +574,7 @@ function textField(view, { spans, placeholder, label, keep, left }) {
     if (editor.contains(event.relatedTarget)) return;
     box.classList.remove('on');
     status.textContent = '';
-    flush().then(() => left?.(sent ?? now()));
+    flush();
   });
   area.addEventListener('keydown', event => { if (event.key === 'Escape') shut(); });
   document.addEventListener('visibilitychange', function hidden() {
@@ -595,7 +636,11 @@ function chapterMenu(view, chapter) {
   return h('button', { class: 'album-more', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
     event.stopPropagation();
     const at = event.currentTarget.getBoundingClientRect();
+    const index = view.page.chapters.findIndex(one => one.key === chapter.key);
     menuAt(at.left, at.bottom + 6, [
+      h('button', { onclick: () => rangeDialog(view, chapter) }, S.setDatesEll),
+      index > 0 && h('button', { onclick: () => moveChapter(view, chapter, index - 1) }, S.moveUp),
+      index < view.page.chapters.length - 1 && h('button', { onclick: () => moveChapter(view, chapter, index + 1) }, S.moveDown),
       h('button', { onclick: async () => {
         const asked = await dialog(S.renameChapter, null, [h('input', { type: 'text', name: 'name', value: chapter.name, required: true, maxlength: 80, autocomplete: 'off' })], S.rename);
         const name = (asked?.name || '').trim();
@@ -608,6 +653,108 @@ function chapterMenu(view, chapter) {
       } }, S.removeChapterEll),
     ]);
   } }, icon('more'));
+}
+
+async function moveChapter(view, chapter, to) {
+  const from = view.page.chapters.findIndex(one => one.key === chapter.key);
+  if (from < 0 || to === from) return;
+  const put = at => api(`chapters/${chapter.key}`, { method: 'PUT', body: JSON.stringify({ position: at }) });
+  try { await put(to); await refill(view); } catch (error) { toast(error.message); return; }
+  toast(phrase('chapterMoved', { name: chapter.name }), { label: S.undo, run: async () => {
+    try { await put(from); await refill(view); } catch (error) { toast(error.message); }
+  } });
+}
+
+const movable = (page, chapter) => ({ 'data-drop': page.may_change ? chapter.key : null, 'data-move': page.may_change ? chapter.key : null,
+  draggable: page.may_change && pointerDrags() ? 'true' : null });
+
+function rangeSaid(chapter) {
+  if (chapter.times) {
+    const [starts, ends] = chapter.times;
+    return dayNumber(starts) === dayNumber(ends) ? `${dayName(dayNumber(starts))} · ${timeSpan(starts, ends)}`
+      : `${dayName(dayNumber(starts))} ${clock(starts)} – ${dayName(dayNumber(ends))} ${clock(ends)}`;
+  }
+  return chapter.days ? daysSpan(chapter.days[0], chapter.days[1]) : null;
+}
+
+function rangeLine(view, chapter) {
+  const said = rangeSaid(chapter);
+  if (!said) return null;
+  if (!view.page.may_change) return h('div', { class: 'album-range' }, said);
+  return h('button', { type: 'button', class: 'album-range', 'aria-label': phrase('datesOf', { name: chapter.name, range: said }), title: S.setDatesEll, onclick: () => rangeDialog(view, chapter) }, said);
+}
+
+async function setSpan(view, chapter, body, said) {
+  const old = { days: chapter.days || null, times: chapter.times || null };
+  const put = change => api(`chapters/${chapter.key}`, { method: 'PUT', body: JSON.stringify(change) });
+  try { await put(body); await refill(view); } catch (error) { toast(error.message); return; }
+  toast(said, { label: S.undo, run: async () => {
+    try { await put(old); await refill(view); } catch (error) { toast(error.message); }
+  } });
+}
+
+function rangeDialog(view, chapter) {
+  const page = view.page;
+  const iso = seconds => new Date(seconds * 1000).toISOString();
+  const photos = chapter.first != null ? [chapter.first, chapter.last] : null;
+  const days = chapter.days || (photos && photos.map(dayNumber)) || daysOf(page) || [todayNumber(), todayNumber()];
+  const times = chapter.times || photos || [days[0] * 86400 + 9 * 3600, days[1] * 86400 + 17 * 3600];
+  const field = (type, label, value) => h('input', { type, required: true, 'aria-label': label, value });
+  const fromDay = field('date', S.dateFrom, iso(chapter.times ? times[0] : days[0] * 86400).slice(0, 10));
+  const toDay = field('date', S.dateTo, iso(chapter.times ? times[1] : days[1] * 86400).slice(0, 10));
+  const fromTime = field('time', S.timeFrom, iso(times[0]).slice(11, 16));
+  const toTime = field('time', S.timeTo, iso(times[1]).slice(11, 16));
+  let timed = !!chapter.times || page.kind === 'wedding';
+  const said = h('p', { class: 'body fault said' });
+  const choice = (label, on) => h('button', { type: 'button', class: 'chip', onclick: () => { timed = on; mark(); } }, label);
+  const pair = [choice(S.dates, false), choice(S.datesAndTimes, true)];
+  const mark = () => {
+    pair.forEach((one, at) => { one.classList.toggle('chosen', (at === 1) === timed); one.setAttribute('aria-pressed', String((at === 1) === timed)); });
+    fromTime.hidden = toTime.hidden = !timed;
+    fromTime.disabled = toTime.disabled = !timed;
+    said.textContent = '';
+  };
+  const row = (label, ...fields) => h('label', { class: 'trip-row' }, h('span', { class: 'trip-what' }, h('span', {}, label)), h('span', { class: 'album-when' }, fields));
+  const dayOf = input => Date.parse(input.value + 'T00:00:00Z') / 1000;
+  const at = (date, time) => Date.parse(`${date.value}T${time.value}:00Z`) / 1000;
+  const name = chapter.name;
+  const box = h('dialog', { class: 'ask', 'aria-label': S.setDates, onclose: () => box.remove() }, h('form', { onsubmit: event => {
+    event.preventDefault();
+
+    const [first, last] = timed ? [at(fromDay, fromTime), at(toDay, toTime) + 59] : [dayOf(fromDay) / 86400, dayOf(toDay) / 86400];
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return;
+    if (last < first) { said.textContent = S.toBeforeFrom; return; }
+    box.close();
+    setSpan(view, chapter, timed ? { times: [first, last] } : { days: [first, last] }, phrase(timed ? 'timesSetFor' : 'datesSetFor', { name }));
+  } },
+  h('h2', {}, S.setDates), h('p', { class: 'body' }, name),
+  h('div', { class: 'chips', role: 'group', 'aria-label': S.setDates }, pair),
+  row(S.dateFrom, fromDay, fromTime), row(S.dateTo, toDay, toTime), said,
+  h('div', { class: 'buttons' },
+    (chapter.days || chapter.times) && h('button', { class: 'chip clear', type: 'button', onclick: () => { box.close(); setSpan(view, chapter, { days: null }, phrase('datesClearedFor', { name })); } }, S.clearDates),
+    h('button', { class: 'chip', type: 'button', onclick: () => box.close() }, S.cancel),
+    h('button', { class: 'primary', type: 'submit' }, S.setRange))));
+  mark();
+  document.body.append(box);
+  box.showModal();
+}
+
+function timesOffered(view, page) {
+  const times = page.times, n = times.length;
+  const put = (key, body) => api(`chapters/${key}`, { method: 'PUT', body: JSON.stringify(body) });
+  const set = h('button', { class: 'chip', onclick: async () => {
+    set.disabled = true;
+    try {
+      for (const one of times) await put(one.key, { times: [one.first, one.last] });
+      await refill(view);
+    } catch (error) { set.disabled = false; toast(error.message); return; }
+    toast(n === 1 ? S.timesSetOne : phrase('timesSetN', { n: grouped(n) }), { label: S.undo, run: async () => {
+      try { for (const one of times) await put(one.key, { days: null }); await refill(view); } catch (error) { toast(error.message); }
+    } });
+  } }, S.setTimes);
+  return h('section', { class: 'album-offered' }, h('div', { class: 'album-offer' },
+    h('div', { class: 'album-offer-text' }, h('div', { class: 'album-offer-line' }, n === 1 ? S.timesForOne : phrase('timesForN', { n: grouped(n) })), h('div', { class: 'caption' }, S.timesWhy)),
+    set));
 }
 
 function lookAt(ids) {
@@ -627,32 +774,21 @@ function offerRow(view, chapter, offer) {
   const n = grouped(offer.count);
   const line = offer.why === 'place' ? phrase(chapter.count ? 'offerPlaceMore' : 'offerPlace', { n })
     : offer.why === 'days' ? phrase('offerDays', { n })
-      : offer.why === 'pause' ? phrase('offerTaken', { n, span: timeSpan(offer.first, offer.last) }) : counted(offer.count);
+      : offer.why === 'pause' || offer.why === 'times' ? phrase('offerTaken', { n, span: timeSpan(offer.first, offer.last) }) : counted(offer.count);
+
   const why = offer.why === 'place' ? phrase('offerWhyPlace', { place: chapter.place?.name || chapter.name })
-    : offer.why === 'days' ? S.offerWhyDays
-      : offer.why === 'pause' ? pauseWhy(view, chapter, offer) : '';
+    : offer.why === 'days' ? (chapter.place ? S.offerWhyDays : S.offerWhyItsDays)
+      : offer.why === 'pause' ? pauseWhy(view, chapter, offer) : offer.why === 'times' ? S.offerWhyTimes : '';
   const ids = offer.ids;
   const some = ids.slice(0, 3);
   const big = !chapter.count;
   const add = h('button', { class: 'chip', onclick: async () => {
     add.disabled = true;
-    const put = inside => api(`chapters/${chapter.key}/photos`, { method: 'POST', body: JSON.stringify({ ids, inside }) });
-    try {
-
-      const fresh = (await put(true)).new || [];
-      await refill(view);
-      toast(phrase('addedTo', { n, name: chapter.name }), { label: S.undo, run: async () => {
-        try {
-          await put(false);
-          if (fresh.length) await api('photos/album', { method: 'POST', body: JSON.stringify({ ids: fresh, album: view.key, inside: false }) });
-          await refill(view);
-        } catch (error) { toast(error.message); }
-      } });
-    } catch (error) { add.disabled = false; toast(error.message); }
+    try { await giveChapter(view, chapter, ids); } catch (error) { add.disabled = false; toast(error.message); }
   } }, phrase('addN', { n }));
   return h('div', { class: 'album-offer' + (big ? ' big' : '') },
     h('button', { class: 'album-prints', 'aria-label': phrase('lookAtOffered', { n }), onclick: () => lookAt(ids) },
-      some.map(id => h('img', { src: thumb(id, 256), loading: 'lazy', alt: '' }))),
+      some.map(id => h('img', { src: thumb(id, 256), loading: 'lazy', alt: '', 'data-id': id, draggable: 'true' }))),
     h('div', { class: 'album-offer-text' }, h('div', { class: 'album-offer-line' }, line), why && h('div', { class: 'caption' }, why)),
     add);
 }
@@ -752,7 +888,7 @@ function routeBlock(view, page) {
     chapter.count ? grouped(chapter.count) : chapter.days && chapter.days[1] > chapter.days[0] && nightsSaid(chapter.days[1] - chapter.days[0])].filter(Boolean).join(' · ');
   return h('section', { class: 'album-route' },
     page.chapters.length > 0 && h('div', { class: 'section-label' }, S.routeHead),
-    page.chapters.map((chapter, at) => h('button', { class: 'album-stop' + (chapter.count ? ' has' : '') + (hereNow(chapter) ? ' here' : ''), onclick: () => to(chapter) },
+    page.chapters.map((chapter, at) => h('button', { class: 'album-stop' + (chapter.count ? ' has' : '') + (hereNow(chapter) ? ' here' : ''), ...movable(page, chapter), onclick: () => to(chapter) },
       markOf(page, chapter, at + 1), h('span', { class: 'name' }, chapter.name), h('span', { class: 'caption' }, said(chapter)))),
     page.may_change && addField(view, page));
 }
@@ -765,11 +901,302 @@ function chapterList(view, page) {
     h('div', { class: 'section-label' }, S.chaptersHead),
     page.chapters.map(chapter => {
       const [said, has] = standing(chapter);
-      return h('button', { class: 'album-row' + (has ? ' has' : ''), onclick: () => to(chapter) }, h('span', { class: 'name' }, chapter.name), h('span', { class: 'caption' }, said));
+      return h('button', { class: 'album-row' + (has ? ' has' : ''), ...movable(page, chapter), onclick: () => to(chapter) }, h('span', { class: 'name' }, chapter.name), h('span', { class: 'caption' }, said));
     }),
     page.loose > 0 && h('p', { class: 'caption album-loose' }, phrase(page.loose === 1 ? 'oneNoChapterYet' : 'noChapterYet', { n: grouped(page.loose) }), ' ',
       h('a', { href: albumLink(view, { chapter: 'none' }) }, S.showThem)),
   ];
+}
+
+async function giveChapter(view, chapter, ids) {
+  const from = new Map(ids.map(id => [id, view.body.querySelector(`.tile[data-id="${id}"]`)?.closest('.album-chapter')?.dataset.chapter ?? null]));
+  ids = ids.filter(id => from.get(id) !== chapter.key);
+  if (!ids.length) return;
+  const put = (key, some, inside) => api(`chapters/${key}/photos`, { method: 'POST', body: JSON.stringify({ ids: some, inside }) });
+  const fresh = (await put(chapter.key, ids, true)).new || [];
+  await refill(view);
+  toast(phrase('addedTo', { n: grouped(ids.length), name: chapter.name }), { label: S.undo, run: async () => {
+    try {
+      await put(chapter.key, ids, false);
+      for (const key of new Set(from.values())) {
+        const back = ids.filter(id => key && from.get(id) === key);
+        if (back.length) await put(key, back, true);
+      }
+      if (fresh.length) await api('photos/album', { method: 'POST', body: JSON.stringify({ ids: fresh, album: view.key, inside: false }) });
+      await refill(view);
+    } catch (error) { toast(error.message); }
+  } });
+}
+
+async function giveAlbum(view, ids) {
+  const put = inside => api('photos/album', { method: 'POST', body: JSON.stringify({ ids, album: view.key, inside }) });
+  await put(true);
+  await refill(view);
+  toast(phrase('addedTo', { n: grouped(ids.length), name: view.page.name }), { label: S.undo, run: async () => {
+    try { await put(false); await refill(view); } catch (error) { toast(error.message); }
+  } });
+}
+
+function daysLong(from, to) {
+  const a = dateOf(from), b = dateOf(to);
+  const month = date => part(date, { month: 'long' });
+  if (from === to) return `${part(a, { weekday: 'long' })} ${a.getUTCDate()} ${month(a)}`;
+  if (a.getUTCFullYear() !== b.getUTCFullYear()) return `${a.getUTCDate()} ${month(a)} ${a.getUTCFullYear()} – ${b.getUTCDate()} ${month(b)} ${b.getUTCFullYear()}`;
+  return month(a) === month(b) ? `${a.getUTCDate()}–${b.getUTCDate()} ${month(b)}` : `${a.getUTCDate()} ${month(a)} – ${b.getUTCDate()} ${month(b)}`;
+}
+
+const readingWhere = () => h('div', { class: 'trip-reading', role: 'status' }, ring(0.25), h('span', {}, S.readingWhere));
+
+async function untilRead(box, ask, answer, paint) {
+  paint(answer);
+  while (answer.looking && box.open) {
+    await new Promise(done => setTimeout(done, 1000));
+    if (!box.open) return;
+    try { answer = await ask(true); } catch (error) { box.querySelector('.said').textContent = error.message; return; }
+    if (box.open) paint(answer);
+  }
+}
+
+function addPhotosButton(view, chapter, day) {
+  const name = day ? dayHead(day.day) : chapter.name;
+  return h('button', { type: 'button', class: 'album-add-photos' + (day ? ' icon-only' : ''), title: day ? S.addPhotosEll : null, 'aria-label': phrase('addPhotosTo', { name }), onclick: () => addPhotosDialog(view, chapter, day) },
+    icon('plus'), !day && h('span', {}, S.addPhotosEll));
+}
+
+async function addPhotosDialog(view, chapter, day) {
+  const name = day ? dayHead(day.day) : chapter.name;
+  const query = new URLSearchParams([chapter && ['chapter', chapter.key], day && ['day', day.number]].filter(Boolean)).toString();
+  const ask = quiet => api(`albums/${encodeURIComponent(view.key)}/candidates?${query}`, { quiet });
+  let answer;
+  try { answer = await ask(false); } catch (error) { toast(error.message); return; }
+  const caption = day ? S.takenThatDay : chapter.place ? phrase('takenInOrDays', { place: chapter.place.name }) : chapter.days ? S.takenOnTheseDays : S.takenDuringTrip;
+  const ticked = new Set();
+  let photos = [], anchor = null;
+  const grid = h('div', { class: 'grid review', role: 'group', 'aria-label': caption });
+  const all = h('button', { type: 'button', class: 'add-photos-all', onclick: () => {
+    if (ticked.size === photos.length) ticked.clear(); else photos.forEach(photo => ticked.add(photo.id));
+    mark();
+  } }, S.selectAll);
+  const add = h('button', { class: 'primary', type: 'submit', title: S.addTip, disabled: true }, S.add);
+  const said = h('p', { class: 'body fault said' });
+  const tiles = () => [...grid.querySelectorAll('.tile')];
+  const mark = () => {
+    for (const one of tiles()) {
+      const on = ticked.has(Number(one.dataset.id));
+      one.classList.toggle('ticked', on);
+      one.setAttribute('aria-pressed', String(on));
+    }
+    add.disabled = !ticked.size;
+    add.textContent = ticked.size ? phrase('addN', { n: grouped(ticked.size) }) : S.add;
+    all.textContent = photos.length && ticked.size === photos.length ? S.selectNone : S.selectAll;
+  };
+  const tick = (event, id) => {
+    const order = photos.map(photo => photo.id);
+    const on = !ticked.has(id);
+    const run = event.shiftKey && anchor != null && order.includes(anchor)
+      ? order.slice(Math.min(order.indexOf(anchor), order.indexOf(id)), Math.max(order.indexOf(anchor), order.indexOf(id)) + 1) : [id];
+    run.forEach(one => on ? ticked.add(one) : ticked.delete(one));
+    anchor = id;
+    mark();
+  };
+  const print = (photo, at) => {
+    const image = h('img', { src: thumb(photo.id, 256), loading: 'lazy', decoding: 'async', alt: '', draggable: 'false' });
+    image.addEventListener('load', () => image.classList.add('in'));
+    return h('button', { type: 'button', class: 'tile', 'data-id': photo.id, 'aria-label': tileName(photo), 'aria-pressed': 'false', tabindex: at ? '-1' : '0',
+      onclick: event => tick(event, photo.id) }, image, h('span', { class: 'check', 'aria-hidden': 'true' }));
+  };
+
+  grid.addEventListener('keydown', event => {
+    const list = tiles(), at = list.indexOf(document.activeElement);
+    if (at < 0) return;
+    if (event.key === 'Enter') { event.preventDefault(); form.requestSubmit(); return; }
+    const across = Math.max(1, list.filter(one => one.offsetTop === list[0].offsetTop).length);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + across, ArrowUp: at - across, Home: 0, End: list.length - 1 }[event.key];
+    if (to == null || !list[to]) return;
+    event.preventDefault();
+    list[at].tabIndex = -1;
+    list[to].tabIndex = 0;
+    list[to].focus();
+  });
+  const paint = found => {
+    photos = found.photos;
+    said.textContent = '';
+    all.hidden = found.looking || !photos.length;
+    if (found.looking) grid.replaceChildren(readingWhere());
+    else if (!photos.length) grid.replaceChildren(empty(S.nothingElse, S.nothingElseText, false, 'images'));
+    else grid.replaceChildren(...photos.map(print));
+    grid.classList.toggle('bare', found.looking || !photos.length);
+    mark();
+  };
+  const form = h('form', { onsubmit: async event => {
+    event.preventDefault();
+    const ids = photos.map(photo => photo.id).filter(id => ticked.has(id));
+    if (!ids.length) return;
+    add.disabled = true;
+    box.close();
+    try { await (chapter ? giveChapter(view, chapter, ids) : giveAlbum(view, ids)); } catch (error) { toast(error.message); }
+  } },
+  h('h2', {}, phrase('addPhotosTo', { name })),
+  h('div', { class: 'add-photos-head' }, h('span', { class: 'caption' }, caption), all),
+  grid, said,
+  h('div', { class: 'buttons' }, h('button', { class: 'chip', type: 'button', onclick: () => box.close() }, S.cancel), add));
+  const box = h('dialog', { class: 'ask review add-photos', 'aria-label': phrase('addPhotosTo', { name }), onclose: () => box.remove() }, form);
+  document.body.append(box);
+  box.showModal();
+  untilRead(box, ask, answer, paint);
+}
+
+const DRAGGED = 'application/x-numa-photos';
+const MOVED = 'application/x-numa-chapter';
+const pointerDrags = () => !matchMedia('(pointer: coarse)').matches;
+function draggableTiles(rows) {
+  if (!albumNow?.page?.may_change || !pointerDrags()) return;
+  rows.querySelectorAll('.tile[data-id]').forEach(one => { one.draggable = true; });
+}
+function dropsOn(view) {
+  const body = view.body;
+  const over = event => event.dataTransfer?.types.includes(DRAGGED) && event.target.closest?.('[data-drop]');
+  const clear = () => body.querySelectorAll('.album-drop').forEach(one => one.classList.remove('album-drop'));
+  body.addEventListener('dragstart', event => {
+    const one = event.target.closest?.('.tile[data-id], .album-prints img[data-id]');
+    const head = !one && event.target.closest?.('[data-move]');
+    if (head) {
+      if (!view.page?.may_change || !pointerDrags()) return event.preventDefault();
+      event.dataTransfer.setData(MOVED, head.dataset.move);
+      event.dataTransfer.effectAllowed = 'move';
+      return;
+    }
+    if (!one) return;
+    if (!view.page?.may_change || !pointerDrags()) return event.preventDefault();
+    const id = Number(one.dataset.id);
+    const ids = one.classList.contains('tile') && picked.ids.has(id) ? [...picked.ids] : [id];
+    event.dataTransfer.setData(DRAGGED, JSON.stringify(ids));
+    event.dataTransfer.effectAllowed = 'copyMove';
+  });
+
+  const ring = target => { if (!target?.classList.contains('album-drop')) { clear(); target?.classList.add('album-drop'); } };
+  body.addEventListener('dragenter', event => { if (event.dataTransfer?.types.includes(DRAGGED)) ring(over(event)); });
+  body.addEventListener('dragover', event => {
+    const target = over(event);
+    if (!target) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    ring(target);
+  });
+  body.addEventListener('dragleave', event => { if (event.relatedTarget && !body.contains(event.relatedTarget)) clear(); });
+  body.addEventListener('dragend', () => { clear(); unline(); });
+
+  const unline = () => body.querySelectorAll('.album-drop-before, .album-drop-after').forEach(one => one.classList.remove('album-drop-before', 'album-drop-after'));
+  const slot = event => {
+    if (!event.dataTransfer?.types.includes(MOVED)) return null;
+    const target = event.target.closest?.('.album-stop[data-move], .album-row[data-move]') || event.target.closest?.('.album-chapter[data-chapter]');
+    if (!target) return null;
+    const box = target.getBoundingClientRect();
+    return { target, key: target.dataset.move || target.dataset.chapter, after: event.clientY > box.top + box.height / 2 };
+  };
+  body.addEventListener('dragover', event => {
+    const at = slot(event);
+    if (!at) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const name = at.after ? 'album-drop-after' : 'album-drop-before';
+    if (!at.target.classList.contains(name)) { unline(); at.target.classList.add(name); }
+  });
+  body.addEventListener('drop', event => {
+    const at = slot(event);
+    if (!at) return;
+    event.preventDefault();
+    unline();
+    const keys = view.page.chapters.map(one => one.key);
+    const from = keys.indexOf(event.dataTransfer.getData(MOVED));
+    const place = keys.indexOf(at.key) + (at.after ? 1 : 0);
+    if (from < 0 || place < 0) return;
+    moveChapter(view, view.page.chapters[from], place > from ? place - 1 : place);
+  });
+  body.addEventListener('drop', async event => {
+    const target = over(event);
+    if (!target) return;
+    event.preventDefault();
+    clear();
+    const chapter = view.page.chapters.find(one => one.key === target.dataset.drop);
+    let ids;
+    try { ids = JSON.parse(event.dataTransfer.getData(DRAGGED)); } catch (_) { return; }
+    if (chapter && ids?.length) try { await giveChapter(view, chapter, ids); } catch (error) { toast(error.message); }
+  });
+}
+
+async function makeTripDialog(from) {
+  const before = location.hash;
+  const ask = quiet => api('trips/proposal', { method: 'POST', body: JSON.stringify(from), quiet });
+  let answer;
+  try { answer = await ask(false); } catch (error) { toast(error.message); return; }
+  const name = h('input', { type: 'text', name: 'name', value: answer.name, required: true, maxlength: 80, autocomplete: 'off', autocapitalize: 'words', placeholder: S.tripNameLabel });
+  let typed = false;
+  name.addEventListener('input', () => { typed = true; });
+  const facts = h('p', { class: 'caption trip-facts' });
+  const why = h('p', { class: 'body', hidden: true }, S.noLocationText);
+  const list = h('ol', { class: 'trip-chapters' });
+  const said = h('p', { class: 'body fault said' });
+  const make = h('button', { class: 'primary', type: 'submit', title: S.makeTripTip, disabled: true }, S.makeTripBtn);
+  let fields = [];
+  const factsOf = proposal => {
+    const places = proposal.chapters.filter(chapter => chapter.place).length;
+
+    const days = proposal.chapters.length ? Math.max(...proposal.chapters.map(chapter => chapter.days[1])) - Math.min(...proposal.chapters.map(chapter => chapter.days[0])) + 1 : 0;
+    return [places && (places === 1 ? S.onePlace : phrase('nPlaces', { n: grouped(places) })), days === 1 ? S.tripDay : phrase('tripDays', { n: grouped(days) }), counted(proposal.count)].filter(Boolean).join(' · ');
+  };
+  const row = (chapter, at) => {
+    const field = h('input', { type: 'text', value: chapter.name, placeholder: S.chapterName, maxlength: 80, autocomplete: 'off', autocapitalize: 'words', 'aria-label': phrase('chapterNameN', { n: at + 1 }) });
+    fields.push(field);
+    return h('li', { class: 'trip-chapter' },
+      h('span', { class: 'album-mark', 'aria-hidden': 'true' }, String(at + 1)),
+      h('div', { class: 'trip-chapter-words' }, field,
+        h('span', { class: 'caption' }, `${daysLong(chapter.days[0], chapter.days[1])} · ${counted(chapter.count)}`),
+        chapter.shown.length > 0 && h('div', { class: 'trip-prints' }, chapter.shown.slice(0, 6).map(photo => h('img', { src: thumb(photo.id, 256), loading: 'lazy', decoding: 'async', alt: '', draggable: 'false', onerror: event => event.currentTarget.remove() })))));
+  };
+  const paint = proposal => {
+    answer = proposal;
+    if (!typed) name.value = proposal.name;
+    said.textContent = '';
+    facts.hidden = why.hidden = proposal.looking;
+    make.disabled = proposal.looking;
+    if (proposal.looking) return list.replaceChildren(readingWhere());
+    facts.textContent = factsOf(proposal);
+    why.hidden = proposal.placed;
+    fields = [];
+    list.replaceChildren(...proposal.chapters.map(row));
+  };
+  const form = h('form', { onsubmit: async event => {
+    event.preventDefault();
+    if (answer.looking) return;
+    make.disabled = true;
+    let album;
+    try {
+      ({ album } = await api('trips', { method: 'POST', body: JSON.stringify({ ...from, name: name.value.trim(), names: fields.map(field => field.value.trim()) }) }));
+    } catch (error) { said.textContent = error.message; make.disabled = false; return; }
+    box.close();
+    unpick();
+    navLists.album = null;
+    go('/', { album });
+    toast(S.tripMade, { label: S.undo, ms: 10000, run: async () => {
+      try {
+        await api('albums/' + encodeURIComponent(album), { method: 'DELETE' });
+        navLists.album = null;
+        gridAlbums.delete(album);
+        if (location.hash === before) render(); else location.hash = before;
+        toast(S.tripRemoved);
+      } catch (error) { toast(error.message); }
+    } });
+  } },
+  h('h2', {}, S.makeTrip),
+  h('label', { class: 'trip-name' }, h('span', { class: 'section-label' }, S.tripNameLabel), name), facts, why,
+  h('div', { class: 'section-label' }, S.chaptersHead),
+  list, said,
+  h('div', { class: 'buttons' }, h('button', { class: 'chip', type: 'button', onclick: () => box.close() }, S.cancel), make));
+  const box = h('dialog', { class: 'ask trip-make', 'aria-label': S.makeTrip, onclose: () => box.remove() }, form);
+  document.body.append(box);
+  box.showModal();
+  untilRead(box, ask, answer, paint);
 }
 
 const tripMap = (view, page) => {

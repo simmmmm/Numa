@@ -11,17 +11,25 @@ pub(super) fn rate_open_photo(state: &App, action: Action) {
         return;
     };
 
+    if let Action::Label(_) = action {
+        apply_to_ids(state, &[id], action);
+        show_label(state, state.grid.cards.borrow().get(&id).map_or(Label::None, |photo| photo.label));
+        return;
+    }
+
     let known = state.grid.cards.borrow().get(&id).map(|photo| (photo.rating, photo.flag));
     let (rating, flag) = match (action, known) {
         (Action::Rate(rating), Some((_, flag))) => (rating, flag),
         (Action::Flag(flag), Some((rating, _))) => (rating, flag),
         (Action::Rate(rating), None) => (rating, Flag::None),
         (Action::Flag(flag), None) => (0, flag),
+        (Action::Label(_), _) => return,
     };
 
     let saved = match action {
         Action::Rate(rating) => state.catalog.set_rating(id, rating),
         Action::Flag(flag) => state.catalog.set_flag(id, flag),
+        Action::Label(_) => return,
     };
     if let Err(err) = saved {
         state.toast(&format!("Could not save: {err}"));
@@ -101,14 +109,55 @@ pub(super) fn build_bar_rating(state: &App) -> gtk::Box {
     }
     state.editor_page.pick.set_margin_start(6);
     state.editor_page.pick.add_css_class("flag-pick");
+    row.append(&label_dots(state, |state, label| rate_from_bar(state, Action::Label(label))));
     row
 }
 
+pub(super) fn label_dots(state: &App, press: fn(&App, Label)) -> gtk::Box {
+    let dots = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dots.set_widget_name("label-dots");
+    dots.set_margin_start(4);
+    dots.update_property(&[gtk::accessible::Property::Label("Colour Label")]);
+    for label in Label::ALL {
+        let dot = gtk::Button::from_icon_name("media-record-symbolic");
+        dot.add_css_class("flat");
+        dot.add_css_class("label-dot");
+        dot.add_css_class(&format!("label-{}", label.name()));
+        dot.set_tooltip_text(Some(&format!("{} ({})", label.word(), label.key().unwrap_or_default())));
+        dot.connect_clicked(glib::clone!(
+            #[strong] state,
+            move |_| press(&state, label)
+        ));
+        dots.append(&dot);
+    }
+    dots
+}
+
+pub(super) fn paint_label_dots(row: &gtk::Widget, label: Label) {
+    let mut child = row.first_child();
+    while let Some(widget) = child {
+        if widget.widget_name() == "label-dots" {
+            let mut dot = widget.first_child();
+            for each in Label::ALL {
+                let Some(current) = dot else { break };
+                mark(&current, "labelled", each == label);
+                dot = current.next_sibling();
+            }
+        }
+        child = widget.next_sibling();
+    }
+}
+
+pub(super) fn show_label(state: &App, label: Label) {
+    paint_label_dots(state.editor_page.rating.upcast_ref(), label);
+}
+
 fn rate_from_bar(state: &App, action: Action) {
-    let now = audit::open_id(state).and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| (photo.rating, photo.flag)));
+    let now = audit::open_id(state).and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| (photo.rating, photo.flag, photo.label)));
     let action = match (action, now) {
-        (Action::Rate(value), Some((rating, _))) if rating == value => Action::Rate(0),
-        (Action::Flag(flag), Some((_, now))) if now == flag => Action::Flag(Flag::None),
+        (Action::Rate(value), Some((rating, _, _))) if rating == value => Action::Rate(0),
+        (Action::Flag(flag), Some((_, now, _))) if now == flag => Action::Flag(Flag::None),
+        (Action::Label(label), Some((_, _, now))) => Action::Label(now.toggled(label)),
         _ => action,
     };
     rate_open_photo(state, action);
@@ -287,6 +336,8 @@ fn editor_key(
             Some(digit @ '0'..='5') => {
                 Some(Action::Rate(digit as u8 - b'0'))
             }
+
+            Some(digit @ '6'..='9') => Label::from_key(digit as u8 - b'0').map(Action::Label),
             Some('p' | 'P') => Some(Action::Flag(Flag::Picked)),
             Some('x' | 'X') => Some(Action::Flag(Flag::Rejected)),
             Some('u' | 'U') => Some(Action::Flag(Flag::None)),
@@ -394,6 +445,12 @@ fn library_key(
 
     let action = match key.to_unicode() {
         Some(digit @ '0'..='5') => Action::Rate(digit as u8 - b'0'),
+        Some(digit @ '6'..='9') if !modifiers.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) => {
+            match Label::from_key(digit as u8 - b'0') {
+                Some(label) => Action::Label(label),
+                None => return glib::Propagation::Proceed,
+            }
+        }
         Some('p' | 'P') => Action::Flag(Flag::Picked),
         Some('x' | 'X') => Action::Flag(Flag::Rejected),
         Some('u' | 'U') => Action::Flag(Flag::None),
@@ -409,6 +466,8 @@ fn library_key(
 pub(super) enum Action {
     Rate(u8),
     Flag(Flag),
+
+    Label(Label),
 }
 
 pub(super) fn apply_to_selection(state: &App, action: Action) {
@@ -421,8 +480,13 @@ pub(super) fn apply_to_selection(state: &App, action: Action) {
 }
 
 pub(super) fn toggled(state: &App, ids: &[i64], action: Action) -> Action {
-    let Action::Flag(flag) = action else { return action };
     let cards = state.grid.cards.borrow();
+
+    if let Action::Label(label) = action {
+        let all = !ids.is_empty() && ids.iter().all(|id| cards.get(id).is_some_and(|photo| photo.label == label));
+        return Action::Label(if all { Label::None } else { label });
+    }
+    let Action::Flag(flag) = action else { return action };
     let all = !ids.is_empty() && ids.iter().all(|id| cards.get(id).is_some_and(|photo| photo.flag == flag));
     Action::Flag(if all { Flag::None } else { flag })
 }
@@ -431,6 +495,7 @@ pub(super) fn apply_to_ids(state: &App, ids: &[i64], action: Action) {
     let result = match action {
         Action::Rate(rating) => state.catalog.set_ratings(ids, rating),
         Action::Flag(flag) => state.catalog.set_flags(ids, flag),
+        Action::Label(label) => state.catalog.set_labels(ids, label),
     };
     if let Err(err) = result {
         state.toast(&format!("Could not save: {err}"));
@@ -440,7 +505,7 @@ pub(super) fn apply_to_ids(state: &App, ids: &[i64], action: Action) {
     note_mark(state, ids, action);
     if state.loupe.at.get().is_some() {
         let cards = state.grid.cards.borrow();
-        let before = ids.iter().filter_map(|id| cards.get(id).map(|photo| (*id, photo.rating, photo.flag))).collect();
+        let before = ids.iter().filter_map(|id| cards.get(id).map(|photo| (*id, photo.rating, photo.flag, photo.label))).collect();
         state.loupe.undo.borrow_mut().push(before);
     }
 
@@ -451,6 +516,7 @@ pub(super) fn apply_to_ids(state: &App, ids: &[i64], action: Action) {
                 match action {
                     Action::Rate(rating) => photo.rating = rating,
                     Action::Flag(flag) => photo.flag = flag,
+                    Action::Label(label) => photo.label = label,
                 }
             }
         }
@@ -462,10 +528,12 @@ pub(super) fn apply_to_ids(state: &App, ids: &[i64], action: Action) {
     let narrowing = match action {
         Action::Rate(_) => filter.min_rating > 0,
         Action::Flag(_) => filter.flag.is_some(),
+        Action::Label(_) => filter.label.is_some(),
     };
     drop(filter);
 
-    if narrowing && state.loupe.at.get().is_some() {
+    let editing = state.stack.visible_child_name().as_deref() == Some("editor");
+    if narrowing && (state.loupe.at.get().is_some() || editing) {
         state.grid.stale.set(true);
     } else if narrowing {
         reload_grid(state);

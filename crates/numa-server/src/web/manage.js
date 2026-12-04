@@ -96,7 +96,7 @@ document.addEventListener('pointerdown', down => {
   addEventListener('pointerup', up);
 });
 
-document.addEventListener('dragstart', event => { if (event.target.closest?.('main .tile')) event.preventDefault(); });
+document.addEventListener('dragstart', event => { if (event.target.closest?.('main .tile') && !event.target.closest('.album-page')) event.preventDefault(); });
 
 const COPY_EDGES = [4096, 2048, 1080];
 let copyEdge = COPY_EDGES[0];
@@ -123,6 +123,17 @@ const copyItems = photo => COPY_EDGES.map(edge => h('button', { class: edge === 
     if (state.me) state.me.copy_edge = edge;
     api('me', { method: 'PUT', body: JSON.stringify({ copy_edge: edge }), quiet: true }).catch(() => {});
   } }, phrase('copyEdge', { edge })));
+
+const copyRow = photo => {
+  const sizes = h('button', { class: 'sizes', 'aria-haspopup': 'menu', 'aria-label': S.copySize, title: S.copySize, onclick: click => {
+    click.stopPropagation();
+    const at = click.currentTarget.getBoundingClientRect();
+    menuAt(at.right, at.top, copyItems(photo));
+  } }, '\u203A');
+  const words = h('button', { onclick: () => copyPhoto(photo, state.viewer?.copyButton),
+    onkeydown: event => { if (event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); sizes.click(); } } }, phrase('copyAt', { edge: copyEdge }));
+  return h('div', { class: 'copy-split' }, words, sizes);
+};
 
 async function copyPhoto(photo, button) {
   if (!photo || photo.video || copyPhoto.busy) return;
@@ -224,7 +235,7 @@ function chosenActions(ids, manage, own = {}) {
   };
   const refresh = () => { unpick(); state.libraries = null; refreshAround(ids); };
   const marks = body => send('photos/marks', body, () => {
-    for (const section of state.sections) section.photos?.filter(photo => ids.includes(photo.id)).forEach(photo => { if ('rating' in body) photo.rating = body.rating; });
+    for (const section of state.sections) section.photos?.filter(photo => ids.includes(photo.id)).forEach(photo => { if ('rating' in body) photo.rating = body.rating; if ('label' in body) photo.label = body.label; });
     remark(ids);
     toast(phrase('saidCount', { said: markSaid(body), photos: counted(n) }));
   });
@@ -263,18 +274,28 @@ function chosenActions(ids, manage, own = {}) {
   return {
     erase: manage ? erase : null,
     rate: stars => marks({ rating: stars }),
+    label: label => marks({ label }),
     flag,
     album: () => item(S.albumEll, () => albumDialog(ids)),
 
+    trip: () => item(S.makeTripFromEll, () => makeTripDialog({ ids })),
+
     downloads: () => downloadItems(own.edit !== false && `/api/v1/photos/zip?ids=${ids.join(',')}`, `/api/v1/photos/zip?ids=${ids.join(',')}&as=jpeg`).filter(Boolean),
-    marks: () => [
-      h('div', { class: 'section-label' }, S.starsLabel),
-      h('div', { class: 'star-row' }, [1, 2, 3, 4, 5].map(stars => h('button', { title: `${stars} (${stars})`, 'aria-label': starsOf(stars), onclick: () => marks({ rating: stars }) },
-        Array.from({ length: stars }, () => icon('star'))))),
-      item(S.noRating, () => marks({ rating: 0 }), '0'),
-      h('div', { class: 'section-label' }, S.flagLabel),
-      Object.entries(FLAGS).map(([which, label]) => item(label, () => flag(which), { pick: 'P', reject: 'X', none: 'U' }[which])),
-    ],
+
+    marks: () => {
+      const listed = new Map(state.sections.flatMap(section => section.photos || []).map(photo => [photo.id, photo]));
+      const all = key => { const values = new Set(ids.map(id => listed.get(id)?.[key])); return values.size === 1 ? [...values][0] : undefined; };
+      const [rating, flagged, label] = [all('rating') || 0, all('flag'), all('label')];
+      const mark = (on, child, props) => h('button', { ...props, class: [props.class, on && 'set'].filter(Boolean).join(' ') || null, 'aria-pressed': String(on) }, child);
+      return [
+        h('div', { class: 'mark-row', role: 'group', 'aria-label': S.starsLabel }, [1, 2, 3, 4, 5].map(stars =>
+          mark(stars <= rating, icon('star'), { title: `${starsOf(stars)} (${stars})`, onclick: () => marks({ rating: stars === rating ? 0 : stars }) }))),
+        h('div', { class: 'mark-row', role: 'group', 'aria-label': S.flagLabel }, [['pick', 'flag', 'P'], ['reject', 'close', 'X'], ['none', 'minus', 'U']].map(([which, symbol, key]) =>
+          mark(which !== 'none' && flagged === which, icon(symbol), { class: which, title: `${which === 'none' ? S.clearFlag : FLAGS[which]} (${key})`, onclick: () => flag(which) }))),
+        h('div', { class: 'mark-row', role: 'group', 'aria-label': S.colourLabel }, LABELS.map((each, at) =>
+          mark(label === each, labelDot(each), { title: `${S.labels[each]} (${at + 6})`, onclick: () => marks({ label: label === each ? 'none' : each }) }))),
+      ];
+    },
     more: () => [
       item(S.takenBy, () => byDialog(ids)),
       item(S.shareProofsEll, () => shareDialog({ ids })),
@@ -338,7 +359,7 @@ async function selectionBar() {
 
   bar.append(h('div', { class: 'lead' }, close, h('span', { class: 'count' }, phrase('chosenN', { n: grouped(n) })), everything),
     h('div', { class: 'acts' },
-      h('button', { class: 'chip', onclick: () => albumDialog(ids) }, S.albumEll),
+      h('button', { class: 'chip', 'aria-haspopup': 'menu', onclick: event => { event.stopPropagation(); menuOver(event.currentTarget, [actions.album(), h('div', { class: 'rule' }), actions.trip()]); } }, S.album),
       round('star', S.starsAndFlag, actions.marks),
       round('download', S.downloadTip, actions.downloads),
       round('more', S.more, actions.more)));
@@ -356,11 +377,12 @@ async function chosenMenu(event, tile, id) {
   const actions = chosenActions(ids, await mayManage(ids));
   menuAt(event.clientX, event.clientY, [
     ids.length === 1 ? h('button', { onclick: () => { unpick(); tile.click(); } }, S.open) : h('div', { class: 'section-label' }, phrase('chosenN', { n: grouped(ids.length) })),
-    actions.album(),
+    actions.album(), actions.trip(),
 
-    ids.length === 1 && photoOf(id) && !photoOf(id).video && [h('div', { class: 'rule' }), h('div', { class: 'section-label' }, S.copy), copyItems(photoOf(id))],
-    h('div', { class: 'rule' }), h('div', { class: 'section-label' }, S.download), ...actions.downloads(),
     h('div', { class: 'rule' }), actions.marks(),
+
+    ids.length === 1 && photoOf(id) && !photoOf(id).video && [h('div', { class: 'rule' }), copyRow(photoOf(id))],
+    h('div', { class: 'rule' }), h('div', { class: 'section-label' }, S.download), ...actions.downloads(),
     h('div', { class: 'rule' }), actions.more(),
   ]);
 }
@@ -395,12 +417,12 @@ document.addEventListener('keydown', event => {
   else if (picked.ids.size && !event.ctrlKey && !event.metaKey && !event.altKey) {
     const key = event.key.toLowerCase();
     const flag = { p: 'pick', x: 'reject', u: 'none' }[key];
-    if (!flag && !/^[0-5]$/.test(key)) return;
+    if (!flag && !/^[0-9]$/.test(key)) return;
     event.preventDefault();
     const ids = [...picked.ids];
     mayManage(ids).then(manage => {
       const actions = chosenActions(ids, manage);
-      if (flag) actions.flag(flag); else actions.rate(Number(key));
+      if (flag) actions.flag(flag); else if (key >= '6') actions.label(LABELS[Number(key) - 6]); else actions.rate(Number(key));
     });
   }
 });
@@ -412,7 +434,7 @@ function toast(text, action) {
   const el = h('div', { class: 'toast' }, h('span', {}, text),
     action && h('button', { class: 'undo', onclick: () => { toasts.replaceChildren(); action.run(); } }, action.label));
   toasts.replaceChildren(el);
-  toasts.timer = setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 160); }, Math.max(action ? 6000 : 2200, text.length * 70));
+  toasts.timer = setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 160); }, Math.max(action ? (action.ms || 6000) : 2200, text.length * 70));
 }
 
 const trashIds = () => api('trash', { quiet: true }).then(list => new Set(list.map(item => item.id)), () => null);
@@ -426,6 +448,7 @@ async function trashed(before) {
 
 const markSaid = change => 'rating' in change
   ? (change.rating ? phrase('rated', { stars: starsOf(change.rating) }) : S.ratingCleared)
+  : 'label' in change ? S.labelled[change.label]
   : { pick: S.picked, reject: S.rejected, none: S.flagCleared }[change.flag];
 
 function dialog(title, text, fields, button) {

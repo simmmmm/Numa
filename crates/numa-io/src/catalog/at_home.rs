@@ -19,6 +19,9 @@ pub struct AtHome {
     pub flag: Flag,
 
     pub caption: String,
+
+    pub label: super::Label,
+    pub info: super::Info,
 }
 
 pub(super) fn migrate(conn: &rusqlite::Connection) -> Result<(), String> {
@@ -130,6 +133,19 @@ impl Catalog {
                 tx.execute("INSERT INTO captions (photo_id, text, changed) VALUES (?1, ?2, CAST(strftime('%s', 'now') AS INTEGER))", params![local, caption])
                     .map_err(text)?;
             }
+            if photo.label != super::Label::None {
+                tx.execute("INSERT INTO labels (photo_id, label) VALUES (?1, ?2)", params![local, photo.label.to_i64()]).map_err(text)?;
+
+                tx.execute("UPDATE photos SET changed = NULL WHERE id = ?1", params![local]).map_err(text)?;
+            }
+            let info = photo.info.tidy();
+            if !info.is_empty() && info.refused().is_none() {
+                tx.execute(
+                    "INSERT INTO photo_info (photo_id, title, copyright, location, keywords, changed) VALUES (?1, ?2, ?3, ?4, ?5, CAST(strftime('%s', 'now') AS INTEGER))",
+                    params![local, info.title, info.copyright, info.location, info.keywords.join("\n")],
+                )
+                .map_err(text)?;
+            }
             crate::thumbs::stand_in(open.absolute(&photo.path), home_thumb(&open.root, &photo.id));
             added += 1;
         }
@@ -170,7 +186,7 @@ mod tests {
     use crate::catalog::Filter;
 
     fn at_home(path: &str, id: &str) -> AtHome {
-        AtHome { path: path.into(), id: id.into(), size: 3, mtime: 1_700_000_000, taken: Some(1_600_000_000), rating: 4, flag: Flag::Picked, caption: " From the ferry. ".into() }
+        AtHome { path: path.into(), id: id.into(), size: 3, mtime: 1_700_000_000, taken: Some(1_600_000_000), rating: 4, flag: Flag::Picked, caption: " From the ferry. ".into(), label: crate::catalog::Label::Blue, info: crate::catalog::Info { keywords: vec!["Boats".into()], ..crate::catalog::Info::default() } }
     }
 
     #[test]
@@ -190,6 +206,9 @@ mod tests {
         let away = photos.iter().find(|photo| photo.path.ends_with("away.RAF")).unwrap().clone();
         assert_eq!((away.rating, away.flag, away.taken), (4, Flag::Picked, Some(1_600_000_000)));
         assert_eq!(catalog.caption(away.id).unwrap().as_deref(), Some("From the ferry."), "its caption comes with its row");
+        assert_eq!(catalog.label(away.id).unwrap(), crate::catalog::Label::Blue, "and its label and keywords");
+        assert_eq!(catalog.info(away.id).unwrap().keywords, ["Boats"]);
+        assert!(!catalog.changed_times(library.id).unwrap().contains_key(&away.id), "as Home has them, not changed here");
         assert_eq!(catalog.at_home(library.id).unwrap(), HashMap::from([(away.id, ("7".to_string(), 3))]));
         catalog.set_rating(away.id, 2).unwrap();
 

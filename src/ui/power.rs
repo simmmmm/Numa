@@ -29,6 +29,10 @@ fn apply() {
     }
 }
 
+pub fn pass_note() -> Option<&'static str> {
+    numa::core::panel::pass_power_note(SAVER.load(Ordering::Relaxed), BATTERY.load(Ordering::Relaxed))
+}
+
 fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     std::thread::spawn(|| unsafe {

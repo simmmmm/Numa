@@ -13,11 +13,11 @@ use crate::RawImage;
 use crate::RawLoader;
 use crate::RawlerError;
 use crate::Result;
-use crate::alloc_image;
 use crate::alloc_image_plain;
 use crate::analyze::FormatDump;
 use crate::bits::BEu32;
 use crate::bits::Endian;
+use crate::cfa::CFALayout;
 use crate::decoders::raf::fuji_decompressor::decompress_fuji;
 use crate::decompressors::packed::*;
 use crate::exif::Exif;
@@ -27,22 +27,29 @@ use crate::formats::tiff::*;
 use crate::imgop::Dim2;
 use crate::imgop::Point;
 use crate::imgop::Rect;
-use crate::imgop::fuji_rotate::fuji_calc_dimension;
+use crate::imgop::stagger::Stagger;
 use crate::pixarray::PixU16;
 use crate::rawimage::BlackLevel;
 use crate::rawimage::CFAConfig;
+use crate::rawimage::DefaultCrop;
 use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawimage::WhiteLevel;
 use crate::rawsource::RawSource;
-use crate::tags::DngTag;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
 
 use super::Camera;
+use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
+use super::Orientation;
 use super::RawDecodeParams;
 use super::RawMetadata;
+use super::WellKnownIFD;
+use super::image_bytes;
+use super::makernotes;
+use super::tiff_ifd;
+use std::sync::Arc;
 
 mod dbp;
 mod fuji_decompressor;
@@ -54,8 +61,8 @@ pub struct RafDecoder<'a> {
   #[allow(unused)]
   rawloader: &'a RawLoader,
   ifd: IFD,
-  makernotes: IFD,
-  camera: Camera,
+  makernotes: Arc<IFD>,
+  camera: CameraLookup,
   camera_compressed: Option<Camera>,
 }
 
@@ -82,7 +89,7 @@ pub fn parse_raf_format(file: &RawSource, offset: u32) -> Result<IFD> {
   stream.seek(SeekFrom::Start(offset as u64))?;
   let num = stream.read_u32::<BigEndian>()?; // Directory entries in this IFD
   if num > 4000 {
-    return Err(format_args!("too many entries in IFD ({})", num).into());
+    return Err(decoder_error!("too many entries in IFD ({})", num));
   }
   for _ in 0..num {
     let tag = stream.read_u16::<BigEndian>()?;
@@ -161,7 +168,10 @@ fn parse_raf(file: &RawSource) -> Result<IFD> {
   let offset = stream.read_u32::<BigEndian>()?;
 
   // Main IFD
-  let mut main = IFD::new_root(stream, offset + 12)?;
+  let main_offset = offset
+    .checked_add(12)
+    .ok_or_else(|| decoder_error!("RAF: offset {} of the TIFF structure is out of range", offset))?;
+  let mut main = IFD::new_root(stream, main_offset)?;
 
   //main.dump::<TiffCommonTag>(10).iter().for_each(|line| eprintln!("MAIN: {}", line));
 
@@ -230,14 +240,7 @@ impl<'a> RafDecoder<'a> {
     };
      */
 
-    let camera = match rawloader.check_supported(&ifd) {
-      Ok(camera) => camera,
-      Err(err) => {
-        log::debug!("Camera not found, trying without mode: {:?}", err);
-        rawloader.check_supported(&ifd)?
-      }
-    };
-
+    let camera = rawloader.lookup_camera(&ifd)?;
     let camera_compressed = rawloader.check_supported_with_mode(&ifd, "compressed").ok();
 
     let makernotes = if let Some(exif) = ifd.find_first_ifd_with_tag(ExifTag::MakerNotes) {
@@ -245,11 +248,11 @@ impl<'a> RafDecoder<'a> {
     } else {
       None
     }
-    .ok_or("File has not makernotes")?;
+    .ok_or_else(|| RawlerError::decoder_failed("File has not makernotes"))?;
     //makernotes.dump::<RafMakernotes>(10).iter().for_each(|line| eprintln!("MKND: {}", line));
     Ok(RafDecoder {
       ifd,
-      makernotes,
+      makernotes: Arc::new(makernotes),
       rawloader,
       camera,
       camera_compressed,
@@ -259,7 +262,8 @@ impl<'a> RafDecoder<'a> {
 
 impl<'a> Decoder for RafDecoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
-    let raw = self.ifd.find_first_ifd_with_tag(FujiIFD::StripOffsets).ok_or("No StripOffsets found")?;
+    let base_camera = self.camera.supported()?;
+    let raw = self.get_raw_ifd()?;
     let (width, height) = if raw.has_entry(FujiIFD::RawImageFullWidth) {
       (
         fetch_tiff_tag!(raw, FujiIFD::RawImageFullWidth).force_usize(0),
@@ -271,7 +275,7 @@ impl<'a> Decoder for RafDecoder<'a> {
         .sub_ifds()
         .get(&RAF_TAG_VIRTUAL_RAF_DATA)
         .and_then(|ifds| ifds.get(0))
-        .ok_or("No RAF data IFD found")?;
+        .ok_or_else(|| RawlerError::decoder_failed("No RAF data IFD found"))?;
       let sizes = fetch_tiff_tag!(raf, TiffCommonTag::ImageWidth);
       (sizes.force_usize(1), sizes.force_usize(0))
     };
@@ -280,6 +284,11 @@ impl<'a> Decoder for RafDecoder<'a> {
       Some(val) => val.force_u32(0) as usize,
       None => 16,
     };
+    // The decoders and the white levels below support these bits per sample
+    if !matches!(bps, 12 | 14 | 16) {
+      return Err(RawlerError::unsupported(base_camera, format!("RAF: Don't know how to decode bps {}", bps)));
+    }
+    image_bytes("RAF", width, height, 16)?;
 
     // Rotation is only used for SuperCCD sensors, so we handle X-Trans CFA only here.
     // Some cameras like X-T20 uses different CFA when compression is enabled, so we
@@ -291,7 +300,7 @@ impl<'a> Decoder for RafDecoder<'a> {
       );
       cfa
     } else {
-      self.camera.cfa.clone()
+      base_camera.cfa.clone()
     };
 
     // Strip offset is relative to IFD base
@@ -306,21 +315,23 @@ impl<'a> Decoder for RafDecoder<'a> {
 
     log::debug!("BPS: {}, width: {}, height: {}, offset: {}", bps, width, height, offset);
 
-    let mut camera = self.camera.clone();
+    let mut camera = base_camera.clone();
 
-    let image = if self.camera.find_hint("double_width") {
+    let image = if base_camera.find_hint("double_width") {
       // Some fuji SuperCCD cameras include a second raw image next to the first one
       // that is identical but darker to the first. The two combined can produce
       // a higher dynamic range image. Right now we're ignoring it.
-      decompress_16le_skiplines(&src, width, height, dummy)?
-    } else if self.camera.find_hint("jpeg32") {
+      decompress_16le_skiplines(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
+    } else if base_camera.find_hint("jpeg32") {
       match bps {
-        12 => decompress_12be_msb32(&src, width, height, dummy)?,
-        14 => decompress_14be_msb32(&src, width, height, dummy)?,
-        _ => return Err(RawlerError::unsupported(&self.camera, format!("RAF: Don't know how to decode bps {}", bps))),
+        12 => decompress_12be_msb32(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+        14 => decompress_14be_msb32(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+        _ => return Err(RawlerError::unsupported(base_camera, format!("RAF: Don't know how to decode bps {}", bps))),
       }
-    } else if self.camera.clean_model == "DBP for GX680" {
-      assert_eq!(bps, 16);
+    } else if base_camera.clean_model == "DBP for GX680" {
+      if bps != 16 {
+        return Err(RawlerError::unsupported(base_camera, format!("RAF: DBP data with {} bps", bps)));
+      }
       dbp::decode_dbp(&src, width, height, dummy)?
     } else if src.len() < bps * width * height / 8 {
       if !dummy {
@@ -334,17 +345,17 @@ impl<'a> Decoder for RafDecoder<'a> {
       }
     } else {
       match bps {
-        12 => decompress_12le(&src, width, height, dummy)?,
-        14 => decompress_14le_unpacked(&src, width, height, dummy)?,
+        12 => decompress_12le(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+        14 => decompress_14le_unpacked(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
         16 => {
           if self.ifd.endian == Endian::Little {
-            decompress_16le(&src, width, height, dummy)?
+            decompress_16le(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
           } else {
-            decompress_16be(&src, width, height, dummy)?
+            decompress_16be(&src, width, height, dummy).map_err(RawlerError::decoder_failed)?
           }
         }
         _ => {
-          return Err(RawlerError::unsupported(&self.camera, format!("RAF: Don't know how to decode bps {}", bps)));
+          return Err(RawlerError::unsupported(base_camera, format!("RAF: Don't know how to decode bps {}", bps)));
         }
       }
     };
@@ -352,64 +363,15 @@ impl<'a> Decoder for RafDecoder<'a> {
     let blacklevel = self.get_blacklevel(&corrected_cfa)?;
     log::debug!("RAF Blacklevels: {:?}", blacklevel);
 
-    // For now, we put the rotated data into DNG. Much better solution
-    // would be to support staggered layouts, but this is not used much
-    // and complicated to implement, because we need rectangular CFA patterns like 2x4.
-    // The code path for staggered data is already implemented here, but remains unused.
-    let rotate_for_dng = false;
     let cpp = 1;
-    if self.camera.find_hint("fuji_rotation") || self.camera.find_hint("fuji_rotation_alt") {
-      log::debug!("Apply Fuji image rotation");
-      let (rotated, fuji_rot_width) = if rotate_for_dng {
-        let pix = if self.camera.find_hint("fuji_rotation") {
-          fuji_raw_rotate(&image, dummy) // Only required for fuji_rotation
-        } else {
-          image
-        };
-        (pix, None)
-      } else {
-        let alt_layout = self.get_alt_layout();
-        let (pix, t) = self.rotate_image(image.pixels(), &self.camera, alt_layout, width, height, dummy)?;
-        (pix, Some(t))
-      };
-
-      camera.cfa = corrected_cfa;
-      let photometric = RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&camera));
-      let mut image = RawImage::new(
-        self.camera.clone(),
-        rotated,
-        cpp,
-        normalize_wb(self.get_wb()?),
-        photometric,
-        blacklevel,
-        None,
-        dummy,
-      );
-      image.fuji_rotation_width = fuji_rot_width;
-
-      if rotate_for_dng {
-        image.add_dng_tag(TiffCommonTag::CFARepeatPatternDim, [2, 4]);
-        image.add_dng_tag(DngTag::CFALayout, 2_u16);
-        image.add_dng_tag(TiffCommonTag::CFAPattern, &[0_u8, 1, 2, 1, 2, 1, 0, 1][..]);
-
-        todo!();
-        //image.add_dng_tag(DngTag::BlackLevel, image.blacklevel[0]);
-        //image.add_dng_tag(DngTag::BlackLevelRepeatDim, [1_u16, 1_u16]);
-      }
-
-      // Reset crops because we have rotated the data.
-      let rotated_dim = fuji_calc_dimension(image.width, fuji_rot_width.expect("fuji_rot_width must be Some when not rotating for DNG"));
-      log::debug!("Image dimension after final rotation: {:?}", rotated_dim);
-      //image.active_area = camera.active_area.map(|area| Rect::new_with_borders(rotated_dim, &area));
-      image.crop_area = camera.crop_area.map(|area| Rect::new_with_borders(rotated_dim, &area));
-      image.active_area = None;
-      Ok(image)
+    if base_camera.find_hint("fuji_rotation") || base_camera.find_hint("fuji_rotation_alt") {
+      self.staggered_image(image, base_camera, &corrected_cfa, blacklevel, dummy)
     } else {
       //ok_image(self.camera.clone(), width, height, cpp, self.get_wb()?, image.into_inner())
 
       //let mut camera = self.camera.clone();
       camera.cfa = corrected_cfa;
-      let whitelevel = if self.camera.whitelevel.is_none() {
+      let whitelevel = if base_camera.whitelevel.is_none() {
         match bps {
           12 | 14 | 16 => {
             let max_value: u32 = (1_u32 << bps) - 1;
@@ -422,6 +384,7 @@ impl<'a> Decoder for RafDecoder<'a> {
       };
       let photometric = RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&camera));
       let mut image = RawImage::new(camera, image, cpp, normalize_wb(self.get_wb()?), photometric, blacklevel, whitelevel, dummy);
+      image.orientation = Orientation::from_tiff(&self.ifd);
 
       // Overwrite crop if available in metadata
       if let Some(crop) = self.get_crop()? {
@@ -439,12 +402,21 @@ impl<'a> Decoder for RafDecoder<'a> {
     }
   }
 
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
+  }
+
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
     // Fuji RAF has all EXIF tags we need and there is no LensID or something
     // we can lookup. So this is an exception, we just pass the information.
     // The lens tags are parsed by Exif::new() from the EXIF IFD.
-    let exif = Exif::new(&self.ifd)?;
-    let mdata = RawMetadata::new(&self.camera, exif);
+    let mut exif = Exif::new(&self.ifd)?;
+    let camera = self.camera.metadata();
+    if camera.find_hint("fuji_rotate_90cw") {
+      // Writers use the orientation of the raw image, which includes the turn
+      exif.orientation = self.orientation(camera).map(|orientation| orientation.to_u16());
+    }
+    let mdata = RawMetadata::new(camera, exif);
     Ok(mdata)
   }
 
@@ -469,13 +441,27 @@ impl<'a> Decoder for RafDecoder<'a> {
       return Ok(None);
     }
     let jpeg_buf = self.read_embedded_jpeg(file)?;
-    let img = image::load_from_memory_with_format(jpeg_buf, image::ImageFormat::Jpeg)
-      .map_err(|err| RawlerError::DecoderFailed(format!("Failed to read JPEG: {:?}", err)))?;
+    let img = image::load_from_memory_with_format(jpeg_buf, image::ImageFormat::Jpeg).map_err(|err| decoder_error!("Failed to read JPEG: {:?}", err))?;
     Ok(Some(img))
   }
 
   fn format_dump(&self) -> FormatDump {
     todo!()
+  }
+
+  fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
+    Ok(match wk_ifd {
+      WellKnownIFD::Root | WellKnownIFD::Exif | WellKnownIFD::ExifGps => tiff_ifd(&self.ifd, wk_ifd),
+      WellKnownIFD::Raw => Some(Arc::new(self.get_raw_ifd()?.clone())),
+      WellKnownIFD::Makernote => Some(self.makernotes.clone()),
+      WellKnownIFD::VirtualMakernotes => makernotes::from_exif(
+        self.format_hint(),
+        self.ifd.find_first_ifd_with_tag(ExifTag::MakerNotes),
+        Some(&self.makernotes),
+      )
+      .map(Arc::new),
+      _ => None,
+    })
   }
 
   fn format_hint(&self) -> FormatHint {
@@ -484,8 +470,27 @@ impl<'a> Decoder for RafDecoder<'a> {
 }
 
 impl<'a> RafDecoder<'a> {
+  /// Orientation of the raw image. Cameras with `fuji_rotate_90cw` store the
+  /// image turned by 90°, the EXIF orientation applies after the turn.
+  fn orientation(&self, camera: &Camera) -> Option<Orientation> {
+    let orientation = Orientation::from_tiff(&self.ifd);
+    if camera.find_hint("fuji_rotate_90cw") {
+      Some(Orientation::Rotate90.then(orientation.unwrap_or(Orientation::Normal)))
+    } else {
+      orientation
+    }
+  }
+
+  /// The IFD with the raw image data
+  fn get_raw_ifd(&self) -> Result<&IFD> {
+    self
+      .ifd
+      .find_first_ifd_with_tag(FujiIFD::StripOffsets)
+      .ok_or_else(|| RawlerError::decoder_failed("No StripOffsets found"))
+  }
+
   fn get_wb(&self) -> Result<[f32; 4]> {
-    let raw = self.ifd.find_first_ifd_with_tag(FujiIFD::StripOffsets).ok_or("No StripOffsets found")?;
+    let raw = self.get_raw_ifd()?;
     match raw.get_entry(FujiIFD::WB_GRBLevels) {
       Some(levels) => Ok([levels.force_f32(1), levels.force_f32(0), levels.force_f32(0), levels.force_f32(2)]),
       None => {
@@ -494,7 +499,7 @@ impl<'a> RafDecoder<'a> {
           .sub_ifds()
           .get(&RAF_TAG_VIRTUAL_RAF_DATA)
           .and_then(|ifds| ifds.get(0))
-          .ok_or("No RAF data IFD found")?;
+          .ok_or_else(|| RawlerError::decoder_failed("No RAF data IFD found"))?;
         let levels = fetch_tiff_tag!(raf, TiffCommonTag::RafOldWB);
         Ok([levels.force_f32(1), levels.force_f32(0), levels.force_f32(0), levels.force_f32(3)])
       }
@@ -505,6 +510,16 @@ impl<'a> RafDecoder<'a> {
     if let Some(fuji) = self.ifd.get_sub_ifd(FujiIFD::FujiIFD) {
       if let Some(Entry { value: Value::Long(black), .. }) = fuji.get_entry_recursive(FujiIFD::BlackLevel) {
         let levels: Vec<u16> = black.iter().copied().map(|v| v as u16).collect();
+        // There is one level for each position of the CFA
+        if levels.len() != cfa.width * cfa.height {
+          log::warn!(
+            "RAF: {} black levels don't match the CFA of {}x{} pixels, ignoring them",
+            levels.len(),
+            cfa.width,
+            cfa.height
+          );
+          return Ok(None);
+        }
         return Ok(Some(BlackLevel::new(&levels, cfa.width, cfa.height, 1)));
       } else {
         log::debug!("Unable to find black level data");
@@ -550,19 +565,91 @@ impl<'a> RafDecoder<'a> {
                 0 => 'R',
                 1 => 'G',
                 2 => 'B',
-                _ => 'X', // Unknown, let CFA::new() fail...
+                _ => 'X', // Unknown, CFA::try_new() fails
               })
               .collect();
-            Some(CFA::new(&patname))
+            let cfa = CFA::try_new(&patname);
+            if cfa.is_none() {
+              log::warn!("RAF: invalid XTransLayout \"{}\", using the CFA of the camera definition", patname);
+            }
+            cfa
           }
           _ => {
-            return Err("Invalid XTransLayout data type".into());
+            return Err(RawlerError::decoder_failed("Invalid XTransLayout data type"));
           }
         }
       } else {
         None
       },
     )
+  }
+
+  /// Raw image of the staggered CFA data of a Super CCD sensor
+  ///
+  /// Every second row (`fuji_rotation`) or column (`fuji_rotation_alt`) of
+  /// photosites is offset by half a photosite, CFALayout 4 or 2. The camera
+  /// definition has the CFA pattern of the grid rotated by 45° and the crop of
+  /// the image that the rotation back gave before the stage 3 grid was used,
+  /// both are converted to the staggered layout. Like the DefaultScale of DNG,
+  /// the scale of the camera refers to the staggered pixels, the rows or
+  /// columns doubled by the stage 3 grid are part of it. The image of cameras with
+  /// `fuji_rotate_90cw` is turned by 90° clockwise, which becomes part of the
+  /// orientation.
+  fn staggered_image(&self, image: PixU16, base_camera: &Camera, rotated_cfa: &CFA, blacklevel: Option<BlackLevel>, dummy: bool) -> Result<RawImage> {
+    let alt = base_camera.find_hint("fuji_rotation_alt");
+    if self.get_alt_layout() != alt {
+      log::warn!("RAF: the layout of the file differs from the camera definition, using the camera definition");
+    }
+    let dim = Dim2::new(image.width, image.height);
+    let area = match base_camera.active_area {
+      Some(borders) => Rect::new_with_borders(dim, &borders),
+      None => Some(Rect::new(Point::zero(), dim)),
+    }
+    .filter(|area| area.d.w >= 2 && area.d.h >= 2)
+    .ok_or_else(|| {
+      decoder_error!(
+        "RAF: image of {}x{} pixels is too small for the active area {:?}",
+        dim.w,
+        dim.h,
+        base_camera.active_area
+      )
+    })?;
+    // The layout of the area, CFAConfig has it relative to the top-left sample
+    let area_layout = if alt { CFALayout::StaggeredA } else { CFALayout::StaggeredC };
+    let layout = area_layout.shift(area.p.x, area.p.y);
+    let stagger = Stagger::new(layout, area)?.ok_or_else(|| decoder_error!("RAF: Super CCD layout is not staggered"))?;
+    let at = |row, col| rotated_cfa.color_at(row, col) as u8;
+    let (colors, width, height) = stagger.staggered_pattern([[at(0, 0), at(0, 1)], [at(1, 0), at(1, 1)]]);
+    let to_sample_origin = ((width - area.p.x % width) % width, (height - area.p.y % height) % height);
+    let cfa = CFA::from_colors(&colors, width, height)
+      .ok_or_else(|| decoder_error!("RAF: CFA pattern {} gives no staggered pattern", rotated_cfa))?
+      .shift(to_sample_origin.0, to_sample_origin.1);
+    // Black levels are given for the positions of the rotated CFA
+    let blacklevel = blacklevel.map(|black| {
+      if black.width == 2 && black.height == 2 && black.cpp == 1 {
+        let level = |row: usize, col: usize| black.levels[row * 2 + col];
+        let (levels, width, height) = stagger.staggered_pattern([[level(0, 0), level(0, 1)], [level(1, 0), level(1, 1)]]);
+        BlackLevel::new(&levels, width, height, 1).shift_pattern(to_sample_origin.0, to_sample_origin.1)
+      } else {
+        black
+      }
+    });
+
+    let mut camera = base_camera.clone();
+    camera.cfa = cfa;
+    camera.default_scale = base_camera.default_scale.scaled(stagger.full_scale());
+    let photometric = RawPhotometricInterpretation::Cfa(CFAConfig {
+      layout,
+      ..CFAConfig::new_from_camera(&camera)
+    });
+    let mut rawimage = RawImage::new(camera, image, 1, normalize_wb(self.get_wb()?), photometric, blacklevel, None, dummy);
+    rawimage.orientation = self.orientation(base_camera);
+    // The crop of the camera definition refers to the image of the earlier rotation
+    rawimage.default_crop = base_camera
+      .crop_area
+      .and_then(|borders| staggered_crop(&stagger, area, &borders, alt, base_camera.find_hint("fuji_rotate_90cw")));
+    rawimage.crop_area = rawimage.default_crop.and_then(|crop| crop.rect(area.d)).map(|crop| crop.translate(area.p));
+    Ok(rawimage)
   }
 
   fn get_alt_layout(&self) -> bool {
@@ -587,55 +674,61 @@ impl<'a> RafDecoder<'a> {
     log::debug!("JPEG off: {}, len: {}", jpeg_off, jpeg_len);
     Ok(file.subview(jpeg_off, jpeg_len)?)
   }
+}
 
-  /// Returns (rotated_pixels, fuji_rotation_width) where fuji_rotation_width is the
-  /// split point T for computing the inscribed rectangle after 45° back-rotation.
-  fn rotate_image(&self, src: &[u16], camera: &Camera, alt_layout: bool, width: usize, height: usize, dummy: bool) -> Result<(PixU16, usize)> {
-    if let Some(active_area) = self.camera.active_area {
-      let x = active_area[0];
-      let y = active_area[1];
-      let cropwidth = width - active_area[2] - x;
-      let cropheight = height - active_area[3] - y; // TODO: bug, invalid order of crop index
-
-      assert_eq!(alt_layout, camera.find_hint("fuji_rotation_alt"));
-
-      if camera.find_hint("fuji_rotation_alt") {
-        let rotatedwidth = cropheight + cropwidth / 2;
-        let rotatedheight = rotatedwidth - 1;
-
-        let mut out = alloc_image_plain!(rotatedwidth, rotatedheight, dummy);
-        if !dummy {
-          for row in 0..cropheight {
-            let inb = &src[(row + y) * width + x..];
-            for col in 0..cropwidth {
-              let out_row = rotatedwidth - (cropheight + 1 - row + (col >> 1));
-              let out_col = ((col + 1) >> 1) + row;
-              out[out_row * rotatedwidth + out_col] = inb[col];
-            }
-          }
-        }
-        Ok((out, cropheight))
-      } else {
-        let rotatedwidth = cropwidth + cropheight / 2;
-        let rotatedheight = rotatedwidth - 1;
-
-        let mut out = alloc_image_plain!(rotatedwidth, rotatedheight, dummy);
-        if !dummy {
-          for row in 0..cropheight {
-            let inb = &src[(row + y) * width + x..];
-            for col in 0..cropwidth {
-              let out_row = cropwidth - 1 - col + (row >> 1);
-              let out_col = ((row + 1) >> 1) + col;
-              out[out_row * rotatedwidth + out_col] = inb[col];
-            }
-          }
-        }
-        Ok((out, cropwidth))
-      }
-    } else {
-      Err(RawlerError::DecoderFailed("no active_area for fuji_rotate".to_string()))
-    }
+/// Size of the image that the rotation back of the rotated grid gave before
+/// the stage 3 grid was used: the inscribed rectangle of the grid of
+/// `rotated_width` columns with the split width `split`, always landscape
+fn legacy_rotated_dimension(rotated_width: usize, split: usize) -> Dim2 {
+  let crop_w = (split as f64 * std::f64::consts::SQRT_2).floor() as usize;
+  let crop_h = (rotated_width.saturating_sub(split) as f64 * std::f64::consts::SQRT_2).floor() as usize;
+  if crop_w > crop_h {
+    Dim2::new(crop_w, crop_h)
+  } else {
+    Dim2::new(crop_h, crop_w)
   }
+}
+
+/// DefaultCrop of the staggered `area` for the crop `borders` (left, top,
+/// right, bottom) of a camera definition, in raw coordinates relative to the area
+///
+/// The borders refer to the image that the rotation back gave before the
+/// stage 3 grid was used, see [`legacy_rotated_dimension`]. They are scaled to
+/// the stage 3 grid, and turned back by 90° for `extra_rotate`, which rotates
+/// the stage 3 image clockwise. `None` if no area is left.
+fn staggered_crop(stagger: &Stagger, area: Rect, borders: &[usize; 4], alt: bool, extra_rotate: bool) -> Option<DefaultCrop> {
+  let (w, h) = (area.d.w, area.d.h);
+  let (rotated_width, split) = if alt { (h + w / 2, h) } else { (w + h / 2, w) };
+  let legacy = legacy_rotated_dimension(rotated_width, split);
+  let stage3 = stagger.stage3();
+  let rendered = if extra_rotate { Dim2::new(stage3.h, stage3.w) } else { stage3 };
+  // The earlier image was always landscape
+  let legacy = if (rendered.w >= rendered.h) == (legacy.w >= legacy.h) {
+    legacy
+  } else {
+    Dim2::new(legacy.h, legacy.w)
+  };
+  if legacy.w == 0 || legacy.h == 0 {
+    return None;
+  }
+  let (sx, sy) = (rendered.w as f64 / legacy.w as f64, rendered.h as f64 / legacy.h as f64);
+  let scaled = [borders[0] as f64 * sx, borders[1] as f64 * sy, borders[2] as f64 * sx, borders[3] as f64 * sy].map(|v| v.round() as usize);
+  // The borders of the stage 3 image before the rotation by 90° clockwise
+  let [left, top, right, bottom] = if extra_rotate { [scaled[1], scaled[2], scaled[3], scaled[0]] } else { scaled };
+  let width = stage3.w.checked_sub(left + right).filter(|w| *w > 0)?;
+  let height = stage3.h.checked_sub(top + bottom).filter(|h| *h > 0)?;
+  let (fx, fy) = stagger.full_scale();
+  let raw = |value: usize, scale: usize| {
+    if value.is_multiple_of(scale) {
+      Rational::new((value / scale) as u32, 1)
+    } else {
+      Rational::new(value as u32, scale as u32)
+    }
+  };
+  Some(DefaultCrop {
+    origin: [raw(left, fx), raw(top, fy)],
+    size: [raw(width, fx), raw(height, fy)],
+  })
 }
 
 fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
@@ -643,6 +736,9 @@ fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
   // We never have more then RGB colors so far (no RGBE etc.)
   // So we combine G1 and G2 to get RGB wb.
   let div = raw_wb[1];
+  if !div.is_normal() {
+    return [f32::NAN; 4];
+  }
   let mut norm = raw_wb;
   norm.iter_mut().for_each(|v| {
     if v.is_normal() {
@@ -787,15 +883,13 @@ pub enum RafTags {
   RAFData = 0xc000,
 }
 
-pub fn fuji_raw_rotate(img: &PixU16, dummy: bool) -> PixU16 {
-  let mut out = alloc_image!(img.height, img.width, dummy);
-  for row in 0..img.height {
-    for col in 0..img.width {
-      //*x.at_mut(row, col) = out[flip_index(row, col)];
-      //*x.at_mut(row, col) = out[(width - 1 - col) * height + (height - 1 - row)];
-      //*out.at_mut(img.width - 1 - col, img.height - 1 - row) = *img.at(row, col); //   out[row * width + col];
-      *out.at_mut(col, row) = *img.at(row, col); //   out[row * width + col];
-    }
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn wb_without_green_is_unknown() {
+    assert!(normalize_wb([1.0, 0.0, 0.0, 1.0]).iter().all(|v| v.is_nan()));
+    assert_eq!(normalize_wb([512.0, 256.0, 256.0, 384.0])[..3], [2.0, 1.0, 1.5]);
   }
-  out
 }

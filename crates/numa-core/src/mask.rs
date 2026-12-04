@@ -602,6 +602,9 @@ pub struct Mask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<Basic>,
 
+    #[serde(default, skip_serializing_if = "is_nought")]
+    pub unrecognisable: f32,
+
     #[serde(skip)]
     pub matted: bool,
     #[serde(skip)]
@@ -763,6 +766,10 @@ fn fully() -> f32 {
     1.0
 }
 
+fn is_nought(value: &f32) -> bool {
+    *value == 0.0
+}
+
 const FEATHER_REACH: f32 = 0.11;
 
 const SHIFT_REACH: f32 = 0.035;
@@ -821,6 +828,7 @@ impl Mask {
             minus: Vec::new(),
             minus_masks: Vec::new(),
             auto: None,
+            unrecognisable: 0.0,
             id: 0,
             map: Pixels::default(),
             unshaped: Pixels::default(),
@@ -1003,6 +1011,18 @@ impl Mask {
             && self.point_colours.is_identity()
             && self.grading.is_identity()
             && self.colour.is_identity()
+            && self.unrecognisable == 0.0
+    }
+
+    pub fn over_face(at: [f32; 4]) -> Self {
+        let mut mask = Mask::new(Shape::Radial {
+            centre: [at[0] + at[2] / 2.0, at[1] + at[3] / 2.0],
+            radius: [at[2] * 0.75, at[3] * 0.8],
+            feather: 0.2,
+        });
+        mask.unrecognisable = -60.0;
+        mask.name = Some("Face".to_string());
+        mask
     }
 
     pub fn auto_subject(lift: Basic) -> Self {
@@ -1496,6 +1516,17 @@ mod tests {
     fn thread_time() -> std::time::Duration {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         START.get_or_init(std::time::Instant::now).elapsed()
+    }
+
+    #[test]
+    fn a_face_mask_covers_the_face_and_hides_it() {
+        let mask = Mask::over_face([0.4, 0.2, 0.1, 0.15]);
+        assert!(!mask.is_idle(), "a mask that only hides is still work");
+        assert!(mask.unrecognisable < 0.0, "Pixelate");
+        assert_eq!(mask.shape.weight(0.45, 0.275), 1.0, "the middle of the face");
+        assert_eq!(mask.shape.weight(0.8, 0.8), 0.0, "far from it");
+        let stored = serde_json::to_string(&Mask::new(Shape::radial())).unwrap();
+        assert!(!stored.contains("unrecognisable"), "not written while nought");
     }
 
     #[test]

@@ -50,6 +50,8 @@ const ICONS = {
   images: '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
   pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+
+  sliders: '<g transform="scale(1.5)" fill="currentColor" stroke="none"><path d="M1 3.25h7v1.5H1zm11 0h3v1.5h-3zM1 11.25h2v1.5H1zm6 0h8v1.5H7z"/><circle cx="10" cy="4" r="2.25"/><circle cx="5" cy="12" r="2.25"/></g>',
   bold: '<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>',
   italic: '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>',
   burst: '<path d="M9 3h11a2 2 0 0 1 2 2v9"/><path d="M6 6h11a2 2 0 0 1 2 2v9"/><path d="M4 10h2l1.5-2h3l1.5 2H14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/><circle cx="9" cy="15.5" r="2.5"/>',
@@ -577,6 +579,7 @@ try { photoSize = Number(localStorage.getItem('numa-photo-size')) || SIZE.rest; 
 const SORTS = {
   date: [S.sortDate, S.oldestFirst, S.newestFirst], name: [S.sortName, S.aToZ, S.zToA], rating: [S.sortRating, S.highestFirst, S.lowestFirst],
   sharpness: [S.sortSharpness, S.sharpestFirst, S.softestFirst], suggestion: [S.sortSuggestion, S.bestFirst, S.weakestFirst],
+  label: [S.colourLabel, S.redFirst, S.noLabelFirst],
 };
 let viewSort = { sort: 'date', reversed: false };
 try { Object.assign(viewSort, JSON.parse(localStorage.getItem('numa-sort') || '{}')); } catch (_) {  }
@@ -625,7 +628,7 @@ async function timeline(main, params, back) {
       state.sections.find(section => section.el === entry.target)?.load().then(() => { near.unobserve(entry.target); hold?.(); }, () => {});
     }
   }, { rootMargin: '1500px 0px' });
-  const hold = back && await returnTo(state.sections, main);
+  const hold = back ? await returnTo(state.sections, main) : null;
   state.sections.forEach(section => near.observe(section.el));
 }
 
@@ -655,11 +658,15 @@ async function returnTo(sections, main) {
   return back;
 }
 
-const FILTERS = ['library', 'album', 'chapter', 'person', 'place', 'region', 'camera', 'date', 'by', 'thing', 'flag', 'rating', 'q'];
+const FILTERS = ['library', 'album', 'chapter', 'person', 'place', 'region', 'camera', 'date', 'by', 'thing', 'keyword', 'flag', 'rating', 'label', 'q'];
 const narrowedBy = params => FILTERS.filter(key => params.get(key)).map(key => [key, params.get(key)]);
 const narrow = (params, change) => go('/', { ...Object.fromEntries(narrowedBy(params)), ...change });
 
 const FLAGGED = { pick: S.picked, reject: S.rejected, none: S.noFlag };
+
+const LABELS = ['red', 'yellow', 'green', 'blue'];
+const labelDot = label => h('i', { class: 'label-dot ' + label, 'aria-hidden': 'true' });
+const labelled = label => !!label && label !== 'none';
 
 const rated = n => h('span', { class: 'rated' }, icon('star'), Number(n) === 5 ? '5' : phrase('orMore', { n }));
 const ratedSaid = n => Number(n) === 5 ? starsOf(5) : phrase('starsOrMore', { n });
@@ -686,7 +693,7 @@ async function filterRow(params, narrowed, page = {}) {
     const value = params.get(key);
     const name = value === 'Unknown' ? S.unknown : value;
     return { library: names.library, album: names.album, chapter: chapterSaid(value), date: dateName(value), by: short ? name : phrase('takenByName', { name }),
-      flag: FLAGGED[flag], rating: ratedSaid(rating) }[key] ?? value;
+      flag: FLAGGED[flag], rating: ratedSaid(rating), label: S.labelled[value] }[key] ?? value;
   };
   const preset = (label, on, change, spoken) => h('button', { class: 'chip preset' + (on ? ' chosen' : ''), 'aria-pressed': String(on), 'aria-label': spoken, onclick: () => narrow(params, change) }, label);
 
@@ -708,10 +715,13 @@ async function filterRow(params, narrowed, page = {}) {
     h('div', { class: 'act' },
 
       owner === 'library' && library && tidyEntry(library),
-      owner === 'library' && library && state.me.admin && !library.mine && h('button', { class: 'round small', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
+      owner === 'library' && library && ((state.me.admin && !library.mine) || library.level === 'edit') && h('button', { class: 'round small', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
         event.stopPropagation();
         const at = event.currentTarget.getBoundingClientRect();
-        menuAt(at.left, at.bottom + 6, [h('button', { onclick: () => renameLibrary(library) }, S.renameEll), h('button', { onclick: () => whoSees(library) }, S.whoSeesEll)]);
+        menuAt(at.left, at.bottom + 6, [
+          ...(state.me.admin && !library.mine ? [h('button', { onclick: () => renameLibrary(library) }, S.renameEll), h('button', { onclick: () => whoSees(library) }, S.whoSeesEll)] : []),
+
+          library.level === 'edit' && [state.me.admin && !library.mine && h('div', { class: 'rule' }), h('button', { onclick: () => makeTripDialog({ library: library.id }) }, S.makeTripEll)]]);
       } }, icon('more')),
       owner === 'album' && h('button', { class: 'round small', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
         event.stopPropagation();
@@ -806,12 +816,16 @@ function filterMenu(button, params, list, said) {
         return Object.entries(FLAGGED).map(([value, label]) => choice('flag', value, label, counts.get(value) || 0));
       },
       rating: () => [1, 2, 3, 4, 5].map(n => choice('rating', n, rated(n), data.ratings.slice(n).reduce((a, b) => a + b, 0), null, ratedSaid(n))),
+      label: () => {
+        const counts = new Map(data.labels);
+        return [...LABELS, 'none'].map(value => choice('label', value, h('span', { class: 'labelled' }, labelled(value) && labelDot(value), S.labels[value]), counts.get(value) || 0, null, S.labels[value]));
+      },
       thing: () => data.things.map(([thing, n]) => choice('thing', thing, thing, n, 'numa-saw')),
     }[key]().flat(Infinity).filter(Boolean);
     return rows.length ? rows : [note(S.nothingToChoose)];
   };
   const SECTIONS = [['library', S.library], ['person', S.people], ['place', S.places], ['camera', S.cameras], ['date', S.dates],
-    ['by', S.takenByHead], ['flag', S.flagLabel], ['rating', S.rating], ['thing', S.thingsNumaSaw]];
+    ['by', S.takenByHead], ['flag', S.flagLabel], ['rating', S.rating], ['label', S.colourLabel], ['thing', S.thingsNumaSaw]];
   const open = async (key, label) => {
     const head = [h('button', { class: 'back', onclick: event => { event.stopPropagation(); top(); } }, icon('back'), S.filter), h('div', { class: 'section-label' }, label)];
     fill([head, note(S.loading)]);
@@ -943,13 +957,15 @@ function rateStar(event, photo) {
 
 function tileMarks(photo) {
   const pill = (where, ...inside) => h('span', { class: 'mark ' + where, 'aria-hidden': 'true' }, inside);
-  const judged = photo.flag === 'reject' ? pill('judged rejected', icon('close'))
-    : (photo.rating > 0 || photo.flag === 'pick') && pill('judged', photo.rating > 0 && h('span', { class: 'stars' }, icon('star'), String(photo.rating)), photo.flag === 'pick' && h('span', { class: 'pick' }, icon('flag')));
-  return [judged, photo.edited && pill('edited', h('i')), photo.stack > 1 && pill('burst', icon('burst'), String(photo.stack)),
+
+  const dot = labelled(photo.label) && labelDot(photo.label);
+  const judged = photo.flag === 'reject' ? pill('judged rejected', icon('close'), dot)
+    : (photo.rating > 0 || photo.flag === 'pick' || dot) && pill('judged', photo.rating > 0 && h('span', { class: 'stars' }, icon('star'), String(photo.rating)), photo.flag === 'pick' && h('span', { class: 'pick' }, icon('flag')), dot);
+  return [judged, photo.edited && pill('edited', icon('sliders')), photo.stack > 1 && pill('burst', icon('burst'), String(photo.stack)),
     photo.video && pill('kind', icon('play'), photo.seconds != null && lasted(photo.seconds)), photo.live && pill('kind', icon('live'), S.live)].filter(Boolean);
 }
 
-const tileName = photo => [named(photo), photo.video && S.video, photo.live && S.livePhoto, photo.rating > 0 && starsOf(photo.rating), photo.flag !== 'none' && FLAGGED[photo.flag], photo.edited && S.edited]
+const tileName = photo => [named(photo), photo.video && S.video, photo.live && S.livePhoto, photo.rating > 0 && starsOf(photo.rating), photo.flag !== 'none' && FLAGGED[photo.flag], labelled(photo.label) && S.labelled[photo.label], photo.edited && S.edited]
   .filter(Boolean).join(', ');
 
 function remark(ids) {
@@ -1452,9 +1468,14 @@ function paintBar() {
     onclick: () => cull(flag),
   }, icon(flag === 'pick' ? 'flag' : 'close')));
 
+  const labels = LABELS.map((label, at) => h('button', {
+    class: 'label' + (photo.label === label ? ' set' : ''), 'aria-label': S.labels[label], 'aria-pressed': String(photo.label === label),
+    title: phrase('labelTip', { label: S.labels[label], n: at + 6 }), onclick: () => toggleLabel(label),
+  }, labelDot(label)));
+
   const actions = chosenActions([photo.id], viewer.manage, { erase: eraseShown });
 
-  rebuilt(viewer.bar, () => viewer.bar.replaceChildren(h('div', { class: 'stars' }, stars), h('div', { class: 'acts' }, flags,
+  rebuilt(viewer.bar, () => viewer.bar.replaceChildren(h('div', { class: 'stars' }, stars), h('div', { class: 'labels' }, labels), h('div', { class: 'acts' }, flags,
     viewer.manage && h('button', { class: 'round small', 'aria-label': S.moveToTrash, title: phrase('moveTip', { key: DELETE_KEY }), onclick: eraseShown }, icon('trash')),
     h('button', { class: 'round small', 'aria-label': S.more, title: S.more, onclick: event => {
       event.stopPropagation();
@@ -1663,6 +1684,8 @@ async function setMarks(wanted) {
   keepMarks(detail, { ...detail, ...change }, change, true);
 }
 
+const toggleLabel = label => setMarks(marks => ({ label: marks.label === label ? 'none' : label }));
+
 function cull(flag) {
   const viewer = state.viewer;
   const go = async () => {
@@ -1677,8 +1700,8 @@ function cull(flag) {
 
 async function keepMarks(detail, wanted, change, undo) {
   const viewer = state.viewer;
-  const before = { rating: detail.rating, flag: detail.flag };
-  const marks = { rating: wanted.rating, flag: wanted.flag };
+  const before = { rating: detail.rating, flag: detail.flag, label: detail.label || 'none' };
+  const marks = { rating: wanted.rating, flag: wanted.flag, label: wanted.label || 'none' };
   Object.assign(detail, marks);
   const shown = () => state.viewer === viewer && viewer?.detail === detail;
   try {
@@ -1688,7 +1711,7 @@ async function keepMarks(detail, wanted, change, undo) {
     if (shown()) paintBar();
     return toast(phrase('notSaved', { error: error.message }));
   }
-  for (const section of state.sections) section.photos?.filter(photo => photo.id === detail.id).forEach(photo => { photo.rating = marks.rating; photo.flag = marks.flag; });
+  for (const section of state.sections) section.photos?.filter(photo => photo.id === detail.id).forEach(photo => Object.assign(photo, marks));
   remark([detail.id]);
   const back = Object.fromEntries(Object.keys(change).map(key => [key, before[key]]));
   toast(markSaid(change), undo && { label: S.undo, run: () => keepMarks(detail, { ...detail, ...back }, back, false) });
@@ -1743,6 +1766,36 @@ function captionField(detail) {
   return [label, area];
 }
 
+function infoFields(detail) {
+  const info = { title: '', copyright: '', location: '', keywords: [], ...detail.info };
+  const FIELDS = [['title', S.infoTitle], ['keywords', S.keywords, S.keywordsHint], ['copyright', S.copyright], ['location', S.location]];
+  const shown = key => key === 'keywords' ? info.keywords.join(', ') : info[key];
+  const label = text => h('div', { class: 'section-label' }, text);
+  if (detail.level === 'view' || detail.video) return FIELDS.filter(([key]) => shown(key)).flatMap(([key, name]) => [label(name), h('p', { class: 'words' }, shown(key))]);
+  const inputs = {};
+  let kept = JSON.stringify(info);
+  const keep = async () => {
+    const wanted = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value.trim()]));
+    wanted.keywords = wanted.keywords.split(/[,;\n]/).map(one => one.trim()).filter(Boolean);
+    if (JSON.stringify({ ...info, ...wanted }) === kept) return;
+    try {
+      const answer = await api(`photos/${detail.id}/info`, { method: 'PUT', body: JSON.stringify(wanted) });
+      Object.assign(info, answer.info);
+      detail.info = { ...info };
+      kept = JSON.stringify(info);
+      for (const [key, input] of Object.entries(inputs)) if (document.activeElement !== input) input.value = shown(key);
+    } catch (error) {
+      toast(phrase('notSaved', { error: error.message }));
+    }
+  };
+  return FIELDS.flatMap(([key, name, hint]) => {
+    const input = inputs[key] = h('input', { class: 'words', type: 'text', value: shown(key), placeholder: hint || null, 'aria-label': name, autocomplete: 'off' });
+    input.addEventListener('change', keep);
+    input.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === 'Escape') input.blur(); });
+    return [label(name), input];
+  });
+}
+
 async function fillInfo() {
   const viewer = state.viewer;
   const photo = viewer.detail;
@@ -1758,6 +1811,7 @@ async function fillInfo() {
     h('div', { class: 'title' }, photo.name),
     h('div', { class: 'meta' }, when(photo.taken)),
     ...captionField(photo),
+    ...infoFields(photo),
     (photo.camera || photo.lens || photo.exposure) && label(S.camera),
     photo.camera && h('div', {}, photo.camera),
     photo.lens && h('div', { class: 'meta' }, photo.lens),
@@ -1826,6 +1880,7 @@ function paintEdit(now) {
       const at = (Number(input.value) - min) / (max - min) * 100, zero = -min / (max - min) * 100;
       input.style.setProperty('--from', `${Math.min(at, zero)}%`);
       input.style.setProperty('--to', `${Math.max(at, zero)}%`);
+      input.classList.toggle('moved', Number(input.value) !== 0);
       value.textContent = signed(Number(input.value), places);
     };
     inputs[key] = input;
@@ -2118,6 +2173,7 @@ function paintCrop() {
     const at = (Number(input.value) + 15) / 30 * 100;
     input.style.setProperty('--from', `${Math.min(at, 50)}%`);
     input.style.setProperty('--to', `${Math.max(at, 50)}%`);
+    input.classList.toggle('moved', Number(input.value) !== 0);
     value.textContent = `${signed(Number(input.value), 1)}°`;
   };
   let viaKey = false;
@@ -2269,6 +2325,7 @@ document.addEventListener('keydown', event => {
   else if (key === 'c') enterCrop();
   else if (key === 'a' && !state.viewer.edit.hidden) editPhoto({ auto: true });
   else if (/^[0-5]$/.test(key)) setMarks({ rating: Number(key) });
+  else if (/^[6-9]$/.test(key)) toggleLabel(LABELS[Number(key) - 6]);
   else if (key === 'p') cull('pick');
   else if (key === 'x') cull('reject');
   else if (key === 'u') setMarks({ flag: 'none' });

@@ -16,6 +16,7 @@
   --rule-sheet: rgba(255, 255, 255, 0.08);
   --track: rgba(255, 255, 255, 0.11);
   --track-hover: rgba(255, 255, 255, 0.18);
+  --chosen-quiet: rgba(255, 255, 255, 0.16);
   --thumb-rest: rgba(255, 255, 255, 0.36);
   --rest-tick: rgba(255, 255, 255, 0.35);
   --accent: #ffffff;
@@ -32,6 +33,10 @@
   --star: #f2c35b;
   --edited: #b9a2ff;
   --info: #8ab8ff;
+  --colour-label-red: #d4587a;
+  --colour-label-yellow: #cdb54f;
+  --colour-label-green: #7db86c;
+  --colour-label-blue: #6e9fdb;
   --ground-bar: rgba(20, 20, 20, 0.92);
   --surround-black: #000000;
   --surround-dark: #0e0e0e;

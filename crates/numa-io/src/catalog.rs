@@ -19,6 +19,7 @@ mod clocks;
 mod schema;
 pub use clocks::{Camera, Clock, PhotoClock};
 use backup::back_up_weekly;
+pub use backup::finish_chores;
 #[cfg(test)]
 use backup::{civil_date, BACKUPS_KEPT};
 
@@ -32,12 +33,24 @@ mod at_home;
 
 mod tidy;
 
+mod walk;
+pub use walk::{moved, scan, scan_with_videos, Changes, Known, Scan};
+
+mod sidecars;
+pub use sidecars::{Report as SidecarReport, SNAPSHOT as SIDECAR_SNAPSHOT};
+
 mod albums;
 
 mod album_merge;
 
 mod caption;
 pub use caption::{caption_says, tidy_caption, CAPTION_LIMIT};
+
+mod label;
+pub use label::Label;
+
+mod info;
+pub use info::{keywords_from, tidy_keyword, Info, INFO_LIMIT, KEYWORDS_LIMIT, KEYWORD_LIMIT, LEVEL};
 
 mod chapters;
 pub use chapters::{AlbumChapter, AlbumKind, ChapterPlace, CHAPTER_NAME_LIMIT, CHAPTER_WORDS_LIMIT, WEDDING};
@@ -46,7 +59,9 @@ mod album_text;
 pub use album_text::{joined, kept_text, AlbumDay};
 
 mod album_page;
-pub use album_page::{AlbumPage, PageAsked, NO_CHAPTER};
+pub use album_page::{AlbumPage, PageAsked, RemovedDay, NO_CHAPTER};
+mod trips;
+pub use trips::{Giving, Proposing};
 pub use at_home::{home_preview, home_thumb, AtHome};
 use schema::{migrate, upgrade, user_version, HOME_MIGRATIONS, HOME_SCHEMA, HOME_VERSION, LEGACY_SCHEMA, LIBRARY_MIGRATIONS, LIBRARY_SCHEMA, LIBRARY_VERSION};
 
@@ -112,6 +127,8 @@ pub struct Photo {
     pub taken: Option<i64>,
     pub rating: u8,
     pub flag: Flag,
+
+    pub label: Label,
 
     pub sharpness: Option<f32>,
     pub blown: Option<f32>,
@@ -186,6 +203,8 @@ impl Flag {
 pub struct Filter {
     pub min_rating: u8,
     pub flag: Option<Flag>,
+
+    pub label: Option<Label>,
     pub sort: Sort,
 
     #[serde(default)]
@@ -194,6 +213,8 @@ pub struct Filter {
     pub best_of_burst: bool,
 
     pub only_questionable: bool,
+
+    pub moments: bool,
 
     pub person: Option<String>,
 
@@ -249,6 +270,8 @@ pub enum Sort {
     Sharpness,
 
     Suggested,
+
+    Label,
 }
 
 impl Sort {
@@ -265,6 +288,8 @@ impl Sort {
             (Sort::Sharpness, true) => "sharpness ASC NULLS LAST, COALESCE(taken, mtime) ASC",
             (Sort::Suggested, false) => "suggested DESC NULLS LAST, COALESCE(taken, mtime) ASC",
             (Sort::Suggested, true) => "suggested ASC NULLS LAST, COALESCE(taken, mtime) ASC",
+            (Sort::Label, false) => "label = 0 ASC, label ASC, COALESCE(taken, mtime) ASC",
+            (Sort::Label, true) => "label = 0 DESC, label DESC, COALESCE(taken, mtime) ASC",
         }
     }
 
@@ -284,6 +309,10 @@ impl Sort {
             Sort::Rating => b.rating.cmp(&a.rating).then(at_a.cmp(&at_b)),
             Sort::Sharpness => best(a.sharpness, b.sharpness).then(at_a.cmp(&at_b)),
             Sort::Suggested => best(a.suggested, b.suggested).then(at_a.cmp(&at_b)),
+            Sort::Label => {
+                let key = |photo: &Photo| (photo.label == Label::None, photo.label);
+                key(a).cmp(&key(b)).then(at_a.cmp(&at_b))
+            }
         };
         match reversed {
             true => order.reverse(),
@@ -356,6 +385,56 @@ impl Drop for Catalog {
             self.keep_for_offline(library_id);
         }
     }
+}
+
+type OfflineRow = (i64, String, i64, Option<i64>, Option<String>);
+
+fn write_offline_list(list: &Path, root: &Path, rows: Vec<OfflineRow>, read: u64) {
+    static WRITTEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut written_at = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if written_at.get(list).is_some_and(|&last| last > read) {
+        return;
+    }
+    let partial = list.with_extension("db-new");
+    let written = (|| -> rusqlite::Result<()> {
+        let _ = std::fs::create_dir_all(list.parent().unwrap_or(Path::new(".")));
+        let _ = std::fs::remove_file(&partial);
+        let out = Connection::open(&partial)?;
+        out.execute_batch(
+            "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; \
+             CREATE TABLE photos (id INTEGER PRIMARY KEY, path TEXT NOT NULL, mtime INTEGER NOT NULL, \
+                                  taken INTEGER, thumb TEXT);",
+        )?;
+        let tx = out.unchecked_transaction()?;
+        {
+            let mut write = tx.prepare("INSERT INTO photos VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for (id, path, mtime, taken, edits) in rows {
+                let thumb = crate::thumbs::largest_cached(&root.join(&path), mtime, edits.as_deref())
+                    .and_then(|file| Some(file.file_name()?.to_string_lossy().into_owned()));
+                write.execute(params![id, path, mtime, taken, thumb])?;
+            }
+        }
+        tx.commit()?;
+        drop(out);
+        Ok(())
+    })()
+    .map_err(text)
+    .and_then(|()| std::fs::File::open(&partial).and_then(|file| file.sync_all()).map_err(text))
+    .and_then(|()| std::fs::rename(&partial, list).map_err(text));
+    match written {
+        Ok(()) => {
+            written_at.insert(list.to_path_buf(), read);
+        }
+        Err(err) => {
+            log::warn!("could not keep {} for when its drive is away: {err}", root.display());
+            let _ = std::fs::remove_file(&partial);
+        }
+    }
+}
+
+fn offline_read() -> u64 {
+    static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn default_path() -> PathBuf {
@@ -435,8 +514,9 @@ impl Catalog {
         }
         if !newer {
             upgrade(&conn, LIBRARY_MIGRATIONS, LIBRARY_VERSION)?;
+            after_camera::read_gps_again(&conn);
         }
-        back_up_weekly(&conn, &dir);
+        backup::back_up_weekly_later(file, dir);
 
         let open = Rc::new(OpenLibrary { conn, root, offline: false });
         at_home::stand_in_all(&open);
@@ -450,8 +530,16 @@ impl Catalog {
                 .and_then(|meta| meta.modified())
                 .map_or(true, |at| at.elapsed().map_or(true, |age| age > std::time::Duration::from_secs(24 * 3600)))
         };
-        if self.offline_file(library_id, "db").is_some_and(|list| stale(&list)) {
-            self.keep_for_offline(library_id);
+
+        if let Some(list) = self.offline_file(library_id, "db").filter(|list| stale(list)) {
+            match self.offline_rows(library_id, &open) {
+                Ok(rows) => {
+                    let root = open.root.clone();
+                    let read = offline_read();
+                    backup::later(move || write_offline_list(&list, &root, rows, read));
+                }
+                Err(err) => log::warn!("could not keep {} for when its drive is away: {err}", open.root.display()),
+            }
         }
         Ok(open)
     }
@@ -471,39 +559,19 @@ impl Catalog {
         if open.offline || !open.root.is_dir() {
             return;
         }
-        let written = (|| -> rusqlite::Result<()> {
-            let _ = std::fs::create_dir_all(list.parent().unwrap_or(Path::new(".")));
-            let partial = list.with_extension("db-new");
-            let _ = std::fs::remove_file(&partial);
-            let out = Connection::open(&partial)?;
-            out.execute_batch(
-                "CREATE TABLE photos (id INTEGER PRIMARY KEY, path TEXT NOT NULL, mtime INTEGER NOT NULL, \
-                                      taken INTEGER, thumb TEXT);",
-            )?;
-            let tx = out.unchecked_transaction()?;
-            {
-                let mut read = open.conn.prepare("SELECT id, path, mtime, taken, edits FROM photos")?;
-                let mut write = tx.prepare("INSERT INTO photos VALUES (?1, ?2, ?3, ?4, ?5)")?;
-                let mut rows = read.query([])?;
-                while let Some(row) = rows.next()? {
-                    let (id, path, mtime, taken, edits): (i64, String, i64, Option<i64>, Option<String>) =
-                        (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?);
-
-                    let edits = self.composed_json(global_id(library_id, id), edits);
-                    let thumb = crate::thumbs::largest_cached(&open.absolute(&path), mtime, edits.as_deref())
-                        .and_then(|file| Some(file.file_name()?.to_string_lossy().into_owned()));
-                    write.execute(params![id, path, mtime, taken, thumb])?;
-                }
-            }
-            tx.commit()?;
-            drop(out);
-            Ok(())
-        })()
-        .map_err(text)
-        .and_then(|()| std::fs::rename(list.with_extension("db-new"), &list).map_err(text));
-        if let Err(err) = written {
-            log::warn!("could not keep {} for when its drive is away: {err}", open.root.display());
+        match self.offline_rows(library_id, &open) {
+            Ok(rows) => write_offline_list(&list, &open.root, rows, offline_read()),
+            Err(err) => log::warn!("could not keep {} for when its drive is away: {err}", open.root.display()),
         }
+    }
+
+    fn offline_rows(&self, library_id: i64, open: &OpenLibrary) -> rusqlite::Result<Vec<OfflineRow>> {
+        let mut read = open.conn.prepare("SELECT id, path, mtime, taken, edits FROM photos")?;
+        let rows = read
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
+            .collect::<rusqlite::Result<Vec<OfflineRow>>>()?;
+
+        Ok(rows.into_iter().map(|(id, path, mtime, taken, edits)| (id, path, mtime, taken, self.composed_json(global_id(library_id, id), edits))).collect())
     }
 
     fn open_offline(&self, library_id: i64, root: PathBuf) -> Result<OpenLibrary, String> {
@@ -832,6 +900,7 @@ impl Catalog {
                     taken: row.get(5)?,
                     rating: row.get::<_, i64>(3)?.clamp(0, 5) as u8,
                     flag: Flag::from_i64(row.get(4)?),
+                    label: Label::None,
                     sharpness: None,
                     blown: None,
                     best_of_burst: false,
@@ -1002,7 +1071,8 @@ impl Catalog {
                 .optional()
                 .map_err(text)?;
             let caption = self.caption(id)?;
-            found.insert(id, crate::export::Description { rating, people, albums, caption, position });
+            let (label, info) = (self.label(id)?, self.info(id)?);
+            found.insert(id, crate::export::Description { rating, people, albums, caption, position, label, info });
         }
         Ok(found)
     }
@@ -1639,6 +1709,7 @@ impl Catalog {
             }
         }
 
+        changes.sidecars = sidecars::apply_new(&tx, &open, &added, &found.sidecars)?;
         at_home::found_here(&open, &tx, &seen)?;
         tx.commit().map_err(text)?;
         if changes.any() {
@@ -1651,7 +1722,7 @@ impl Catalog {
         let mut photos = Vec::new();
         for library in self.libraries()? {
 
-            if filter.all_libraries && self.library_setting(library.id, crate::home::sync::LINK).is_some() {
+            if filter.all_libraries && self.has_library_setting(library.id, crate::home::sync::LINK) {
                 continue;
             }
             match self.photos(library.id, filter) {
@@ -1689,13 +1760,16 @@ impl Catalog {
                       ({best}) AS best_of_burst, \
                       a.faces, a.face_sharpness, a.suggested, p.edits IS NOT NULL AS edited, \
                       p.taken, a.burst, a.brightness, a.contrast, a.echo, a.exposure, a.focal35, \
-                      a.raw_clipped, a.raw_dark, a.eyes_closed, p.aspect \
-               FROM photos p LEFT JOIN analysis a ON a.photo_id = p.id \
+                      a.raw_clipped, a.raw_dark, a.eyes_closed, p.aspect, COALESCE(l.label, 0) AS label \
+               FROM photos p LEFT JOIN analysis a ON a.photo_id = p.id LEFT JOIN labels l ON l.photo_id = p.id \
                WHERE p.rating >= ?1 \
                  AND (?2 IS NULL OR p.id IN (SELECT photo_id FROM album_photos WHERE album = ?2))"
         );
         if let Some(flag) = filter.flag {
             sql.push_str(&format!(" AND p.flag = {}", flag.to_i64()));
+        }
+        if let Some(label) = filter.label {
+            sql.push_str(&format!(" AND COALESCE(l.label, 0) = {}", label.to_i64()));
         }
         if let (Some(album), Some(chapter)) = (&filter.album, &filter.chapter) {
             sql.push_str(&self.chapter_clause(album, chapter)?);
@@ -1757,13 +1831,16 @@ impl Catalog {
                     raw_dark: row.get(20)?,
                     eyes_closed: row.get::<_, Option<i64>>(21)?.map(|closed| closed != 0),
                     aspect: row.get::<_, Option<f64>>(22)?.map(|aspect| aspect as f32),
+                    label: Label::from_i64(row.get(23)?),
                 })
             })
             .map_err(text)?;
 
-        rows.filter(|row| row.as_ref().map_or(true, |photo| filter.file_type.admits(&photo.path)))
+        let photos: Vec<Photo> = rows
+            .filter(|row| row.as_ref().map_or(true, |photo| filter.file_type.admits(&photo.path)))
             .collect::<Result<_, _>>()
-            .map_err(text)
+            .map_err(text)?;
+        Ok(if filter.moments { crate::moments::only_moments(photos) } else { photos })
     }
 
     pub fn set_aspects(&self, aspects: &[(i64, f32)]) -> Result<(), String> {
@@ -1805,6 +1882,41 @@ impl Catalog {
                 params![local, now, action, dwell_ms],
             )
             .map_err(text)?;
+        Ok(())
+    }
+
+    pub fn log_decisions(&self, rows: &[(i64, i64, String, Option<i64>)]) -> Result<(), String> {
+        let mut by_library: Vec<(i64, Vec<&(i64, i64, String, Option<i64>)>)> = Vec::new();
+        for row in rows {
+            let library_id = library_of(row.0);
+            match by_library.iter_mut().find(|(library, _)| *library == library_id) {
+                Some((_, rows)) => rows.push(row),
+                None => by_library.push((library_id, vec![row])),
+            }
+        }
+        for (library_id, rows) in by_library {
+            let Ok(open) = self.library(library_id) else { continue };
+            if open.offline {
+                continue;
+            }
+
+            let written = (|| -> rusqlite::Result<()> {
+                let tx = open.conn.unchecked_transaction()?;
+                {
+                    let mut stmt = tx.prepare_cached(
+                        "INSERT INTO decisions (photo_id, at, action, dwell_ms) \
+                         SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)",
+                    )?;
+                    for (photo_id, at, action, dwell_ms) in rows {
+                        stmt.execute(params![split_id(*photo_id).1, at, action, dwell_ms])?;
+                    }
+                }
+                tx.commit()
+            })();
+            if let Err(err) = written {
+                log::warn!("decisions for library {library_id} not written: {err}");
+            }
+        }
         Ok(())
     }
 
@@ -2104,125 +2216,6 @@ fn table_exists(conn: &Connection, table: &str) -> bool {
         |_| Ok(()),
     )
     .is_ok()
-}
-
-pub type Known = HashMap<PathBuf, (i64, Option<crate::exif::Stamp>)>;
-
-#[derive(Debug, Default)]
-pub struct Scan {
-
-    pub files: Vec<(PathBuf, i64, crate::exif::Stamp)>,
-    pub complete: bool,
-
-    pub unchanged: bool,
-
-    pub folders: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-
-    pub videos: bool,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Changes {
-    pub added: usize,
-    pub updated: usize,
-    pub removed: usize,
-}
-
-impl Changes {
-    pub fn any(&self) -> bool {
-        self.added + self.updated + self.removed > 0
-    }
-}
-
-pub fn scan(root: &Path, known: &Known) -> Scan {
-    scan_in(root, known, false)
-}
-
-pub fn scan_with_videos(root: &Path, known: &Known) -> Scan {
-    scan_in(root, known, true)
-}
-
-fn scan_in(root: &Path, known: &Known, videos: bool) -> Scan {
-    let (paths, complete, folders) = walk_images(root, videos);
-    let files: Vec<(PathBuf, i64, crate::exif::Stamp)> = paths
-            .into_iter()
-            .map(|path| {
-                let mtime = mtime_secs(&path);
-
-                let stamp = match known.get(&path) {
-                    Some((was, Some(stamp))) if *was == mtime => stamp.clone(),
-                    _ if crate::video::is_video(&path) => crate::video::stamp(&path),
-                    _ => crate::exif::stamp(&path),
-                };
-                (path, mtime, stamp)
-            })
-            .collect();
-
-    let unchanged = complete
-        && files.len() == known.len()
-        && files.iter().all(|(path, mtime, _)| known.get(path).is_some_and(|(was, stamp)| was == mtime && stamp.is_some()));
-    Scan { files, complete, unchanged, folders, videos }
-}
-
-pub fn moved(folders: &[(PathBuf, Option<std::time::SystemTime>)]) -> bool {
-    folders.iter().any(|(folder, was)| std::fs::metadata(folder).and_then(|meta| meta.modified()).ok() != *was)
-}
-
-fn mtime_secs(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|delta| delta.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-fn walk_images(root: &Path, videos: bool) -> (Vec<PathBuf>, bool, Vec<(PathBuf, Option<std::time::SystemTime>)>) {
-    let mut found = Vec::new();
-    let mut complete = true;
-    let mut pending = vec![root.to_path_buf()];
-    let mut folders = Vec::new();
-
-    while let Some(dir) = pending.pop() {
-
-        folders.push((dir.clone(), std::fs::metadata(&dir).and_then(|meta| meta.modified()).ok()));
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(err) => {
-                log::warn!("{}: {err}", dir.display());
-                complete = false;
-                continue;
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(err) => {
-                    log::warn!("{}: {err}", dir.display());
-                    complete = false;
-                    continue;
-                }
-            };
-            let path = entry.path();
-
-            let is_dir = match entry.file_type() {
-                Ok(kind) if kind.is_symlink() => path.is_dir(),
-                Ok(kind) => kind.is_dir(),
-                Err(_) => path.is_dir(),
-            };
-            if is_dir {
-
-                if path.file_name().is_some_and(|name| name == "edited" || name == LIBRARY_DIR) {
-                    continue;
-                }
-                pending.push(path);
-            } else if raw::is_supported(&path) || videos && crate::video::is_video(&path) {
-                found.push(path);
-            }
-        }
-    }
-
-    (found, complete, folders)
 }
 
 #[cfg(test)]
@@ -2713,6 +2706,7 @@ mod tests {
             taken: Some(taken),
             rating: 0,
             flag: Flag::None,
+            label: Label::None,
             sharpness: None,
             blown: None,
             best_of_burst: best,
@@ -2787,10 +2781,12 @@ mod tests {
         let filter = Filter {
             min_rating: 3,
             flag: Some(Flag::Picked),
+            label: Some(Label::Green),
             sort: Sort::Sharpness,
             reversed: false,
             best_of_burst: true,
             only_questionable: false,
+            moments: true,
             person: None,
             file_type: FileType::Raw,
             album: Some("5f".to_string()),
@@ -2901,6 +2897,32 @@ mod tests {
             catalog.decisions(photo).unwrap(),
             vec![("passed".to_string(), Some(1200)), ("pick".to_string(), None), ("undo".to_string(), None)]
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn decisions_held_back_are_written_together() {
+        let root = temp_dir("decisions-held");
+        std::fs::write(root.join("a.RAF"), b"x").unwrap();
+        let catalog = Catalog::in_memory().unwrap();
+        let library = catalog.add_library(&root).unwrap();
+        catalog.sync_library(&library).unwrap();
+        let photo = catalog.photos(library.id, &Filter::default()).unwrap()[0].id;
+        let gone = photo + 1000;
+
+        catalog
+            .log_decisions(&[
+                (photo, 100, "passed".to_string(), Some(800)),
+                (gone, 101, "pick".to_string(), None),
+                (photo, 102, "pick".to_string(), None),
+            ])
+            .unwrap();
+        assert_eq!(catalog.decisions(photo).unwrap(), vec![("passed".to_string(), Some(800)), ("pick".to_string(), None)]);
+        let (open, local) = catalog.photo(photo).unwrap();
+        let at: i64 = open.conn.query_row("SELECT MAX(at) FROM decisions WHERE photo_id = ?1", params![local], |row| row.get(0)).unwrap();
+        assert_eq!(at, 102, "the time it was made, not the time it was written");
+        let all: i64 = open.conn.query_row("SELECT COUNT(*) FROM decisions", [], |row| row.get(0)).unwrap();
+        assert_eq!(all, 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3117,6 +3139,8 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
 
         catalog.set_library_setting(library.id, "moment-layers/1", Some("{}")).unwrap();
         assert_eq!(catalog.library_setting(library.id, "moment-layers/1").as_deref(), Some("{}"));
+        assert!(catalog.has_library_setting(library.id, "moment-layers/1"), "a kept setting is there");
+        assert!(!catalog.has_library_setting(library.id, "moment-layers/2"), "one never kept is not");
         let _ = std::fs::remove_dir_all(&here);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -3214,12 +3238,12 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let catalog = Catalog::in_memory().unwrap();
         let library = catalog.add_library(&root).unwrap();
         let known = Known::new();
-        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 0 });
+        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 0, ..Changes::default() });
         assert!(!catalog.apply_scan(&library, &scan(&root, &known)).unwrap().any(), "nothing new");
 
         std::fs::write(root.join("b.jpg"), b"x").unwrap();
         std::fs::remove_file(root.join("a.RAF")).unwrap();
-        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 1 });
+        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 1, ..Changes::default() });
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3564,7 +3588,7 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         std::fs::File::options().write(true).open(root.join("other").join("c.RAF")).unwrap().set_modified(later).unwrap();
 
         let changes = catalog.apply_scan(&library, &scan(&root, &Known::new())).unwrap();
-        assert_eq!(changes, Changes { added: 1, updated: 2, removed: 1 });
+        assert_eq!(changes, Changes { added: 1, updated: 2, removed: 1, ..Changes::default() });
         let photos = catalog.photos(library.id, &Filter::default()).unwrap();
         let moved = photos.iter().find(|p| p.id == a).expect("the same row, at its new path");
         assert!(moved.path.ends_with("Day one/a.RAF"));
@@ -3995,6 +4019,7 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
             taken: None,
             rating,
             flag: Flag::None,
+            label: Label::None,
             sharpness,
             blown: None,
             best_of_burst: false,

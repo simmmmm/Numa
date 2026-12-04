@@ -17,27 +17,22 @@ use std::hash::Hash;
 use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::SystemTime;
-use zerocopy::IntoBytes;
 
 use crate::Result;
 use crate::alloc_image_ok;
-use crate::alloc_image_plain_typed;
+use crate::alloc_image_typed_ok;
 use crate::analyze::FormatDump;
-use crate::bits::LEu32;
-use crate::bits::LookupTable;
 use crate::bits::scale_u16;
 use crate::decompressors::Decompressor;
 use crate::decompressors::decompress_lines_fn;
 use crate::decompressors::decompress_strips_fn;
-use crate::decompressors::deflate::DeflateDecompressor;
-use crate::decompressors::jpeg::JpegDecompressor;
+use crate::decompressors::deflate::{DeflateDecompressor, DeflateIntDecompressor};
+use crate::decompressors::jpeg::{JpegDecompressor, ModernJpegDecompressor};
 use crate::decompressors::jpegxl::JpegXLDecompressor;
-use crate::decompressors::ljpeg::LJpegDecompressor;
-use crate::decompressors::packed::PackedDecompressor;
+use crate::decompressors::packed::{PackedDecompressor, PackedIntDecompressor};
 use crate::exif::Exif;
 use crate::formats::ciff;
 use crate::formats::jfif;
@@ -54,17 +49,18 @@ use crate::imgop::Dim2;
 use crate::imgop::Point;
 use crate::imgop::Rect;
 use crate::lens::LensDescription;
+use crate::pixarray::ImageRegionMut;
+use crate::pixarray::ImageViewMut;
 use crate::pixarray::Pix2D;
 use crate::pixarray::PixU16;
 use crate::pixarray::SubPixel;
-use crate::pixarray::deinterleave2x2;
+use crate::pixarray::{deinterleave_cols, deinterleave_rows, deinterleave2x2, reorder_sub_tile_blocks};
 use crate::rawsource::RawSource;
 use crate::tags::DngTag;
-use crate::tiles::TilesMut;
 
 macro_rules! fetch_ciff_tag {
   ($tiff:expr, $tag:expr) => {
-    $tiff.find_entry($tag).ok_or(format!("Couldn't find tag {}", stringify!($tag)).to_string())?
+    $tiff.find_entry($tag).ok_or_else(|| decoder_error!("Couldn't find tag {}", stringify!($tag)))?
   };
 }
 
@@ -73,7 +69,7 @@ macro_rules! fetch_tiff_tag {
     $ifd
       .get_entry($tag)
       .map(|entry| &entry.value)
-      .ok_or(format!("Couldn't find tag {}", stringify!($tag)))?
+      .ok_or_else(|| decoder_error!("Couldn't find tag {}", stringify!($tag)))?
   };
 }
 
@@ -83,11 +79,11 @@ macro_rules! fetch_tiff_tag_variant {
     if let $variant(tmp) = $ifd
       .get_entry($tag)
       .map(|entry| &entry.value)
-      .ok_or(format!("Couldn't find tag {}", stringify!($tag)))?
+      .ok_or_else(|| decoder_error!("Couldn't find tag {}", stringify!($tag)))?
     {
       tmp
     } else {
-      return Err(format!("fetch_tiff_tag_variant!(): tag {} has unepxected datatype", stringify!($tag)).into());
+      return Err(decoder_error!("fetch_tiff_tag_variant!(): tag {} has unepxected datatype", stringify!($tag)));
     }
   };
 }
@@ -114,6 +110,7 @@ pub mod dng;
 pub mod erf;
 pub mod iiq;
 pub mod kdc;
+pub mod makernotes;
 pub mod mef;
 pub mod mos;
 pub mod mrw;
@@ -126,11 +123,13 @@ pub mod qtk;
 pub mod raf;
 pub mod rw2;
 pub mod srw;
+pub mod sti;
 pub mod tfr;
 mod unwrapped;
 pub mod x3f;
 
-pub use camera::Camera;
+pub(crate) use camera::CameraLookup;
+pub use camera::{BestQualityScale, Camera, DefaultScale, UnsupportedReason};
 
 use crate::RawlerError;
 use crate::formats::bmff::Bmff;
@@ -143,9 +142,9 @@ pub static CAMERAS_TOML: &str = include_str!(concat!(env!("OUT_DIR"), "/cameras.
 pub static SAMPLE: &str = "\nPlease submit samples at https://raw.pixls.us/";
 pub static BUG: &str = "\nPlease file a bug with a sample file at https://github.com/dnglab/dnglab/issues";
 
-const SUPPORTED_FILES_EXT: [&str; 29] = [
-  "ARI", "ARW", "CR2", "CR3", "CRM", "CRW", "DCR", "DCS", "DNG", "ERF", "IIQ", "KDC", "MEF", "MOS", "MRW", "NEF", "NRW", "ORF", "ORI", "PEF", "RAF", "RAW",
-  "RW2", "RWL", "SRW", "3FR", "FFF", "X3F", "QTK",
+const SUPPORTED_FILES_EXT: [&str; 31] = [
+  "ARI", "ARW", "ARQ", "CR2", "CR3", "CRM", "CRW", "DCR", "DCS", "DNG", "ERF", "IIQ", "KDC", "MEF", "MOS", "MRW", "NEF", "NRW", "ORF", "ORI", "PEF", "RAF",
+  "RAW", "RW2", "RWL", "SRW", "STI", "3FR", "FFF", "X3F", "QTK",
 ];
 
 /// Get list of supported file extensions. All names
@@ -161,6 +160,32 @@ pub type ReadableBoxed = Box<dyn Readable>;
 #[derive(Default, Clone, Debug, Hash, Eq, PartialEq)]
 pub struct RawDecodeParams {
   pub image_index: usize,
+  /// Check the raw image digest of DNG files while decoding the raw image,
+  /// a mismatch is an error
+  pub verify_digest: bool,
+}
+
+/// Check that `params.image_index` selects an image the file actually contains.
+///
+/// Most formats hold a single raw image, and their decoders ignore
+/// `image_index` entirely, so `Decoder::raw_image()` would happily return image
+/// 0 when asked for image 5. Call this before decoding so an out-of-range index
+/// is reported instead of quietly yielding the wrong frame.
+///
+/// The entry points in this crate ([`RawLoader::decode()`],
+/// [`crate::analyze::extract_raw_pixels()`], DNG conversion and the develop
+/// pipeline) all call it already; it is public for callers that drive a
+/// [`Decoder`] directly.
+pub fn validate_image_index(decoder: &dyn Decoder, params: &RawDecodeParams) -> Result<()> {
+  let count = decoder.raw_image_count()?;
+  if params.image_index >= count {
+    return Err(decoder_error!(
+      "Raw image index {} is out of range, this file contains {} raw image(s)",
+      params.image_index,
+      count
+    ));
+  }
+  Ok(())
 }
 
 #[derive(Default, Debug, Clone)]
@@ -197,10 +222,15 @@ pub enum WellKnownIFD {
   ExifGps,
   VirtualDngRootTags,
   VirtualDngRawTags,
+  /// The makernote IFD of the camera maker, parsed by the decoder
+  Makernote,
+  /// Container with all makernote data of the file, see [`makernotes`]
+  VirtualMakernotes,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 pub enum FormatHint {
+  #[default]
   Unknown,
   CR2,
   CR3,
@@ -224,14 +254,9 @@ pub enum FormatHint {
   PEF,
   QTK,
   SRW,
+  STI,
   TFR,
   X3F,
-}
-
-impl Default for FormatHint {
-  fn default() -> Self {
-    Self::Unknown
-  }
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -279,56 +304,73 @@ impl RawMetadata {
   }
 
   pub fn last_modified(&self) -> Result<Option<SystemTime>> {
-    let mtime = self
-      .exif
-      .modify_date
-      .as_ref()
-      .map(|mtime| NaiveDateTime::parse_from_str(mtime, "%Y:%m:%d %H:%M:%S"))
-      .transpose()
-      .map_err(|err| RawlerError::DecoderFailed(err.to_string()))?;
-    if let Some(mtime) = mtime {
-      // Probe for available timezone information
-      let tz = if let Some(offset) = self.exif.timezone_offset.as_ref().and_then(|x| x.get(1)) {
-        if let Some(tz) = FixedOffset::east_opt(*offset as i32 * 3600) {
-          Some(tz)
-        } else {
-          log::warn!("TZ Offset overflow");
-          None
-        }
-      } else if let Some(offset) = &self.exif.offset_time {
-        match FixedOffset::from_str(offset) {
-          Ok(tz) => Some(tz),
-          Err(err) => {
-            log::warn!("Invalid fixed offset: {}", err);
-            None
-          }
-        }
-      } else {
-        None
-      };
-      // Any timezone? Then correct...
-      if let Some(tz) = tz {
-        let x = tz
-          .from_local_datetime(&mtime)
-          .earliest()
-          .ok_or(RawlerError::DecoderFailed(format!("Failed to convert datetime to local: {:?}", mtime)))?;
-        return Ok(Some(x.into()));
-      } else {
-        match chrono::Local.from_local_datetime(&mtime).earliest() {
-          Some(ts) => return Ok(Some(ts.into())),
-          None => {
-            log::warn!("Failed to convert ts to local time");
-          }
-        }
-      }
-    }
+    let tz = self.timezone_offset(1).or_else(|| self.exif.offset_time.as_deref().and_then(fixed_offset));
+    exif_time(self.exif.modify_date.as_deref(), tz)
+  }
 
-    Ok(None)
+  /// Time the image was captured: DateTimeOriginal in the time zone of
+  /// OffsetTimeOriginal, TimeZoneOffset or OffsetTime, otherwise in the local
+  /// time zone
+  pub fn capture_time(&self) -> Result<Option<SystemTime>> {
+    let tz = self
+      .exif
+      .offset_time_original
+      .as_deref()
+      .and_then(fixed_offset)
+      .or_else(|| self.timezone_offset(0))
+      .or_else(|| self.exif.offset_time.as_deref().and_then(fixed_offset));
+    exif_time(self.exif.date_time_original.as_deref(), tz)
+  }
+
+  /// Value `index` of TimeZoneOffset in hours: 0 for DateTimeOriginal, 1 for ModifyDate
+  fn timezone_offset(&self, index: usize) -> Option<FixedOffset> {
+    let offset = *self.exif.timezone_offset.as_ref()?.get(index)?;
+    let tz = FixedOffset::east_opt(offset as i32 * 3600);
+    if tz.is_none() {
+      log::warn!("TZ Offset overflow");
+    }
+    tz
+  }
+}
+
+/// Time zone of an EXIF offset like "+02:00"
+fn fixed_offset(offset: &str) -> Option<FixedOffset> {
+  FixedOffset::from_str(offset).map_err(|err| log::warn!("Invalid fixed offset: {}", err)).ok()
+}
+
+/// Time of an EXIF date ("YYYY:MM:DD HH:MM:SS") in the time zone `tz`, or in
+/// the local time zone without it
+fn exif_time(date: Option<&str>, tz: Option<FixedOffset>) -> Result<Option<SystemTime>> {
+  let Some(date) = date
+    .map(|date| NaiveDateTime::parse_from_str(date, "%Y:%m:%d %H:%M:%S"))
+    .transpose()
+    .map_err(|err| RawlerError::decoder_failed(err.to_string()))?
+  else {
+    return Ok(None);
+  };
+  // Any timezone? Then correct...
+  if let Some(tz) = tz {
+    let time = tz
+      .from_local_datetime(&date)
+      .earliest()
+      .ok_or(decoder_error!("Failed to convert datetime to local: {:?}", date))?;
+    return Ok(Some(time.into()));
+  }
+  match chrono::Local.from_local_datetime(&date).earliest() {
+    Some(time) => Ok(Some(time.into())),
+    None => {
+      log::warn!("Failed to convert ts to local time");
+      Ok(None)
+    }
   }
 }
 
 pub trait Decoder: Send {
   fn raw_image(&self, file: &RawSource, params: &RawDecodeParams, dummy: bool) -> Result<RawImage>;
+
+  /// Checks that raw_image() can decode this file, which requires the camera to be in
+  /// the camera database. Metadata, thumbnails and previews are available regardless.
+  fn check_supported(&self) -> Result<()>;
 
   fn raw_image_count(&self) -> Result<usize> {
     Ok(1)
@@ -360,7 +402,9 @@ pub trait Decoder: Send {
 
   fn format_dump(&self) -> FormatDump;
 
-  fn ifd(&self, _wk_ifd: WellKnownIFD) -> Result<Option<Rc<IFD>>> {
+  /// A well-known IFD of the file. Some IFDs, like the virtual makernotes of
+  /// CR3 files, depend on the image that `params` selects.
+  fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, _wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
     Ok(None)
   }
 
@@ -382,33 +426,42 @@ pub enum Orientation {
   Rotate90,
   Transverse,
   Rotate270,
-  Unknown,
 }
 
 impl Orientation {
   /// Convert a u16 from the IFD tag Orientation (0x0112) into its corresponding
-  /// enum value
-  pub fn from_u16(orientation: u16) -> Orientation {
+  /// enum value. An invalid value gives `None`.
+  pub fn from_u16(orientation: u16) -> Option<Orientation> {
     match orientation {
-      1 => Orientation::Normal,
-      2 => Orientation::HorizontalFlip,
-      3 => Orientation::Rotate180,
-      4 => Orientation::VerticalFlip,
-      5 => Orientation::Transpose,
-      6 => Orientation::Rotate90,
-      7 => Orientation::Transverse,
-      8 => Orientation::Rotate270,
-      _ => Orientation::Unknown,
+      1 => Some(Orientation::Normal),
+      2 => Some(Orientation::HorizontalFlip),
+      3 => Some(Orientation::Rotate180),
+      4 => Some(Orientation::VerticalFlip),
+      5 => Some(Orientation::Transpose),
+      6 => Some(Orientation::Rotate90),
+      7 => Some(Orientation::Transverse),
+      8 => Some(Orientation::Rotate270),
+      _ => None,
     }
   }
 
-  /// Extract orienation from a TiffIFD. If the given TiffIFD has an invalid
-  /// value or contains no orientation data `Orientation::Unknown` is returned
-  fn from_tiff(tiff: &IFD) -> Orientation {
-    match tiff.get_entry(TiffCommonTag::Orientation) {
-      Some(entry) => Orientation::from_u16(entry.force_usize(0) as u16),
-      None => Orientation::Unknown,
+  /// Convert a clockwise rotation in degrees into its corresponding enum value.
+  /// A rotation that isn't a multiple of 90 degrees gives `None`.
+  pub fn from_degrees(degrees: i32) -> Option<Orientation> {
+    match degrees.rem_euclid(360) {
+      0 => Some(Orientation::Normal),
+      90 => Some(Orientation::Rotate90),
+      180 => Some(Orientation::Rotate180),
+      270 => Some(Orientation::Rotate270),
+      _ => None,
     }
+  }
+
+  /// Extract orientation from a TiffIFD. If the given TiffIFD has an invalid
+  /// value or contains no orientation data `None` is returned
+  fn from_tiff(tiff: &IFD) -> Option<Orientation> {
+    let orientation = tiff.get_entry(TiffCommonTag::Orientation)?.value.get_u16(0).ok().flatten()?;
+    Orientation::from_u16(orientation)
   }
 
   /// Convert orientation to an image flip operation tuple. The first field is
@@ -417,7 +470,7 @@ impl Orientation {
   /// correct result, flipping must be done before transposing.
   pub fn to_flips(&self) -> (bool, bool, bool) {
     match *self {
-      Orientation::Normal | Orientation::Unknown => (false, false, false),
+      Orientation::Normal => (false, false, false),
       Orientation::VerticalFlip => (false, false, true),
       Orientation::HorizontalFlip => (false, true, false),
       Orientation::Rotate180 => (false, true, true),
@@ -442,10 +495,41 @@ impl Orientation {
     }
   }
 
+  /// The orientation of applying `self` first and `next` afterwards
+  pub fn then(self, next: Orientation) -> Orientation {
+    // Matrices of the orientations for x to the right and y down
+    let matrix = |orientation: Orientation| -> [[i8; 2]; 2] {
+      match orientation {
+        Orientation::Normal => [[1, 0], [0, 1]],
+        Orientation::HorizontalFlip => [[-1, 0], [0, 1]],
+        Orientation::Rotate180 => [[-1, 0], [0, -1]],
+        Orientation::VerticalFlip => [[1, 0], [0, -1]],
+        Orientation::Transpose => [[0, 1], [1, 0]],
+        Orientation::Rotate90 => [[0, -1], [1, 0]],
+        Orientation::Transverse => [[0, -1], [-1, 0]],
+        Orientation::Rotate270 => [[0, 1], [-1, 0]],
+      }
+    };
+    let (a, b) = (matrix(self), matrix(next));
+    let product = [0, 1].map(|row| [0, 1].map(|col| b[row][0] * a[0][col] + b[row][1] * a[1][col]));
+    [
+      Orientation::Normal,
+      Orientation::HorizontalFlip,
+      Orientation::Rotate180,
+      Orientation::VerticalFlip,
+      Orientation::Transpose,
+      Orientation::Rotate90,
+      Orientation::Transverse,
+      Orientation::Rotate270,
+    ]
+    .into_iter()
+    .find(|orientation| matrix(*orientation) == product)
+    .unwrap_or(Orientation::Normal)
+  }
+
   /// Convert orientation to the Tiff Orientation value
   pub fn to_u16(&self) -> u16 {
     match *self {
-      Orientation::Unknown => 0,
       Orientation::Normal => 1,
       Orientation::HorizontalFlip => 2,
       Orientation::Rotate180 => 3,
@@ -507,11 +591,24 @@ pub(crate) fn ok_cfa_image_with_black_white(camera: Camera, cpp: usize, wb_coeff
 }
    */
 
+/// The root, EXIF or GPS IFD of a TIFF structure, `None` for other well-known IFDs
+pub(crate) fn tiff_ifd(root: &IFD, wk_ifd: WellKnownIFD) -> Option<Arc<IFD>> {
+  let sub_ifd = |tag: ExifTag| root.get_sub_ifd_all(tag).and_then(|list| list.first());
+  match wk_ifd {
+    WellKnownIFD::Root => Some(root),
+    WellKnownIFD::Exif => sub_ifd(ExifTag::ExifOffset),
+    WellKnownIFD::ExifGps => sub_ifd(ExifTag::GPSInfo),
+    _ => None,
+  }
+  .cloned()
+  .map(Arc::new)
+}
+
 pub(crate) fn dynamic_image_from_jpeg_interchange_format(ifd: &IFD, rawsource: &RawSource) -> Result<DynamicImage> {
   let offset = fetch_tiff_tag!(ifd, ExifTag::JPEGInterchangeFormat).force_usize(0) as u64;
   let size = fetch_tiff_tag!(ifd, ExifTag::JPEGInterchangeFormatLength).force_usize(0) as u64;
   let buf = rawsource.subview(offset, size)?;
-  image::load_from_memory_with_format(buf, ImageFormat::Jpeg).map_err(|err| RawlerError::DecoderFailed(format!("Failed to read JPEG image: {:?}", err)))
+  image::load_from_memory_with_format(buf, ImageFormat::Jpeg).map_err(|err| decoder_error!("Failed to read JPEG image: {:?}", err))
 }
 
 pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result<DynamicImage> {
@@ -527,13 +624,13 @@ pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result
         match cpp {
           1 => Ok(DynamicImage::ImageLuma8(
             ImageBuffer::<Luma<u8>, Vec<u8>>::from_raw(tiff_width as u32, tiff_height as u32, buf.to_vec())
-              .ok_or(RawlerError::DecoderFailed(format!("Create RGB thumbnail from strip failed")))?,
+              .ok_or(decoder_error!("Create RGB thumbnail from strip failed"))?,
           )),
           3 => Ok(DynamicImage::ImageRgb8(
             ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(tiff_width as u32, tiff_height as u32, buf.to_vec())
-              .ok_or(RawlerError::DecoderFailed(format!("Create RGB thumbnail from strip failed")))?,
+              .ok_or(decoder_error!("Create RGB thumbnail from strip failed"))?,
           )),
-          _ => unimplemented!(),
+          _ => Err(decoder_error!("Unsupported image with {} samples per pixel", cpp)),
         }
       }
       9..=16 => {
@@ -544,25 +641,22 @@ pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result
         };
         match cpp {
           1 => Ok(DynamicImage::ImageLuma16(
-            ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw((tiff_width) as u32, tiff_height as u32, samples)
-              .ok_or(RawlerError::DecoderFailed(format!("Create Y image failed")))?,
+            ImageBuffer::<Luma<u16>, Vec<u16>>::from_raw((tiff_width) as u32, tiff_height as u32, samples).ok_or(decoder_error!("Create Y image failed"))?,
           )),
           3 => Ok(DynamicImage::ImageRgb16(
-            ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw((tiff_width) as u32, tiff_height as u32, samples)
-              .ok_or(RawlerError::DecoderFailed(format!("Create RGB image failed")))?,
+            ImageBuffer::<Rgb<u16>, Vec<u16>>::from_raw((tiff_width) as u32, tiff_height as u32, samples).ok_or(decoder_error!("Create RGB image failed"))?,
           )),
-          _ => unimplemented!(),
+          _ => Err(decoder_error!("Unsupported image with {} samples per pixel", cpp)),
         }
       }
-      _ => unimplemented!(),
+      _ => Err(decoder_error!("Unsupported image with {} bits per sample", bits)),
     },
     RawImageData::Float(samples) => match cpp {
       3 => Ok(DynamicImage::ImageRgb32F(
         // This may not work, rescaling required.
-        ImageBuffer::<Rgb<f32>, Vec<f32>>::from_raw(tiff_width as u32, tiff_height as u32, samples)
-          .ok_or(RawlerError::DecoderFailed(format!("Create RGB image failed")))?,
+        ImageBuffer::<Rgb<f32>, Vec<f32>>::from_raw(tiff_width as u32, tiff_height as u32, samples).ok_or(decoder_error!("Create RGB image failed"))?,
       )),
-      _ => unimplemented!(),
+      _ => Err(decoder_error!("Unsupported floating point image with {} samples per pixel", cpp)),
     },
   }
 }
@@ -575,11 +669,14 @@ pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result
 /// buffer is cropped to the nominal image dimensions (removing any codec
 /// padding), and optional post-processing steps are applied:
 ///
-/// * **Linearisation** — if a `Linearization` tag is present its lookup table
-///   is applied to every `u16` pixel.
-/// * **Deinterleaving** — if DNG 1.7.1 `RowInterleaveFactor` /
-///   `ColumnInterleaveFactor` tags indicate 2×2 interleaving, pixels are
+/// * **Sub-tile blocks** — if a DNG `SubTileBlockSize` tag is present, the
+///   blocks within each tile (or strip) are reordered before cropping.
+/// * **Deinterleaving** — if DNG `RowInterleaveFactor` / DNG 1.7.1
+///   `ColumnInterleaveFactor` tags are present, rows and columns are
 ///   reordered.
+///
+/// A DNG `LinearizationTable` is not applied here, as it must be applied
+/// after OpcodeList1 (see [`RawImage::apply_scaling`]).
 ///
 /// # Supported combinations
 ///
@@ -589,8 +686,11 @@ pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result
 /// | `Uint` (u16)  | ModernJPEG (lossy or lossless) | Strips / Tiles |
 /// | `Uint` (u16)  | LossyJPEG                      | Strips / Tiles |
 /// | `Uint` (u16)  | JPEG-XL                        | Strips / Tiles |
+/// | `Uint` (u16)  | Deflate (8 / 16 bit)           | Strips / Tiles |
+/// | `Uint` (>16 bits, as f32) | None / Deflate (32 bit)  | Strips / Tiles |
 /// | `IEEEFP` (f32)| None                           | Strips / Tiles |
-/// | `IEEEFP` (f32)| Deflate                        | Tiles          |
+/// | `IEEEFP` (f32)| Deflate                        | Strips / Tiles |
+/// | `IEEEFP` (f32)| JPEG-XL (16 bit)               | Strips / Tiles |
 ///
 /// All other combinations return an error.
 ///
@@ -604,7 +704,13 @@ pub(crate) fn dynamic_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result
 /// Returns an error if required tags are missing, the compression /
 /// storage combination is unsupported, or any decompressor fails.
 pub fn plain_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result<RawImageData> {
-  let dummy = false;
+  plain_image_from_ifd_ext(ifd, rawsource, false, false)
+}
+
+/// Same as [`plain_image_from_ifd`], `ljpeg_dng_bug` enables the 16-bit LJPEG
+/// deviation used by DNG files with DNGVersion < 1.1.0.0. With `dummy`, the
+/// pixels are not decoded and the returned data is empty.
+pub fn plain_image_from_ifd_ext(ifd: &IFD, rawsource: &RawSource, ljpeg_dng_bug: bool, dummy: bool) -> Result<RawImageData> {
   let endian = ifd.endian;
   let tiff_width = fetch_tiff_tag!(ifd, TiffCommonTag::ImageWidth).force_usize(0);
   let tiff_height = fetch_tiff_tag!(ifd, TiffCommonTag::ImageLength).force_usize(0);
@@ -612,7 +718,6 @@ pub fn plain_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result<RawImage
   let bits = fetch_tiff_tag!(ifd, TiffCommonTag::BitsPerSample).force_u32(0);
   let sample_format = SampleFormat::extract(ifd)?.unwrap_or(SampleFormat::Uint);
   let compression = CompressionMethod::extract(ifd)?.unwrap_or(CompressionMethod::None);
-  let pi = PhotometricInterpretation::extract(ifd)?.unwrap_or(PhotometricInterpretation::BlackIsZero);
 
   log::debug!(
     "plain_image_from_ifd(): {}x{}, cpp={}, bits={}, compression={:?}, sample_format={:?}, data_mode={:?}, endian={:?}",
@@ -627,57 +732,65 @@ pub fn plain_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result<RawImage
   );
 
   match sample_format {
+    // Unsigned integer data with more than 16 bits does not fit into u16 storage,
+    // so it is returned as f32 holding the raw integer values.
+    SampleFormat::Uint if bits > 16 => {
+      let pixbuf = match (compression, ifd.data_mode()?) {
+        (CompressionMethod::None, DataMode::Strips) => decode_strips::<f32>(rawsource, ifd, PackedIntDecompressor::new(bits, endian), dummy)?,
+        (CompressionMethod::None, DataMode::Tiles) => decode_tiles::<f32>(rawsource, ifd, PackedIntDecompressor::new(bits, endian), dummy)?,
+        // Deflate is allowed for 32-bit integer data
+        (CompressionMethod::Deflate, data_mode) if bits == 32 => {
+          let predictor = ifd.get_entry(TiffCommonTag::Predictor).map(|tag| tag.force_u16(0)).unwrap_or(1);
+          let dc = DeflateIntDecompressor::new(cpp, predictor, bits, endian).map_err(RawlerError::decoder_failed)?;
+          match data_mode {
+            DataMode::Strips => decode_strips::<f32>(rawsource, ifd, dc, dummy)?,
+            DataMode::Tiles => decode_tiles::<f32>(rawsource, ifd, dc, dummy)?,
+          }
+        }
+        _ => {
+          return Err(decoder_error!(
+            "Unsupported compression method: {:?}, storage: {:?}, bits: {}",
+            compression,
+            ifd.data_mode()?,
+            bits
+          ));
+        }
+      };
+      let pixbuf = reorder_and_crop(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      let pixbuf = deinterleave(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      Ok(RawImageData::Float(pixbuf.into_inner()))
+    }
     SampleFormat::Uint => {
       let mut pixbuf = match (compression, ifd.data_mode()?) {
         (CompressionMethod::None, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, PackedDecompressor::new(bits, endian), dummy)?,
         (CompressionMethod::None, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, PackedDecompressor::new(bits, endian), dummy)?,
-        (CompressionMethod::ModernJPEG, DataMode::Strips) => {
-          if (pi == PhotometricInterpretation::YCbCr && bits == 8) || (pi == PhotometricInterpretation::BlackIsZero && bits == 8) {
-            decode_strips::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?
-          } else {
-            decode_strips::<u16>(rawsource, ifd, LJpegDecompressor::new(), dummy)?
-          }
-        }
-        (CompressionMethod::ModernJPEG, DataMode::Tiles) => {
-          if (pi == PhotometricInterpretation::YCbCr && bits == 8) || (pi == PhotometricInterpretation::BlackIsZero && bits == 8) {
-            decode_tiles::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?
-          } else {
-            decode_tiles::<u16>(rawsource, ifd, LJpegDecompressor::new(), dummy)?
-          }
-        }
+        (CompressionMethod::ModernJPEG, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, ModernJpegDecompressor::new(ljpeg_dng_bug), dummy)?,
+        (CompressionMethod::ModernJPEG, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, ModernJpegDecompressor::new(ljpeg_dng_bug), dummy)?,
         (CompressionMethod::LossyJPEG, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?,
         (CompressionMethod::LossyJPEG, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegDecompressor::new(), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Strips) => decode_strips::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
         (CompressionMethod::JPEGXL, DataMode::Tiles) => decode_tiles::<u16>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
+        // Deflate is allowed for 8 and 16-bit masks
+        (CompressionMethod::Deflate, data_mode) => {
+          let predictor = ifd.get_entry(TiffCommonTag::Predictor).map(|tag| tag.force_u16(0)).unwrap_or(1);
+          let dc = DeflateIntDecompressor::new(cpp, predictor, bits, endian).map_err(RawlerError::decoder_failed)?;
+          match data_mode {
+            DataMode::Strips => decode_strips::<u16>(rawsource, ifd, dc, dummy)?,
+            DataMode::Tiles => decode_tiles::<u16>(rawsource, ifd, dc, dummy)?,
+          }
+        }
         _ => {
-          return Err(RawlerError::DecoderFailed(format!(
+          return Err(decoder_error!(
             "Unsupported compression method: {:?}, storage: {:?}",
             compression,
             ifd.data_mode()?
-          )));
+          ));
         }
       };
 
-      // We need to crop first, before we do stuff like deinterleaving.
-      // Padded pixels on output by LJPEG compression will corrupt deinterleave.
-      pixbuf = pixbuf.into_crop(Rect::new(Point::zero(), Dim2::new(tiff_width * cpp, tiff_height)));
-
-      if let Some(lintable) = ifd.get_entry(TiffCommonTag::Linearization) {
-        apply_linearization(&mut pixbuf, &lintable.value, bits);
-      }
-
-      // DNG 1.7.1 may store JPEG-XL data in interleaved format
-      let col_ilf = ifd.get_entry(DngTag::ColumnInterleaveFactor).map(|tag| tag.force_u16(0)).unwrap_or(1);
-      let row_ilf = ifd.get_entry(DngTag::RowInterleaveFactor).map(|tag| tag.force_u16(0)).unwrap_or(1);
-      match (row_ilf, col_ilf) {
-        (1, 1) => {}
-        (2, 2) => {
-          // Make sure pixbuf is properly cropped (e.g. LJPEG padding)
-          pixbuf = deinterleave2x2(&pixbuf)?;
-        }
-        _ => todo!(),
-      }
-      return Ok(RawImageData::Integer(pixbuf.into_inner()));
+      pixbuf = reorder_and_crop(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      pixbuf = deinterleave(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      Ok(RawImageData::Integer(pixbuf.into_inner()))
     }
     // Floating Point (IEEE) storage
     SampleFormat::IEEEFP => {
@@ -685,36 +798,124 @@ pub fn plain_image_from_ifd(ifd: &IFD, rawsource: &RawSource) -> Result<RawImage
       let mut pixbuf = match (compression, ifd.data_mode()?) {
         (CompressionMethod::None, DataMode::Strips) => decode_strips::<f32>(rawsource, ifd, PackedDecompressor::new(bits, endian), dummy)?,
         (CompressionMethod::None, DataMode::Tiles) => decode_tiles::<f32>(rawsource, ifd, PackedDecompressor::new(bits, endian), dummy)?,
-        (CompressionMethod::Deflate, DataMode::Tiles) => {
-          let predictor = fetch_tiff_tag!(ifd, TiffCommonTag::Predictor).force_u16(0);
-          decode_tiles::<f32>(rawsource, ifd, DeflateDecompressor::new(cpp, predictor, bits), dummy)?
+        (CompressionMethod::Deflate, data_mode) => {
+          let predictor = ifd.get_entry(TiffCommonTag::Predictor).map(|tag| tag.force_u16(0)).unwrap_or(1);
+          let dc = DeflateDecompressor::new(cpp, predictor, bits, endian).map_err(RawlerError::decoder_failed)?;
+          match data_mode {
+            DataMode::Strips => decode_strips::<f32>(rawsource, ifd, dc, dummy)?,
+            DataMode::Tiles => decode_tiles::<f32>(rawsource, ifd, dc, dummy)?,
+          }
         }
+        (CompressionMethod::JPEGXL, DataMode::Strips) => decode_strips::<f32>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
+        (CompressionMethod::JPEGXL, DataMode::Tiles) => decode_tiles::<f32>(rawsource, ifd, JpegXLDecompressor::new(bits), dummy)?,
         _ => {
-          return Err(RawlerError::DecoderFailed(format!(
+          return Err(decoder_error!(
             "Unsupported compression method: {:?}, storage: {:?}",
             compression,
             ifd.data_mode()?
-          )));
+          ));
         }
       };
 
-      // We need to crop first, before we do stuff like deinterleaving.
-      // Padded pixels on output by LJPEG compression will corrupt deinterleave.
-      pixbuf = pixbuf.into_crop(Rect::new(Point::zero(), Dim2::new(tiff_width * cpp, tiff_height)));
-
-      // TODO: other corrections (see u16 code above)?
-
-      return Ok(RawImageData::Float(pixbuf.into_inner()));
+      pixbuf = reorder_and_crop(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      pixbuf = deinterleave(pixbuf, ifd, tiff_width, tiff_height, cpp)?;
+      Ok(RawImageData::Float(pixbuf.into_inner()))
     }
-    _ => unimplemented!("other sample-formats"),
+    _ => Err(decoder_error!("Unsupported sample format: {:?}", sample_format)),
   }
+}
+
+/// Reorder sub-tile blocks (DNG SubTileBlockSize) and crop the decoded buffer
+/// to the image size.
+///
+/// The crop must happen before deinterleaving, as padded pixels (e.g. from
+/// LJPEG tiles) would corrupt it.
+fn reorder_and_crop<T>(mut pixbuf: Pix2D<T>, ifd: &IFD, width: usize, height: usize, cpp: usize) -> Result<Pix2D<T>>
+where
+  T: SubPixel,
+{
+  if let Some(block_size) = ifd.get_entry(DngTag::SubTileBlockSize) {
+    let (block_rows, block_cols) = (block_size.force_usize(0), block_size.force_usize(1));
+    // SubTileBlockSize is only in effect for more than one block row
+    if block_rows > 1 {
+      // Strips are handled as tiles with full image width
+      let (tile_w, tile_h) = match ifd.data_mode()? {
+        DataMode::Tiles => (
+          fetch_tiff_tag!(ifd, TiffCommonTag::TileWidth).force_usize(0),
+          fetch_tiff_tag!(ifd, TiffCommonTag::TileLength).force_usize(0),
+        ),
+        DataMode::Strips => (
+          width,
+          ifd
+            .get_entry(TiffCommonTag::RowsPerStrip)
+            .map(|tag| tag.force_usize(0))
+            .unwrap_or(height)
+            .min(height),
+        ),
+      };
+      reorder_sub_tile_blocks(&mut pixbuf, cpp, tile_w, tile_h, block_rows, block_cols).map_err(RawlerError::decoder_failed)?;
+    }
+  }
+  Ok(pixbuf.into_crop(Rect::new(Point::zero(), Dim2::new(width * cpp, height))))
+}
+
+/// Restore row and column order of interleaved images (DNG RowInterleaveFactor
+/// and ColumnInterleaveFactor).
+fn deinterleave<T>(pixbuf: Pix2D<T>, ifd: &IFD, width: usize, height: usize, cpp: usize) -> Result<Pix2D<T>>
+where
+  T: SubPixel,
+{
+  let row_ilf = ifd.get_entry(DngTag::RowInterleaveFactor).map(|tag| tag.force_usize(0)).unwrap_or(1);
+  let col_ilf = ifd.get_entry(DngTag::ColumnInterleaveFactor).map(|tag| tag.force_usize(0)).unwrap_or(1);
+  Ok(match (row_ilf, col_ilf) {
+    (0, _) | (_, 0) => {
+      return Err(decoder_error!("Invalid interleave factors: rows {}, columns {}", row_ilf, col_ilf));
+    }
+    (1, 1) => pixbuf,
+    // DNG 1.7.1 may store JPEG-XL data in 2x2 interleaved format, the fast path
+    // requires fields of equal size
+    (2, 2) if cpp == 1 && width.is_multiple_of(2) && height.is_multiple_of(2) => deinterleave2x2(&pixbuf).map_err(RawlerError::decoder_failed)?,
+    (row_ilf, col_ilf) => {
+      let mut pixbuf = pixbuf;
+      if row_ilf > 1 && row_ilf < height {
+        pixbuf = deinterleave_rows(&pixbuf, row_ilf);
+      }
+      if col_ilf > 1 && col_ilf < width {
+        pixbuf = deinterleave_cols(&pixbuf, cpp, col_ilf);
+      }
+      pixbuf
+    }
+  })
+}
+
+/// Bytes of `width` × `height` pixels of `bits` bits, an error of `format`
+/// for an image without pixels or a size that overflows
+pub(crate) fn image_bytes(format: &str, width: usize, height: usize, bits: usize) -> Result<usize> {
+  width
+    .checked_mul(height)
+    .and_then(|pixels| pixels.checked_mul(bits))
+    .filter(|_| width > 0 && height > 0)
+    .map(|bits| bits.div_ceil(8))
+    .ok_or_else(|| decoder_error!("{}: invalid image size {}x{}", format, width, height))
+}
+
+/// The bytes of a tag value, an error if it is no byte data or shorter than
+/// `len` bytes
+pub(crate) fn tag_data(value: &Value, len: usize) -> Result<&[u8]> {
+  let data = value.get_data()?;
+  if data.len() < len {
+    return Err(decoder_error!("Tag data has {} bytes, but {} bytes are required", data.len(), len));
+  }
+  Ok(data)
 }
 
 /// Decodes a strip-organised raw image into a flat pixel buffer.
 ///
 /// Reads strip offsets and byte counts from `raw` (TIFF tags `StripOffsets`,
 /// `StripByteCounts`, `RowsPerStrip`, `ImageWidth`, `ImageLength`, and
-/// `SamplesPerPixel`) and decompresses every strip with `dc`.
+/// `SamplesPerPixel`) and decompresses every strip with `dc`. Strips of data
+/// with a fixed size (see [`Decompressor::data_size`]) are read with that size
+/// if their StripByteCounts value is smaller and the file has the bytes.
 ///
 /// # Arguments
 /// * `file` - Source file handle used to read strip data.
@@ -730,26 +931,50 @@ pub(super) fn decode_strips<T>(file: &RawSource, raw: &IFD, dc: impl for<'a> Dec
 where
   T: SubPixel,
 {
-  let (strips, cont) = raw.strip_data(file)?;
   let width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
   let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
   let cpp = fetch_tiff_tag!(raw, TiffCommonTag::SamplesPerPixel).force_usize(0);
-  let rows_per_strip = raw.get_entry(TiffCommonTag::RowsPerStrip).map(|tag| tag.force_usize(0)).unwrap_or(height);
-  let line_width = width * cpp;
+  // More rows per strip than the image has are the same as one strip
+  let rows_per_strip = raw
+    .get_entry(TiffCommonTag::RowsPerStrip)
+    .map(|tag| tag.force_usize(0))
+    .unwrap_or(height)
+    .min(height);
+  if rows_per_strip == 0 {
+    return Err(decoder_error!("Strips of 0 rows are invalid"));
+  }
+  // The samples have up to 32 bits
+  let line_width = width
+    .checked_mul(cpp)
+    .ok_or_else(|| decoder_error!("Image of {} samples per pixel overflows", cpp))?;
+  image_bytes("Strips", line_width, height, 32)?;
+  // The last strip has the remaining rows
+  let (strips, cont) = raw.strip_data_with_size(file, |strip| {
+    let rows = rows_per_strip.min(height.saturating_sub(strip.saturating_mul(rows_per_strip)));
+    dc.data_size(rows, line_width).map(|bytes| bytes as u64)
+  })?;
   // If we have a continous buffer, we can optimize decompression of multiple strips.
   if let Some(src) = cont
     && dc.can_skip_rows()
   {
     // Some decompressors performing badly when skip_rows is > 0, because they need to
     // decompress the skipped rows anyway.
-    Ok(decompress_lines_fn(width * cpp, height, dummy, &|line, row| {
-      dc.decompress(src, row, std::iter::once(line), line_width)
-    })?)
+    Ok(
+      decompress_lines_fn(line_width, height, dummy, &|line, row| {
+        dc.decompress(src, row, std::iter::once(line), line_width)
+      })
+      .map_err(RawlerError::decoder_failed)?,
+    )
   } else {
-    Ok(decompress_strips_fn(width * cpp, height, rows_per_strip, dummy, &|lines, strip, _row| {
-      let src = strips[strip];
-      dc.decompress(src, 0, lines.chunks_exact_mut(line_width), line_width)
-    })?)
+    Ok(
+      decompress_strips_fn(line_width, height, rows_per_strip, dummy, &|lines, strip, _row| {
+        let src = strips
+          .get(strip)
+          .ok_or_else(|| format!("Strip {} is missing, the image has {} strips", strip, strips.len()))?;
+        dc.decompress(src, 0, lines.chunks_exact_mut(line_width), line_width)
+      })
+      .map_err(RawlerError::decoder_failed)?,
+    )
   }
 }
 
@@ -784,49 +1009,49 @@ where
   let cpp = fetch_tiff_tag!(raw, TiffCommonTag::SamplesPerPixel).force_usize(0);
   let twidth = fetch_tiff_tag!(raw, TiffCommonTag::TileWidth).force_usize(0); // * cpp;
   let tlength = fetch_tiff_tag!(raw, TiffCommonTag::TileLength).force_usize(0);
+  if twidth == 0 || tlength == 0 || cpp == 0 {
+    return Err(decoder_error!(
+      "Tiles of {}x{} pixels with {} samples per pixel are invalid",
+      twidth,
+      tlength,
+      cpp
+    ));
+  }
+  image_bytes("Tiles", width, height, 32)?;
 
-  let (decode_width, decode_height) = (((width - 1) / twidth + 1) * twidth, ((height - 1) / tlength + 1) * tlength);
-
-  let coltiles = (width - 1) / twidth + 1;
-  let rowtiles = (height - 1) / tlength + 1;
-  if coltiles * rowtiles != tiles_src.len() as usize {
-    return Err(format_args!("DNG: trying to decode {} tiles from {} offsets", coltiles * rowtiles, tiles_src.len()).into());
+  let coltiles = width.div_ceil(twidth);
+  let rowtiles = height.div_ceil(tlength);
+  // The tiles cover the image, the samples have up to 32 bits
+  let (decode_width, decode_height) = coltiles
+    .checked_mul(twidth)
+    .zip(rowtiles.checked_mul(tlength))
+    .ok_or_else(|| decoder_error!("Tiles of {}x{} pixels overflow", twidth, tlength))?;
+  let decode_samples = decode_width
+    .checked_mul(cpp)
+    .ok_or_else(|| decoder_error!("Tiles of {} samples per pixel overflow", cpp))?;
+  image_bytes("Tiles", decode_samples, decode_height, 32)?;
+  if coltiles.checked_mul(rowtiles) != Some(tiles_src.len()) {
+    return Err(decoder_error!(
+      "DNG: trying to decode {} tiles from {} offsets",
+      coltiles.saturating_mul(rowtiles),
+      tiles_src.len()
+    ));
   }
 
-  let mut pixbuf = alloc_image_plain_typed!(T, decode_width * cpp, decode_height, dummy);
+  let mut pixbuf = alloc_image_typed_ok!(T, decode_samples, decode_height, dummy);
 
-  let tiles = pixbuf
-    .data
-    .into_tiles_iter_mut(pixbuf.width / cpp, cpp, twidth, tlength)
-    .map_err(|_| RawlerError::DecoderFailed(format!("Unable to divide source image into tiles")))?;
+  // Each tile decodes into its region of the image
+  let view = ImageViewMut::new(&mut pixbuf.data, decode_width, decode_height, cpp);
+  let tiles = ImageRegionMut::from(view).split_regions_mut_tiled(Dim2::new(twidth, tlength));
 
   let line_width = twidth * cpp;
-  tiles.enumerate().par_bridge().try_for_each(|(tile_id, tile)| {
-    //eprintln!("Decode tile id {}", tile_id);
-    dc.decompress(tiles_src[tile_id], 0, tile.into_iter_mut(), line_width)
-  })?;
+  tiles_src
+    .par_iter()
+    .zip(tiles)
+    .try_for_each(|(src, mut tile)| dc.decompress(src, 0, tile.rows_mut(), line_width))
+    .map_err(RawlerError::decoder_failed)?;
 
   Ok(pixbuf)
-}
-
-pub(crate) fn apply_linearization(image: &mut PixU16, tbl: &Value, bits: u32) {
-  match tbl {
-    Value::Short(points) => {
-      if points.is_empty() {
-        return;
-      }
-      let table = LookupTable::new_with_bits(points, bits);
-      image.par_pixel_rows_mut().for_each(|row| {
-        let mut random = LEu32(row.as_bytes(), 0);
-        row.iter_mut().for_each(|p| {
-          *p = table.dither(*p, &mut random);
-        })
-      });
-    }
-    _ => {
-      panic!("Unsupported linear table");
-    }
-  }
 }
 
 /// The struct that holds all the info about the cameras and is able to decode a file
@@ -876,13 +1101,18 @@ impl RawLoader {
         }
       }
 
-      // For each combination of alias and mode (including the base ones) create Camera
+      // For each combination of alias and mode (including the base ones) create Camera.
+      // All of them share the UniqueCameraModel of the base camera, the clean
+      // name of an alias is its LocalizedCameraModel.
+      let base_clean_model = cam.clean_model.clone();
       for (model, clean_model) in camnames {
         for ct in cammodes.clone() {
           let mut mcam = cam.clone();
           mcam.update_from_toml(ct);
           mcam.model = model.clone();
           mcam.clean_model = clean_model.clone();
+          mcam.unique_camera_model = Some(format!("{} {}", mcam.clean_make, base_clean_model));
+          mcam.localized_camera_model = (clean_model != base_clean_model).then(|| format!("{} {}", mcam.clean_make, clean_model));
           cams.push(mcam);
         }
       }
@@ -892,7 +1122,7 @@ impl RawLoader {
     let mut naked = HashMap::new();
     for cam in cams {
       map.insert((cam.make.clone(), cam.model.clone(), cam.mode.clone()), cam.clone());
-      if cam.filesize > 0 {
+      if cam.filesize > 0 && cam.unsupported.is_none() {
         naked.insert(cam.filesize, cam);
       }
     }
@@ -906,6 +1136,11 @@ impl RawLoader {
   }
 
   /// Returns a decoder for a given buffer
+  ///
+  /// A decoder is returned for any file in a supported format, even if the camera
+  /// is not in the camera database. Metadata, thumbnails and previews can be extracted
+  /// from such files, but raw_image() fails with `RawlerError::Unsupported`.
+  /// Use [`Decoder::check_supported()`] to test for this upfront.
   pub fn get_decoder<'b>(&'b self, rawfile: &RawSource) -> Result<Box<dyn Decoder + 'b>> {
     if mrw::is_mrw(rawfile) {
       let dec = Box::new(mrw::MrwDecoder::new(rawfile, self)?);
@@ -981,9 +1216,9 @@ impl RawLoader {
           return Ok(Box::new(dng::DngDecoder::new(rawfile, tiff, self)?));
         }
 
-        // The DCS560C is really a CR2 camera so we just special case it here
+        // The DCS520C and DCS560C are really CR2 cameras so we just special case them here
         if let Some(model) = tiff.get_entry(TiffCommonTag::Model) {
-          if model.get_string().ok() == Some(&String::from("DCS560C")) {
+          if matches!(model.get_string().ok().map(String::as_str), Some("DCS520C" | "DCS560C")) {
             return use_decoder!(cr2::Cr2Decoder, rawfile, tiff, self);
           }
         }
@@ -997,10 +1232,14 @@ impl RawLoader {
             "PENTAX" => return use_decoder!(pef::PefDecoder, rawfile, tiff, self),
             "PENTAX Corporation" => return use_decoder!(pef::PefDecoder, rawfile, tiff, self),
             "RICOH IMAGING COMPANY, LTD." => return use_decoder!(pef::PefDecoder, rawfile, tiff, self),
+            // The GX-1S and GX-1L are Pentax cameras sold under the Samsung name
+            "SAMSUNG TECHWIN" => return use_decoder!(pef::PefDecoder, rawfile, tiff, self),
             "Phase One" => return use_decoder!(iiq::IiqDecoder, rawfile, tiff, self),
             "Phase One A/S" => return use_decoder!(iiq::IiqDecoder, rawfile, tiff, self),
             "Leaf" => return use_decoder!(iiq::IiqDecoder, rawfile, tiff, self),
             "Hasselblad" => return use_decoder!(tfr::TfrDecoder, rawfile, tiff, self),
+            // The Lunar is a Sony NEX-7 sold under the Hasselblad name
+            "HASSELBLAD" => return use_decoder!(arw::ArwDecoder, rawfile, tiff, self),
             "SONY" => return use_decoder!(arw::ArwDecoder, rawfile, tiff, self),
             "Mamiya-OP Co.,Ltd." => return use_decoder!(mef::MefDecoder, rawfile, tiff, self),
             "OLYMPUS IMAGING CORP." => return use_decoder!(orf::OrfDecoder, rawfile, tiff, self),
@@ -1009,6 +1248,7 @@ impl RawLoader {
             "OM Digital Solutions" => return use_decoder!(orf::OrfDecoder, rawfile, tiff, self),
             "SAMSUNG" => return use_decoder!(srw::SrwDecoder, rawfile, tiff, self),
             "SEIKO EPSON CORP." => return use_decoder!(erf::ErfDecoder, rawfile, tiff, self),
+            "Sinar AG" => return use_decoder!(sti::StiDecoder, rawfile, tiff, self),
             "EASTMAN KODAK COMPANY" => return use_decoder!(kdc::KdcDecoder, rawfile, tiff, self),
             "Eastman Kodak Company" => return use_decoder!(kdc::KdcDecoder, rawfile, tiff, self),
             "KODAK" => return use_decoder!(dcs::DcsDecoder, rawfile, tiff, self),
@@ -1029,6 +1269,7 @@ impl RawLoader {
                   .and_then(|entry| entry.as_string().cloned())
                   .unwrap_or_default(),
                 mode: String::new(),
+                reason: None,
               });
             }
           }
@@ -1057,18 +1298,35 @@ impl RawLoader {
       model: "".to_string(),
       make: "".to_string(),
       mode: "".to_string(),
+      reason: None,
     })
+  }
+
+  /// Camera of the database, supported or marked as unsupported
+  fn known_camera_with_everything(&self, make: &str, model: &str, mode: &str) -> Option<&Camera> {
+    self.cameras.get(&(make.to_string(), model.to_string(), mode.to_string()))
+  }
+
+  /// Camera of the database for the make and model of `ifd0`, supported or marked as unsupported
+  fn known_camera_with_mode(&self, ifd0: &IFD, mode: &str) -> Result<Option<&Camera>> {
+    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim_end();
+    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim_end();
+    Ok(self.known_camera_with_everything(make, model, mode))
   }
 
   /// Check support
   fn check_supported_with_everything<'a>(&'a self, make: &str, model: &str, mode: &str) -> Result<Camera> {
-    match self.cameras.get(&(make.to_string(), model.to_string(), mode.to_string())) {
-      Some(cam) => Ok(cam.clone()),
+    match self.known_camera_with_everything(make, model, mode) {
+      Some(cam) => match cam.unsupported {
+        Some(reason) => Err(RawlerError::unsupported_camera(cam, reason)),
+        None => Ok(cam.clone()),
+      },
       None => Err(RawlerError::Unsupported {
         what: String::from("Unknown camera"),
         model: model.to_string(),
         make: make.to_string(),
         mode: mode.to_string(),
+        reason: None,
       }),
     }
   }
@@ -1084,8 +1342,45 @@ impl RawLoader {
     self.check_supported_with_mode(ifd0, "")
   }
 
+  /// Look up a camera, unknown cameras get a generic definition that only
+  /// serves metadata.
+  fn lookup_camera_with_everything(&self, make: &str, model: &str, mode: &str) -> CameraLookup {
+    if let Some(camera) = self.known_camera_with_everything(make, model, mode) {
+      return match camera.unsupported {
+        Some(reason) => CameraLookup::new_unsupported(camera.clone(), reason),
+        None => CameraLookup::new_supported(camera.clone()),
+      };
+    }
+    // If only the mode is unknown, the base camera still provides clean names
+    let mut camera = self.known_camera_with_everything(make, model, "").cloned().unwrap_or_else(|| {
+      let mut camera = Camera::new();
+      camera.make = make.to_string();
+      camera.model = model.to_string();
+      camera.clean_make = make.to_string();
+      camera.clean_model = model.to_string();
+      camera
+    });
+    camera.mode = mode.to_string();
+    // The reason of an unsupported base camera applies to all of its modes
+    match camera.unsupported {
+      Some(reason) => CameraLookup::new_unsupported(camera, reason),
+      None => CameraLookup::new_unknown(camera),
+    }
+  }
+
+  fn lookup_camera_with_mode(&self, ifd0: &IFD, mode: &str) -> Result<CameraLookup> {
+    let make = fetch_tiff_tag!(ifd0, TiffCommonTag::Make).get_string()?.trim_end();
+    let model = fetch_tiff_tag!(ifd0, TiffCommonTag::Model).get_string()?.trim_end();
+    Ok(self.lookup_camera_with_everything(make, model, mode))
+  }
+
+  fn lookup_camera(&self, ifd0: &IFD) -> Result<CameraLookup> {
+    self.lookup_camera_with_mode(ifd0, "")
+  }
+
   fn decode_unsafe(&self, rawfile: &RawSource, params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
     let decoder = self.get_decoder(rawfile)?;
+    validate_image_index(decoder.as_ref(), params)?;
     decoder.raw_image(rawfile, params, dummy)
   }
 
@@ -1095,7 +1390,7 @@ impl RawLoader {
 
     match panic::catch_unwind(AssertUnwindSafe(|| self.decode_unsafe(rawfile, params, dummy))) {
       Ok(val) => val,
-      Err(_) => Err(RawlerError::DecoderFailed(format!("Caught a panic while decoding.{}", BUG))),
+      Err(_) => Err(decoder_error!("Caught a panic while decoding.{}", BUG)),
     }
   }
 
@@ -1118,7 +1413,248 @@ impl RawLoader {
   pub fn decode_unwrapped(&self, rawfile: &RawSource) -> Result<RawImageData> {
     match panic::catch_unwind(AssertUnwindSafe(|| unwrapped::decode_unwrapped(rawfile))) {
       Ok(val) => val,
-      Err(_) => Err(RawlerError::DecoderFailed(format!("Caught a panic while decoding.{}", BUG))),
+      Err(_) => Err(decoder_error!("Caught a panic while decoding.{}", BUG)),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::io::Cursor;
+
+  use super::*;
+  use crate::CFA;
+  use crate::RawImage;
+  use crate::dng::DNG_VERSION_V1_4;
+  use crate::dng::writer::DngWriter;
+  use crate::dng::{CompressionParams, CropMode, DngCompression, DngPhotometricConversion};
+  use crate::pixarray::PixU16;
+  use crate::rawimage::{BlackLevel, CFAConfig, RawPhotometricInterpretation, WhiteLevel};
+  use crate::rawsource::RawSource;
+
+  #[test]
+  fn image_bytes_of_valid_and_invalid_sizes() {
+    assert_eq!(image_bytes("T", 3, 2, 12).ok(), Some(9));
+    assert_eq!(image_bytes("T", 3, 1, 12).ok(), Some(5));
+    assert!(image_bytes("T", 0, 2, 16).is_err());
+    assert!(image_bytes("T", 2, 0, 16).is_err());
+    assert!(image_bytes("T", u32::MAX as usize, u32::MAX as usize, 64).is_err());
+    let err = image_bytes("XYZ", 0, 2, 16).err().map(|err| err.to_string());
+    assert_eq!(err.as_deref(), Some("XYZ: invalid image size 0x2"));
+  }
+
+  #[test]
+  fn orientation_from_tiff_value() {
+    for value in 1..=8 {
+      assert_eq!(Orientation::from_u16(value).map(|orientation| orientation.to_u16()), Some(value));
+    }
+    assert_eq!(Orientation::from_u16(0), None);
+    assert_eq!(Orientation::from_u16(9), None);
+  }
+
+  #[test]
+  fn orientation_from_degrees() {
+    assert_eq!(Orientation::from_degrees(0), Some(Orientation::Normal));
+    assert_eq!(Orientation::from_degrees(90), Some(Orientation::Rotate90));
+    assert_eq!(Orientation::from_degrees(180), Some(Orientation::Rotate180));
+    assert_eq!(Orientation::from_degrees(270), Some(Orientation::Rotate270));
+    assert_eq!(Orientation::from_degrees(-90), Some(Orientation::Rotate270));
+    assert_eq!(Orientation::from_degrees(450), Some(Orientation::Rotate90));
+    assert_eq!(Orientation::from_degrees(45), None);
+  }
+
+  /// Builds a minimal single-image DNG in memory, so these tests need no
+  /// sample files and run without the `rawdb` feature.
+  fn single_image_dng() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut camera = Camera::new();
+    camera.cfa = CFA::new("RGGB");
+    camera.clean_make = "DNGLab".into();
+    camera.clean_model = "Synthetic".into();
+
+    let pixels: Vec<u16> = (0..16 * 16).map(|i| (i % 4096) as u16).collect();
+    let image = PixU16::new_with(pixels, 16, 16);
+    let photometric = RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&camera));
+    let rawimage = RawImage::new(
+      camera,
+      image,
+      1,
+      [1.0, 1.0, 1.0, f32::NAN],
+      photometric,
+      Some(BlackLevel::new(&[0_u32, 0, 0, 0], 2, 2, 1)),
+      Some(WhiteLevel::new_bits(12, 1)),
+      false,
+    );
+
+    let mut buf = Cursor::new(Vec::new());
+    let mut dng = DngWriter::new(&mut buf, DNG_VERSION_V1_4)?;
+    dng.load_base_tags(&rawimage)?;
+    let mut frame = dng.subframe(0);
+    frame.raw_image(
+      &rawimage,
+      CropMode::None,
+      DngCompression::Uncompressed,
+      DngPhotometricConversion::Original,
+      &CompressionParams::default(),
+    )?;
+    frame.finalize()?;
+    dng.close()?;
+    Ok(buf.into_inner())
+  }
+
+  #[test]
+  fn validate_image_index_accepts_zero() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let source = RawSource::new_from_slice(&single_image_dng()?);
+    let decoder = crate::get_decoder(&source)?;
+
+    assert_eq!(decoder.raw_image_count()?, 1);
+    validate_image_index(
+      decoder.as_ref(),
+      &RawDecodeParams {
+        image_index: 0,
+        ..Default::default()
+      },
+    )?;
+    Ok(())
+  }
+
+  #[test]
+  fn validate_image_index_rejects_out_of_range() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let source = RawSource::new_from_slice(&single_image_dng()?);
+    let decoder = crate::get_decoder(&source)?;
+
+    for index in [1, 5, usize::MAX] {
+      let err = validate_image_index(
+        decoder.as_ref(),
+        &RawDecodeParams {
+          image_index: index,
+          ..Default::default()
+        },
+      )
+      .expect_err("an out-of-range index must be rejected");
+      assert!(err.to_string().contains("out of range"), "unexpected error for index {}: {}", index, err);
+    }
+    Ok(())
+  }
+
+  /// The guard has to hold through the public entry point, which is what
+  /// `dnglab convert --image-index` and the C API both go through. Before it
+  /// existed, asking a single-image file for image 5 quietly returned image 0,
+  /// because every decoder except CR3 ignores `image_index` outright.
+  #[test]
+  fn decode_rejects_out_of_range_index() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let source = RawSource::new_from_slice(&single_image_dng()?);
+
+    let image = crate::decode(
+      &source,
+      &RawDecodeParams {
+        image_index: 0,
+        ..Default::default()
+      },
+    )?;
+    assert_eq!((image.width, image.height), (16, 16));
+
+    let err = crate::decode(
+      &source,
+      &RawDecodeParams {
+        image_index: 1,
+        ..Default::default()
+      },
+    )
+    .expect_err("image index 1 must be rejected");
+    assert!(err.to_string().contains("out of range"), "unexpected error: {}", err);
+    Ok(())
+  }
+
+  fn assert_unsupported<T: std::fmt::Debug>(result: Result<T>, make: &str, model: &str, mode: &str) {
+    match result {
+      Err(RawlerError::Unsupported {
+        make: err_make,
+        model: err_model,
+        mode: err_mode,
+        ..
+      }) => assert_eq!((err_make.as_str(), err_model.as_str(), err_mode.as_str()), (make, model, mode)),
+      other => panic!("expected RawlerError::Unsupported, got {:?}", other),
+    }
+  }
+
+  #[test]
+  fn lookup_known_camera_is_supported() -> Result<()> {
+    let camera = crate::global_loader().lookup_camera_with_everything("NIKON CORPORATION", "NIKON 1 AW1", "12bit");
+    assert_eq!(camera.supported()?.clean_model, "1 AW1");
+    Ok(())
+  }
+
+  #[test]
+  fn lookup_unknown_mode_keeps_clean_names() {
+    let camera = crate::global_loader().lookup_camera_with_everything("NIKON CORPORATION", "NIKON 1 AW1", "99bit");
+    assert_unsupported(camera.supported(), "NIKON CORPORATION", "NIKON 1 AW1", "99bit");
+    assert_eq!(
+      (camera.metadata().clean_make.as_str(), camera.metadata().clean_model.as_str()),
+      ("Nikon", "1 AW1")
+    );
+  }
+
+  #[test]
+  fn lookup_unknown_camera_uses_file_names() {
+    let camera = crate::global_loader().lookup_camera_with_everything("NIKON CORPORATION", "NIKON Z 99", "14bit");
+    assert_unsupported(camera.supported(), "NIKON CORPORATION", "NIKON Z 99", "14bit");
+    assert_eq!(
+      (camera.metadata().clean_make.as_str(), camera.metadata().clean_model.as_str()),
+      ("NIKON CORPORATION", "NIKON Z 99")
+    );
+  }
+
+  /// Builds a minimal MEF file in memory for a Mamiya camera that is not
+  /// in the camera database.
+  fn unknown_camera_mef() -> std::result::Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut buf = Cursor::new(Vec::new());
+    let tiff = crate::formats::tiff::writer::TiffWriter::new(&mut buf)?;
+    let mut root = tiff.new_directory();
+    root.add_tag(TiffCommonTag::Make, "Mamiya-OP Co.,Ltd.");
+    root.add_tag(TiffCommonTag::Model, "MAMIYA ZD2");
+    tiff.build(root)?;
+    Ok(buf.into_inner())
+  }
+
+  #[test]
+  fn unknown_camera_provides_metadata_only() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let source = RawSource::new_from_slice(&unknown_camera_mef()?);
+    let decoder = crate::get_decoder(&source)?;
+
+    let metadata = decoder.raw_metadata(&source, &RawDecodeParams::default())?;
+    assert_eq!((metadata.make.as_str(), metadata.model.as_str()), ("Mamiya-OP Co.,Ltd.", "MAMIYA ZD2"));
+
+    assert_unsupported(decoder.check_supported(), "Mamiya-OP Co.,Ltd.", "MAMIYA ZD2", "");
+    assert_unsupported(
+      decoder.raw_image(&source, &RawDecodeParams::default(), false),
+      "Mamiya-OP Co.,Ltd.",
+      "MAMIYA ZD2",
+      "",
+    );
+    assert_unsupported(crate::decode(&source, &RawDecodeParams::default()), "Mamiya-OP Co.,Ltd.", "MAMIYA ZD2", "");
+    Ok(())
+  }
+
+  #[test]
+  fn capture_time_with_time_zones() -> Result<()> {
+    let metadata = |offset: Option<&str>, timezone: Option<Vec<i16>>| RawMetadata {
+      exif: Exif {
+        date_time_original: Some("2024:02:29 19:08:33".into()),
+        offset_time_original: offset.map(String::from),
+        timezone_offset: timezone,
+        ..Default::default()
+      },
+      ..Default::default()
+    };
+    let time = |rfc3339: &str| Some(SystemTime::from(chrono::DateTime::parse_from_rfc3339(rfc3339).expect("time")));
+    assert_eq!(metadata(Some("+02:00"), None).capture_time()?, time("2024-02-29T19:08:33+02:00"));
+    // The first TimeZoneOffset belongs to DateTimeOriginal
+    assert_eq!(metadata(None, Some(vec![-5, 3])).capture_time()?, time("2024-02-29T19:08:33-05:00"));
+    // Without a time zone, the local time zone applies
+    let date = NaiveDateTime::parse_from_str("2024:02:29 19:08:33", "%Y:%m:%d %H:%M:%S").expect("date");
+    let local = chrono::Local.from_local_datetime(&date).earliest().map(SystemTime::from);
+    assert_eq!(metadata(None, None).capture_time()?, local);
+    assert_eq!(RawMetadata::default().capture_time()?, None);
+    Ok(())
   }
 }

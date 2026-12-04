@@ -315,13 +315,21 @@ pub(super) fn refresh_face(state: &App) {
     note.set_text(&match (installed, pending, found) {
         (false, ..) => "Finding faces needs a model. Preferences says which and where.".to_string(),
         (_, true, _) => "Looking for faces…".to_string(),
-        (_, _, 0) => "No face found.".to_string(),
+        (_, _, 0) => "No Face Found".to_string(),
         (_, _, 1) => "One face found.".to_string(),
         (_, _, many) => format!("{many} faces found — these apply to all of them."),
     });
     match installed {
         true => note.remove_css_class("problem"),
         false => note.add_css_class("problem"),
+    }
+
+    match installed && !pending && found == 0 {
+        true => empty_line(note),
+        false => {
+            note.remove_css_class("empty-line");
+            note.add_css_class("note");
+        }
     }
     write_face(state);
 }
@@ -397,6 +405,14 @@ pub(super) fn ensure_faces(state: &App) {
         };
 
         refresh_face(&state);
+
+        if state.masks.faces_wanted.take() == Some(generation) {
+            if any {
+                add_face_masks(&state);
+            } else {
+                state.toast("No face found");
+            }
+        }
         refresh_found(&state);
         refresh_info(&state);
 

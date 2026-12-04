@@ -15,12 +15,13 @@ use numa::core::point::PointColour;
 use numa::core::point::PointColours;
 use numa::core::retouch::{Retouch, Spot};
 use numa::core::space::ColourSpace;
-use numa::io::catalog::{Catalog, FileType, Filter, Flag, Library, Photo, Sort};
+use numa::io::catalog::{Catalog, FileType, Filter, Flag, Info, Label, Library, Photo, Sort};
 use numa::io::dcp;
 use numa::io::export;
 use numa::io::raw;
 use numa::render;
 use numa::render::bracket;
+use numa::render::burst;
 use numa::render::sam;
 use numa::render::segment::{self, Segmentation};
 use std::cell::{Cell, RefCell};
@@ -100,9 +101,14 @@ mod album_trip;
 mod album_round;
 mod album_share;
 mod album_days;
+mod album_dates;
+mod trip_make;
+mod add_photos;
 mod text_field;
 mod export_album;
 mod client_picks;
+mod menu_marks;
+mod sidecars;
 mod grid;
 mod scrubber;
 mod merge;
@@ -110,19 +116,20 @@ mod loupe;
 mod loupe_zoom;
 mod loupe_group;
 mod band;
-mod review;
+mod choosing;
+mod head_strip;
 mod importing;
 mod import_done;
 mod import_look;
 mod import_verdict;
 mod import_jpegs;
 mod tracks;
-mod tonight;
 mod tethering;
 mod folders;
 mod sidebar;
 mod today;
 mod tidy;
+mod unusable;
 mod spots;
 mod map_view;
 mod places_page;
@@ -144,6 +151,7 @@ mod auto_plan;
 mod overlays;
 mod info;
 mod caption;
+mod info_fields;
 mod open;
 mod prefetch;
 mod clocks;
@@ -195,6 +203,7 @@ use culling::*;
 use picker::*;
 use albums::*;
 use client_picks::*;
+use sidecars::*;
 use grid::*;
 use merge::*;
 use loupe::*;
@@ -587,6 +596,8 @@ fn install_window_lifecycle(state: &App, window: &adw::ApplicationWindow) {
         move |window| {
             save_open_edits(&state);
 
+            loupe::flush_decisions(&state);
+
             if let Some(library) = state.libraries.current.borrow().as_ref() {
                 state.catalog.keep_for_offline(library.id);
             }
@@ -668,7 +679,7 @@ enum Source {
 
     Photo { id: i64, path: PathBuf },
 
-    Bracket { paths: Vec<PathBuf> },
+    Bracket { paths: Vec<PathBuf>, burst: Option<burst::Mode> },
 }
 
 impl Source {
@@ -678,28 +689,19 @@ impl Source {
 
             Source::Photo { path, .. } if raw::is_raw(path) => raw::decode_linear_best(path),
             Source::Photo { path, .. } => raw::decode_linear_any(path),
-            Source::Bracket { paths } => {
-                let mut frames = Vec::with_capacity(paths.len());
-                for path in paths {
-                    let (image, exposure) = raw::decode_with_exposure(path)?;
-                    let exposure = exposure
-                        .ok_or_else(|| format!("{} has no exposure metadata", path.display()))?;
-                    frames.push(bracket::Frame { image, exposure });
-                }
-                bracket::merge(&frames)
-            }
+            Source::Bracket { paths, burst } => merged(paths, *burst),
         }
     }
 
     fn name(&self) -> PathBuf {
         match self {
             Source::Photo { path, .. } => path.clone(),
-            Source::Bracket { paths } => {
+            Source::Bracket { paths, burst } => {
                 let stem = paths
                     .first()
                     .and_then(|path| path.file_stem())
                     .map_or_else(|| "merged".to_string(), |stem| stem.to_string_lossy().to_string());
-                PathBuf::from(format!("{stem} HDR"))
+                PathBuf::from(format!("{stem} {}", merge_name(*burst)))
             }
         }
     }

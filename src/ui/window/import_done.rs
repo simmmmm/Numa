@@ -170,8 +170,6 @@ pub(super) fn run_checked(state: &App, items: Vec<Item>, run: Run) {
             started.elapsed(),
             report.problems.len()
         );
-
-        tonight::after_import(&state, &report);
         import_verdict::done_dialog(&state, import_verdict::Done::new(run, report, receipts, kept));
     });
 }
@@ -224,6 +222,7 @@ fn catalogue(state: &App, run: &Run, report: &Report, scans: &[(PathBuf, Scan)])
     let mut opened = None;
     let mut applied: Vec<&Path> = Vec::new();
     let mut touched: Vec<Library> = Vec::new();
+    let mut from_sidecars = numa::io::catalog::SidecarReport::default();
     for place in &run.places {
         let library = match place {
             Place::Library(library) => Ok(library.clone()),
@@ -234,7 +233,10 @@ fn catalogue(state: &App, run: &Run, report: &Report, scans: &[(PathBuf, Scan)])
         let apply = |library: Library| match scans.iter().find(|(root, _)| *root == library.path) {
             Some((root, found)) if !applied.contains(&root.as_path()) => {
                 applied.push(root.as_path());
-                state.catalog.apply_scan(&library, found).map(|_| library)
+                state.catalog.apply_scan(&library, found).map(|changes| {
+                    from_sidecars.add(changes.sidecars);
+                    library
+                })
             }
             _ => Ok(library),
         };
@@ -278,12 +280,17 @@ fn catalogue(state: &App, run: &Run, report: &Report, scans: &[(PathBuf, Scan)])
         Ok(()) => kept.placed = placed.len(),
         Err(err) => state.toast(&format!("Copied, but the places were not kept: {err}")),
     }
+    tell_sidecars(state, &from_sidecars);
     if run.home {
         home_sync::keep_at_home(state, &touched);
     }
     state.libraries.filter.borrow_mut().in_one_library();
     reload_libraries(state);
     if let Some(id) = opened {
+
+        for library in &touched {
+            choosing::arrive_as_moments(state, library.id);
+        }
         select_library(state, id);
         state.stack.set_visible_child_name("library");
 

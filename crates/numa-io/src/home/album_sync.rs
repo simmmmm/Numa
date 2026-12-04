@@ -23,6 +23,9 @@ pub struct ChapterDoc {
     #[serde(default)]
     pub days: Option<[i64; 2]>,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub times: Option<Vec<i64>>,
+
     #[serde(default)]
     pub photos: BTreeSet<String>,
 }
@@ -118,6 +121,7 @@ fn chapter(agreed: Option<&ChapterDoc>, ours: &ChapterDoc, theirs: &ChapterDoc) 
         words: words(agreed.map(|a| &a.words), &ours.words, &theirs.words),
         place: three(agreed.map(|a| &a.place), &ours.place, &theirs.place),
         days: three(agreed.map(|a| &a.days), &ours.days, &theirs.days),
+        times: known(agreed.and_then(|a| a.times.as_ref()), &ours.times, &theirs.times, three),
         photos: set(agreed.map(|a| &a.photos), &ours.photos, &theirs.photos),
     }
 }
@@ -256,7 +260,15 @@ fn chapter_doc(chapter: &AlbumChapter) -> ChapterDoc {
         words: chapter.words.clone(),
         place: chapter.place.as_ref().map(|place| PlaceDoc { name: place.name.clone(), position: [place.latitude, place.longitude] }),
         days: chapter.days.map(|(first, last)| [first, last]),
+        times: Some(chapter.times.map_or_else(Vec::new, |(starts, ends)| vec![starts, ends])),
         photos: BTreeSet::new(),
+    }
+}
+
+pub fn times_kept(doc: &ChapterDoc) -> Option<(i64, i64)> {
+    match doc.times.as_deref() {
+        Some([starts, ends]) => Some((*starts, *ends)),
+        _ => None,
     }
 }
 
@@ -268,6 +280,7 @@ fn chapter_kept(album: &str, doc: &ChapterDoc) -> AlbumChapter {
         words: doc.words.clone(),
         place: doc.place.as_ref().map(|place| ChapterPlace { name: place.name.clone(), latitude: place.position[0], longitude: place.position[1] }),
         days: doc.days.map(|[first, last]| (first, last)),
+        times: times_kept(doc),
     }
 }
 
@@ -467,9 +480,11 @@ impl Round {
         let agreed_held = agreed.map(|agreed| within(agreed, &self.held));
 
         if agreed.is_none() {
-            for chapter in catalog.chapters(album)? {
+            let here = catalog.chapters(album)?;
+            for chapter in &here {
                 let same: Vec<&ChapterDoc> = theirs.chapters.iter().filter(|one| one.name.eq_ignore_ascii_case(&chapter.name)).collect();
-                if let [one] = same[..] {
+                let twice_here = here.iter().filter(|have| have.name.eq_ignore_ascii_case(&chapter.name)).count() > 1;
+                if let ([one], false) = (&same[..], twice_here) {
                     if one.key != chapter.key && !catalog.chapters(album)?.iter().any(|have| have.key == one.key) {
                         catalog.rekey_chapter(&chapter.key, &one.key)?;
                     }
@@ -639,7 +654,7 @@ mod tests {
     use super::*;
 
     fn chapter(key: &str, name: &str, words: &str, photos: &[&str]) -> ChapterDoc {
-        ChapterDoc { key: key.into(), name: name.into(), words: words.into(), place: None, days: None, photos: photos.iter().map(|id| id.to_string()).collect() }
+        ChapterDoc { key: key.into(), name: name.into(), words: words.into(), place: None, days: None, times: None, photos: photos.iter().map(|id| id.to_string()).collect() }
     }
 
     fn album(name: &str, kind: &str, chapters: Vec<ChapterDoc>) -> AlbumDoc {
@@ -718,6 +733,32 @@ mod tests {
         let long = "x".repeat(CHAPTER_WORDS_LIMIT - 3);
         let theirs = album("W", "wedding", vec![chapter("a", "Ceremony", &long, &[])]);
         assert_eq!(merge(Some(&agreed), &ours, &theirs).chapters[0].words, long);
+    }
+
+    #[test]
+    fn a_town_visited_twice_is_two_chapters_and_stays_two() {
+        let ours = album("Japan", "trip", vec![chapter("t1", "Tokyo", "", &["1"]), chapter("k", "Kyoto", "", &["2"]), chapter("t2", "Tokyo", "", &["3"])]);
+        let theirs = album("Japan", "trip", vec![chapter("t1", "Tokyo", "", &["1"]), chapter("k", "Kyoto", "", &["2"])]);
+        let merged = merge(Some(&theirs), &ours, &theirs);
+        let names: Vec<(&str, &str)> = merged.chapters.iter().map(|one| (one.key.as_str(), one.name.as_str())).collect();
+        assert_eq!(names, [("t1", "Tokyo"), ("k", "Kyoto"), ("t2", "Tokyo")], "the return to Tokyo is a chapter of its own, in trip order");
+    }
+
+    #[test]
+    fn a_chapters_order_moved_here_and_its_times_go_over_and_a_side_without_times_takes_none_away() {
+        let timed = |times: Option<Vec<i64>>| ChapterDoc { times, ..chapter("c", "Ceremony", "", &[]) };
+        let agreed = album("W", "wedding", vec![timed(Some(vec![])), chapter("d", "Dinner", "", &[])]);
+
+        let ours = album("W", "wedding", vec![chapter("d", "Dinner", "", &[]), timed(Some(vec![39_600, 50_400]))]);
+        let merged = merge(Some(&agreed), &ours, &agreed);
+        assert_eq!(merged.chapters.iter().map(|chapter| chapter.key.as_str()).collect::<Vec<_>>(), ["d", "c"]);
+        assert_eq!(merged.chapters[1].times, Some(vec![39_600, 50_400]));
+
+        let before = album("W", "wedding", vec![timed(None), chapter("d", "Dinner", "", &[])]);
+        assert_eq!(merge(Some(&merged), &merged, &before).chapters.iter().find(|chapter| chapter.key == "c").unwrap().times, Some(vec![39_600, 50_400]));
+
+        let cleared = album("W", "wedding", vec![chapter("d", "Dinner", "", &[]), timed(Some(vec![]))]);
+        assert_eq!(merge(Some(&merged), &merged, &cleared).chapters[1].times, Some(vec![]));
     }
 
     #[test]

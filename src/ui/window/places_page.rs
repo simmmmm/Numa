@@ -232,7 +232,9 @@ pub(super) fn count() -> Option<usize> {
 
 pub(super) fn count_at_start(state: &App) {
     let Some(page) = current() else { return };
+    let started = std::time::Instant::now();
     let all = photographs(state);
+    log::info!("Places: {} ms reading {} photographs on the main thread", started.elapsed().as_millis(), all.len());
     let again = glib::clone!(
         #[strong] state,
         move || count_at_start(&state)

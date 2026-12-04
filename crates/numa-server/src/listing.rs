@@ -77,6 +77,7 @@ mod tests {
             taken: Some(taken),
             rating: 0,
             flag: numa_io::catalog::Flag::None,
+            label: numa_io::catalog::Label::None,
             sharpness: None,
             blown: None,
             best_of_burst: false,

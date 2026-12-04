@@ -59,16 +59,20 @@ pub(super) fn build(state: &App) -> gtk::ActionBar {
     let rate = rate_button("win.photo-rate");
     back_to_grid(state, &rate);
     row.append(&rate);
-    acts.push(rate.upcast());
-    for button in flag_buttons(state) {
-        row.append(&button);
-        acts.push(button.upcast());
+    acts.push(rate.clone().upcast());
+    let flags = flag_buttons(state);
+    for button in &flags {
+        row.append(button);
+        acts.push(button.clone().upcast());
     }
+    let label = label_button();
+    row.append(&label);
+    acts.push(label.clone().upcast());
     let line = gtk::Separator::new(gtk::Orientation::Vertical);
     line.set_margin_start(6);
     line.set_margin_end(6);
     row.append(&line);
-    acts.push(line.upcast());
+    acts.push(line.clone().upcast());
 
     let paste = gtk::Button::with_label("Paste Settings");
     paste.add_css_class("flat");
@@ -82,15 +86,9 @@ pub(super) fn build(state: &App) -> gtk::ActionBar {
     back_to_grid(state, &album);
     row.append(&album);
 
-    acts.push(paste.upcast());
+    acts.push(paste.clone().upcast());
 
-    let merge = gtk::Button::with_label("Merge…");
-    merge.add_css_class("flat");
-    merge.set_tooltip_text(Some("Merge the selected exposures to HDR"));
-    merge.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |button| merge_selection(&state, button)
-    ));
+    let (merge, merges) = merge_button(state, &bar);
     row.append(&merge);
 
     let export = gtk::Button::new();
@@ -105,10 +103,23 @@ pub(super) fn build(state: &App) -> gtk::ActionBar {
     row.append(&more);
     row.append(&export);
 
+    let folds = Rc::new(vec![
+        Fold { widget: paste.clone().upcast(), chosen: true, item: Folded::Item("Paste Settings", "win.photo-paste", None) },
+        Fold { widget: line.clone().upcast(), chosen: true, item: Folded::Nothing },
+        Fold { widget: merge.clone().upcast(), chosen: true, item: Folded::Menu("Merge", merge.menu_model()) },
+        Fold { widget: label.clone().upcast(), chosen: true, item: Folded::Menu("Colour Label", label.menu_model()) },
+        Fold { widget: album.clone().upcast(), chosen: true, item: Folded::Albums },
+        Fold { widget: chip.clone().upcast(), chosen: false, item: Folded::Item("Select All", "fold.select-all", None) },
+        Fold { widget: rate.clone().upcast(), chosen: true, item: Folded::Menu("Rate", rate.menu_model()) },
+        Fold { widget: flags[1].clone().upcast(), chosen: true, item: Folded::Item("Reject", "win.photo-flag", Some("reject")) },
+        Fold { widget: flags[0].clone().upcast(), chosen: true, item: Folded::Item("Pick", "win.photo-flag", Some("pick")) },
+    ]);
+    let fit = folding(state, &bar, &more, folds);
+
     let update = Rc::new(glib::clone!(
+        #[strong] fit,
         #[weak] bar,
         #[weak] count,
-        #[weak] merge,
         #[weak] export,
         #[weak] album,
         #[strong] state,
@@ -123,11 +134,14 @@ pub(super) fn build(state: &App) -> gtk::ActionBar {
                 act.set_visible(chosen > 0);
             }
             album.set_visible(chosen > 0);
-            merge.set_sensitive(chosen >= 2);
+            for (action, burst) in &merges {
+                action.set_enabled(can_merge(&state, *burst));
+            }
             export.set_label(&format!("Export {number}…"));
 
             let open = chosen > 0 || state.grid.wall.choosing();
             bar.set_revealed(open && !state.loupe.reveal.reveals_child());
+            fit();
         }
     ));
     state.grid.wall.connect_selection_changed(glib::clone!(
@@ -156,18 +170,143 @@ fn lift_toasts(state: &App, bar: &gtk::ActionBar) {
     bar.connect_unmap(lift);
 }
 
-fn more_button(state: &App) -> gtk::MenuButton {
-    let more_menu = gio::Menu::new();
-    more_menu.append(Some("Tonight…"), Some("win.tonight"));
+fn merge_button(state: &App, bar: &gtk::ActionBar) -> (gtk::MenuButton, Vec<(gio::SimpleAction, Option<burst::Mode>)>) {
+    let group = gio::SimpleActionGroup::new();
+    let menu = gio::Menu::new();
+    let mut merges = Vec::new();
+    for (name, label, burst) in [
+        ("hdr", "Merge to HDR", None),
+        ("less-noise", "Merge for Less Noise", Some(burst::Mode::LessNoise)),
+        ("long-exposure", "Merge to Long Exposure", Some(burst::Mode::LongExposure)),
+    ] {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(glib::clone!(
+            #[strong] state,
+            move |_, _| merge_selection(&state, burst)
+        ));
+        group.add_action(&action);
+        menu.append(Some(label), Some(&format!("merge.{name}")));
+        merges.push((action, burst));
+    }
+    bar.insert_action_group("merge", Some(&group));
+    let merge = gtk::MenuButton::new();
+    merge.set_label("Merge");
+    merge.set_has_frame(false);
+    merge.set_menu_model(Some(&menu));
+    merge.set_tooltip_text(Some(
+        "Merge the selected photographs: exposures of a bracket to HDR, or frames of one burst for less noise or to a long exposure",
+    ));
+    back_to_grid(state, &merge);
+    (merge, merges)
+}
 
-    more_menu.append(Some("Copy File Names"), Some("win.copy-names"));
+fn more_button(state: &App) -> gtk::MenuButton {
     let more = gtk::MenuButton::new();
     more.set_icon_name("view-more-symbolic");
     more.set_has_frame(false);
-    more.set_menu_model(Some(&more_menu));
+    more.set_menu_model(Some(&more_menu(state, &[])));
     more.set_tooltip_text(Some("More"));
     back_to_grid(state, &more);
     more
+}
+
+fn folding(state: &App, bar: &gtk::ActionBar, more: &gtk::MenuButton, folds: Rc<Vec<Fold>>) -> Rc<dyn Fn()> {
+    let folded = Rc::new(Cell::new(0usize));
+    let actions = gio::SimpleActionGroup::new();
+    let select_all = gio::SimpleAction::new("select-all", None);
+    select_all.connect_activate(glib::clone!(
+        #[strong] state,
+        move |_, _| state.grid.wall.select_all()
+    ));
+    actions.add_action(&select_all);
+    bar.insert_action_group("fold", Some(&actions));
+    more.set_create_popup_func(glib::clone!(
+        #[strong] state,
+        #[strong] folds,
+        #[strong] folded,
+        move |more| more.set_menu_model(Some(&more_menu(&state, &folds[..folded.get()])))
+    ));
+    let fit: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[weak] bar,
+        #[strong] state,
+        #[strong] folds,
+        #[strong] folded,
+        move || fold(&bar, state.grid.wall.chosen() > 0, &folds, &folded)
+    ));
+
+    let again = fit.clone();
+    bar.connect_realize(move |bar| {
+        let Some(over) = bar.parent().and_downcast::<gtk::Overlay>() else { return };
+        let (fit, width) = (again.clone(), Rc::new(Cell::new(0)));
+        over.connect_get_child_position(move |over, _| {
+            if over.width() != width.replace(over.width()) {
+                let fit = fit.clone();
+                glib::idle_add_local_once(move || fit());
+            }
+            None
+        });
+    });
+    fit
+}
+
+struct Fold {
+    widget: gtk::Widget,
+
+    chosen: bool,
+    item: Folded,
+}
+
+enum Folded {
+
+    Item(&'static str, &'static str, Option<&'static str>),
+    Menu(&'static str, Option<gio::MenuModel>),
+
+    Albums,
+    Nothing,
+}
+
+fn more_menu(state: &App, folded: &[Fold]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let section = gio::Menu::new();
+    let chosen = state.grid.wall.chosen() > 0;
+    for fold in folded.iter().rev().filter(|fold| !fold.chosen || chosen) {
+        match &fold.item {
+            Folded::Item(label, action, target) => {
+                let item = gio::MenuItem::new(Some(label), None);
+                item.set_action_and_target_value(Some(action), target.map(|target| target.to_variant()).as_ref());
+                section.append_item(&item);
+            }
+            Folded::Menu(label, Some(model)) => section.append_submenu(Some(label), model),
+            Folded::Albums => {
+                if let Some(albums) = state.libraries.albums_menu.item_link(0, gio::MENU_LINK_SUBMENU) {
+                    section.append_submenu(Some("Add to Album"), &albums);
+                }
+            }
+            Folded::Menu(_, None) | Folded::Nothing => {}
+        }
+    }
+    if section.n_items() > 0 {
+        menu.append_section(None, &section);
+    }
+    menu.append(Some("Copy File Names"), Some("win.copy-names"));
+    menu
+}
+
+fn fold(bar: &gtk::ActionBar, chosen: bool, folds: &[Fold], folded: &Cell<usize>) {
+    let Some(page) = bar.parent() else { return };
+    let room = page.width() - 2 * 16;
+    if room <= 0 {
+        return;
+    }
+    for fold in folds {
+        fold.widget.set_visible(!fold.chosen || chosen);
+    }
+    let mut count = 0;
+    while count < folds.len() && bar.measure(gtk::Orientation::Horizontal, -1).1 > room {
+        folds[count].widget.set_visible(false);
+        count += 1;
+    }
+    folded.set(count);
 }
 
 pub(super) fn back_to_grid(state: &App, button: &gtk::MenuButton) {
@@ -222,6 +361,23 @@ pub(super) fn rate_button(action: &str) -> gtk::MenuButton {
     rate.set_menu_model(Some(&menu));
     rate.set_tooltip_text(Some("Rate the selection (0–5)"));
     rate
+}
+
+fn label_button() -> gtk::MenuButton {
+    let menu = gio::Menu::new();
+    for label in Label::ALL.into_iter().chain([Label::None]) {
+        let words = label.key().map_or(label.word().to_string(), |key| format!("{} ({key})", label.word()));
+        let item = gio::MenuItem::new(Some(&words), None);
+        item.set_action_and_target_value(Some("win.photo-label"), Some(&label.name().to_variant()));
+        menu.append_item(&item);
+    }
+    let button = gtk::MenuButton::new();
+    button.set_label("Colour Label");
+    button.set_always_show_arrow(true);
+    button.set_has_frame(false);
+    button.set_menu_model(Some(&menu));
+    button.set_tooltip_text(Some("Give the selection a colour label (6–9)"));
+    button
 }
 
 fn album_button(state: &App) -> gtk::MenuButton {

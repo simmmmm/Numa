@@ -1,6 +1,5 @@
 use std::{fs::metadata, io::Write, path::Path};
 
-use byteorder::{BigEndian, WriteBytesExt};
 use hex::FromHex;
 use image::DynamicImage;
 use itertools::Itertools;
@@ -10,10 +9,16 @@ use zerocopy::IntoBytes;
 
 use crate::{
   RawImage, RawImageData, RawlerError, Result,
-  decoders::{RawDecodeParams, RawMetadata, cr2::Cr2Format, cr3::Cr3Format, dng::DngFormat, iiq::IiqFormat, nef::NefFormat, pef::PefFormat, tfr::TfrFormat},
+  decoders::{
+    RawDecodeParams, RawMetadata, cr2::Cr2Format, cr3::Cr3Format, dng::DngFormat, iiq::IiqFormat, nef::NefFormat, pef::PefFormat, sti::StiFormat,
+    tfr::TfrFormat, validate_image_index,
+  },
   formats::tiff::Rational,
   formats::tiff::SRational,
-  imgop::{Rect, develop::RawDevelop},
+  imgop::{
+    Rect,
+    develop::{ProcessingStep, RawDevelop},
+  },
   rawimage::{BlackLevel, WhiteLevel},
   rawsource::RawSource,
 };
@@ -67,7 +72,8 @@ pub struct FileMetadata {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzerMetadata {
-  pub raw_params: RawParams,
+  /// Only available if the camera is supported for raw decoding
+  pub raw_params: Option<RawParams>,
   pub raw_metadata: RawMetadata,
 }
 
@@ -107,6 +113,9 @@ pub struct RawParams {
   pub bit_depth: usize,
   pub crop_area: Option<Rect>,
   pub active_area: Option<Rect>,
+  /// Masked areas of the raw image, omitted without areas
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub masked_areas: Vec<Rect>,
   pub blacklevels: BlackLevel,
   pub whitelevels: WhiteLevel,
   pub wb_coeffs: (Option<f32>, Option<f32>, Option<f32>, Option<f32>),
@@ -120,6 +129,7 @@ impl From<&RawImage> for RawParams {
       bit_depth: rawimage.bps,
       crop_area: rawimage.crop_area,
       active_area: rawimage.active_area,
+      masked_areas: rawimage.blackareas.clone(),
       blacklevels: rawimage.blacklevel.clone(),
       whitelevels: rawimage.whitelevel.clone(),
       wb_coeffs: rawimage
@@ -141,6 +151,7 @@ pub enum FormatDump {
   Pef(PefFormat),
   Iiq(IiqFormat),
   Tfr(TfrFormat),
+  Sti(StiFormat),
   Nef(NefFormat),
   Dng(DngFormat),
 }
@@ -149,7 +160,12 @@ fn file_metadata<P: AsRef<Path>>(path: P, rawfile: &RawSource) -> Result<FileMet
   let fs_meta = metadata(&path).map_err(|e| RawlerError::with_io_error("read metadata", &path, e))?;
   let digest = rawfile.digest();
   Ok(FileMetadata {
-    file_name: path.as_ref().file_name().ok_or("path has no file name")?.to_string_lossy().to_string(),
+    file_name: path
+      .as_ref()
+      .file_name()
+      .ok_or_else(|| RawlerError::invalid_input("path has no file name"))?
+      .to_string_lossy()
+      .to_string(),
     file_size: fs_meta.len(),
     digest: Some(digest.into()),
   })
@@ -159,7 +175,13 @@ pub fn analyze_metadata<P: AsRef<Path>>(path: P) -> Result<AnalyzerResult> {
   //let input = BufReader::new(File::open(&path).map_err(|e| RawlerError::with_io_error("load into buffer", &path, e))?);
   let rawfile = RawSource::new(path.as_ref())?;
   let decoder = crate::get_decoder(&rawfile)?;
-  let rawimage = decoder.raw_image(&rawfile, &RawDecodeParams::default(), true)?;
+  let raw_params = match decoder.check_supported() {
+    Ok(()) => Some(RawParams::from(&decoder.raw_image(&rawfile, &RawDecodeParams::default(), true)?)),
+    Err(err) => {
+      log::warn!("Raw parameters not available: {}", err);
+      None
+    }
+  };
 
   let mut result = AnalyzerResult {
     file: file_metadata(path, &rawfile)?,
@@ -167,10 +189,7 @@ pub fn analyze_metadata<P: AsRef<Path>>(path: P) -> Result<AnalyzerResult> {
   };
 
   let md = decoder.raw_metadata(&rawfile, &RawDecodeParams::default())?;
-  result.data = Some(AnalyzerData::Metadata(AnalyzerMetadata {
-    raw_params: RawParams::from(&rawimage),
-    raw_metadata: md,
-  }));
+  result.data = Some(AnalyzerData::Metadata(AnalyzerMetadata { raw_params, raw_metadata: md }));
   Ok(result)
 }
 
@@ -188,6 +207,7 @@ pub fn analyze_file_structure<P: AsRef<Path>>(path: P) -> Result<AnalyzerResult>
 pub fn extract_raw_pixels<P: AsRef<Path>>(path: P, params: &RawDecodeParams) -> Result<RawImage> {
   let rawfile = RawSource::new(path.as_ref())?;
   let decoder = crate::get_decoder(&rawfile)?;
+  validate_image_index(decoder.as_ref(), params)?;
   let rawimage = decoder.raw_image(&rawfile, params, false)?;
   Ok(rawimage)
 }
@@ -250,25 +270,17 @@ pub fn raw_to_srgb<P: AsRef<Path>>(path: P, params: &RawDecodeParams) -> Result<
   let rawfile = RawSource::new(path.as_ref())?;
   // Get decoder or return
   let decoder = crate::get_decoder(&rawfile)?;
+  validate_image_index(decoder.as_ref(), params)?;
   //decoder.decode_metadata(&mut rawfile)?;
   let rawimage = decoder.raw_image(&rawfile, params, false)?;
-  let dev = RawDevelop::default();
-  Ok(
-    dev
-      .develop_intermediate(&rawimage)?
-      .to_dynamic_image()
-      .ok_or("failed to convert to dynamic image")?,
-  )
-}
-
-/// Dump raw pixel data as PGM
-pub fn raw_as_pgm(width: usize, height: usize, buf: &[u16], writer: &mut dyn Write) -> std::io::Result<()> {
-  let header = format!("P5 {} {} {}\n", width, height, 65535);
-  writer.write_all(header.as_bytes())?;
-  for px in buf {
-    writer.write_u16::<BigEndian>(*px)?;
-  }
-  Ok(())
+  let dev = RawDevelop::default()
+    .without(ProcessingStep::ToneCurve)
+    .without(ProcessingStep::Denoise)
+    .without(ProcessingStep::Sharpen);
+  dev
+    .develop_image(rawimage)?
+    .to_dynamic_image()
+    .ok_or_else(|| RawlerError::general("failed to convert to dynamic image"))
 }
 
 /// Dump pixel data as PPM
@@ -276,15 +288,5 @@ pub fn rgb8_as_ppm8(width: usize, height: usize, buf: &[u8], writer: &mut dyn Wr
   let header = format!("P6 {} {} {}\n", width, height, u8::MAX);
   writer.write_all(header.as_bytes())?;
   writer.write_all(buf)?;
-  Ok(())
-}
-
-/// Dump raw pixel data as PPM
-pub fn raw_as_ppm16(width: usize, height: usize, buf: &[u16], writer: &mut dyn Write) -> std::io::Result<()> {
-  let header = format!("P6 {} {} {}\n", width, height, 65535);
-  writer.write_all(header.as_bytes())?;
-  for px in buf {
-    writer.write_u16::<BigEndian>(*px)?;
-  }
   Ok(())
 }

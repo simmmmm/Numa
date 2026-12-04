@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TREE="$(cd "${1:-$ROOT/../Numa-public}" && pwd)"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$TREE/Cargo.toml" | head -1)"
-ORT_URL=https://github.com/microsoft/onnxruntime/releases/download/v1.28.0/onnxruntime-linux-x64-1.28.0.tgz
+ORT_URL=https://github.com/simmmmm/Numa/releases/download/onnxruntime-1.28.0/onnxruntime-linux-x64-1.28.0.tgz
 ORT_SHA=a3e1b79d7bb1bf09696ce675f49e4064e6c81f6202b8225624fff0e93f8d6407
 OUT="$ROOT/target/obs"
 SRC="$OUT/numa-$VERSION"

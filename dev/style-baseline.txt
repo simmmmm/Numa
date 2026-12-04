@@ -24,7 +24,7 @@ scale	1	src/ui/window/filter.rs
 scale	1	src/ui/window/lut.rs
 scale	1	src/ui/window/preferences.rs
 scale	1	src/ui/window/presets.rs
-size	57	src/ui/style.css
+size	56	src/ui/style.css
 sans	1	src/ui/window/watermark.rs
 busy	1	src/ui/window/ai_denoise.rs
 busy	1	src/ui/window/downloads.rs
@@ -53,7 +53,6 @@ layout	2	src/ui/window/import_look.rs
 layout	2	src/ui/window/rating.rs
 layout	2	src/ui/window/reference.rs
 layout	2	src/ui/window/sidebar.rs
-layout	2	src/ui/window/tonight.rs
 layout	1	src/ui/window/export_ui.rs
 layout	1	src/ui/window/folders.rs
 layout	1	src/ui/window/grid.rs

@@ -173,12 +173,10 @@ fn person(state: &App, name: &str, face: Option<&StoredFace>) -> gtk::Button {
 }
 
 fn person_menu(state: &App, button: &gtk::Button, name: String) {
-    let click = gtk::GestureClick::new();
-    click.set_button(gtk::gdk::BUTTON_SECONDARY);
-    click.connect_pressed(glib::clone!(
+    right_click(button, glib::clone!(
         #[strong] state,
         #[weak] button,
-        move |_, _, x, y| {
+        move |x, y| {
             let model = gio::Menu::new();
             model.append(Some("Rename…"), Some("person.rename"));
             model.append(Some("Forget Name"), Some("person.forget"));
@@ -210,10 +208,10 @@ fn person_menu(state: &App, button: &gtk::Button, name: String) {
                 let popover = popover.clone();
                 glib::idle_add_local_once(move || popover.unparent());
             });
+            pass_right_clicks(&popover);
             popover.popup();
         }
     ));
-    button.add_controller(click);
 }
 
 fn rename_person(state: &App, name: &str) {

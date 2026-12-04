@@ -11,7 +11,7 @@ use numa_core::profile::DngProfile;
 use super::{
     balance, camera_midtone, camera_profile, canon_multi_exposure, demosaic_on_processor, dump_without_rendering,
     dump_without_vignetting, film_mode, find_rendering, flat, lens_for, match_camera_exposure, median_of_nine, monochrome,
-    Demosaic, Laps, BASELINE_EV, BLACK_FLOOR, EXPOSURE_STRIDE,
+    covered, dng_baseline, Demosaic, Laps, BASELINE_EV, BLACK_FLOOR, EXPOSURE_STRIDE,
 };
 
 pub struct Regions {
@@ -58,13 +58,17 @@ impl Regions {
         let (mut camera_midtone, mut asked) = (Some(camera_midtone), None);
         let mut wanted = || *asked.get_or_insert_with(|| camera_midtone.take().and_then(|midtone| midtone()));
 
-        let (developed, (width, height), profile, rendering, flips, film_mode, markesteijn, grey) = {
+        let (developed, (width, height), profile, rendering, flips, film_mode, markesteijn, grey, lift, covered) = {
             let source = rawler::rawsource::RawSource::new(path).map_err(|e| fail(e.to_string()))?;
             let decoder = rawler::get_decoder(&source).map_err(|e| fail(e.to_string()))?;
             laps.lap("read");
-            let raw = decoder.raw_image(&source, &RawDecodeParams::default(), false).map_err(|e| fail(e.to_string()))?;
+            let mut raw = decoder.raw_image(&source, &RawDecodeParams::default(), false).map_err(|e| fail(super::high_efficiency::explained(path, e)))?;
             laps.lap("decode");
+            super::photosites::fix(&mut raw);
+            laps.lap("photosites");
             let grey = monochrome(&raw);
+            let lift = dng_baseline(decoder.format_hint(), &raw);
+            let covered = covered(decoder.format_hint(), &raw);
             let mut profile = camera_profile(&raw);
             if raw.camera.make == "Canon" && canon_multi_exposure(path) == Some(true) {
                 if let Some(profile) = profile.as_mut() {
@@ -77,14 +81,14 @@ impl Regions {
             let flips = metadata
                 .as_ref()
                 .and_then(|meta| meta.exif.orientation)
-                .map_or(rawler::Orientation::Normal, rawler::Orientation::from_u16)
+                .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
                 .to_flips();
             let film_mode = film_mode(path).map(str::to_string);
             laps.lap("metadata");
 
             #[cfg(feature = "gpu")]
             if card {
-                if let Some((image, _)) = super::gpu::develop(&raw, path, Demosaic::Best, flips, profile.as_ref(), &mut wanted, &mut laps, true) {
+                if let Some((image, _)) = super::gpu::develop(&raw, path, Demosaic::Best, flips, profile.as_ref(), &mut wanted, lift, &mut laps, true) {
                     laps.report("regions", path);
                     return Ok(Self::cut_from(image, profile, rendering, film_mode));
                 }
@@ -94,9 +98,9 @@ impl Regions {
             let (developed, markesteijn) = demosaic_on_processor(raw, path, Demosaic::Best, balance(profile.as_ref()))?;
             laps.lap("demosaic");
             let dim = developed.dim();
-            (flat(developed), (dim.w, dim.h), profile, rendering, flips, film_mode, markesteijn, grey)
+            (flat(developed), (dim.w, dim.h), profile, rendering, flips, film_mode, markesteijn, grey, lift, covered)
         };
-        let lens = lens_for(path, grey);
+        let lens = lens_for(path, grey, covered);
         laps.lap("lens lookup");
         let falloff = lens.is_some() && !dump_without_vignetting();
         let bends = lens.as_ref().is_some_and(LensProfile::bends_anything);
@@ -119,7 +123,7 @@ impl Regions {
             rendering,
             film_mode,
         };
-        regions.factor = wanted().and_then(|wanted| regions.exposure_factor(wanted)).unwrap_or(1.0);
+        regions.factor = wanted().and_then(|wanted| regions.exposure_factor(wanted)).unwrap_or(lift);
         regions.clip = regions.baseline * regions.factor;
         laps.lap("exposure match");
         laps.report("regions", path);

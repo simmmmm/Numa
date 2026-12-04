@@ -464,7 +464,7 @@ impl HuffTableBuilder {
   /// Useful for testing only.
   fn _generic_table(histogram: [usize; Self::CLASSES], _resolution: f32) -> [BitArray16; HuffTableBuilder::CLASSES] {
     let mut dist: Vec<(usize, usize)> = histogram.iter().enumerate().map(|(a, b)| (a, *b)).collect();
-    dist.sort_by(|a, b| b.1.cmp(&a.1));
+    dist.sort_by_key(|a| std::cmp::Reverse(a.1));
     #[cfg(feature = "inspector")]
     for (i, f) in &dist {
       inspector!("Freq: {}: {}, {}", i, f, *f as f32 / _resolution);
@@ -551,6 +551,10 @@ impl<'a> BitstreamJPEG<'a> {
 
   pub fn flush(&mut self) -> std::io::Result<()> {
     if self.used > 0 {
+      // T.81 B.1.1.5 requires Huffman entropy segments to be padded with
+      // 1-bits to complete the final byte.
+      let pad_bits = 8 - self.used;
+      self.next |= ((1_u16 << pad_bits) - 1) as u8;
       self.internal_flush()?;
     }
     Ok(())
@@ -756,7 +760,7 @@ impl<'a> LjpegCompressor<'a> {
           .filter(|(_, code)| code.len() == bit_len)
           .map(|(ssss, code)| (ssss as u16, *code))
           .collect();
-        codes.sort_by(|a, b| a.1.cmp(&b.1));
+        codes.sort_by_key(|a| a.1);
         for (ssss, _) in codes.iter() {
           encoded.write_u8(*ssss as u8)?;
           inspector!("VAL: {}", ssss);
@@ -819,8 +823,7 @@ impl<'a> LjpegCompressor<'a> {
 /// value. This function is optimized for one and two component input
 /// as this the case for most image data.
 /// `linesize` is the count of values including padding data at the end
-#[multiversion(targets("x86_64+avx+avx2+fma+bmi1+bmi2", "x86_64+avx+avx2", "x86+sse", "aarch64+neon"))]
-//#[clone(target = "[x86|x86_64]+avx+avx2+fma+bmi1+bmi2+avx512f+avx512bw")]
+#[multiversion(targets("x86_64+avx+avx2", "x86+sse", "aarch64+neon"))]
 fn ljpeg92_diff<const NCOMP: usize, const PX: u8>(
   row_prev: &[u16],    // Previous row (for index 0 it's the same reference as row_curr)
   row_curr: &[u16],    // Current row
@@ -914,7 +917,7 @@ fn ljpeg92_diff<const NCOMP: usize, const PX: u8>(
 /// | a | x |
 #[inline(always)]
 fn pred_x<const NCOMP: usize>(_prev: &[u16], curr: &[u16], idx: usize, point_transform: u8) -> i32 {
-  unsafe { (curr.get_unchecked(idx) >> point_transform) as i32 }
+  (curr[idx] >> point_transform) as i32
 }
 
 /// Get Ra predictor by current line
@@ -923,7 +926,7 @@ fn pred_x<const NCOMP: usize>(_prev: &[u16], curr: &[u16], idx: usize, point_tra
 /// | a | x |
 #[inline(always)]
 fn pred_a<const NCOMP: usize>(_prev: &[u16], curr: &[u16], idx: usize, point_transform: u8) -> i32 {
-  unsafe { (curr.get_unchecked(idx - NCOMP) >> point_transform) as i32 }
+  (curr[idx - NCOMP] >> point_transform) as i32
 }
 
 /// Get Rb predictor by previous line
@@ -932,7 +935,7 @@ fn pred_a<const NCOMP: usize>(_prev: &[u16], curr: &[u16], idx: usize, point_tra
 /// | a | x |
 #[inline(always)]
 fn pred_b<const NCOMP: usize>(prev: &[u16], _curr: &[u16], idx: usize, point_transform: u8) -> i32 {
-  unsafe { (prev.get_unchecked(idx) >> point_transform) as i32 }
+  (prev[idx] >> point_transform) as i32
 }
 
 /// Get Rc predictor by previous line
@@ -941,7 +944,7 @@ fn pred_b<const NCOMP: usize>(prev: &[u16], _curr: &[u16], idx: usize, point_tra
 /// | a | x |
 #[inline(always)]
 fn pred_c<const NCOMP: usize>(prev: &[u16], _curr: &[u16], idx: usize, point_transform: u8) -> i32 {
-  unsafe { (prev.get_unchecked(idx - NCOMP) >> point_transform) as i32 }
+  (prev[idx - NCOMP] >> point_transform) as i32
 }
 
 #[cfg(test)]
@@ -967,14 +970,15 @@ mod tests {
     bs.flush()?;
     bs.write(16, 0b0)?;
     bs.flush()?;
-    assert_eq!(buf[0], 0b10000000);
-    assert_eq!(buf[1], 0b01011101);
-    assert_eq!(buf[2], 0b01000000);
-    assert_eq!(buf[3], 0xFF);
-    assert_eq!(buf[4], 0x00); // stuffing
-    assert_eq!(buf[5], 0xFF);
-    assert_eq!(buf[6], 0x00); // stuffing
-    assert_eq!(buf[7], 0x00);
+    assert_eq!(buf[0], 0xFF);
+    assert_eq!(buf[1], 0x00); // stuffing
+    assert_eq!(buf[2], 0b01011101);
+    assert_eq!(buf[3], 0b01111111);
+    assert_eq!(buf[4], 0xFF);
+    assert_eq!(buf[5], 0x00); // stuffing
+    assert_eq!(buf[6], 0xFF);
+    assert_eq!(buf[7], 0x00); // stuffing
+    assert_eq!(buf[8], 0x00);
     Ok(())
   }
 

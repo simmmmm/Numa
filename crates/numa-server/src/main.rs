@@ -42,6 +42,7 @@ mod timeline;
 mod today;
 mod trip_link;
 mod album_sync;
+mod trips;
 mod video;
 mod whats_new;
 
@@ -290,10 +291,16 @@ fn router(server: Arc<Server>) -> Router {
         .route("/api/v1/albums/{key}/text", put(album::album_text))
         .route("/api/v1/albums/{key}/export", get(album::export))
         .route("/api/v1/albums/{key}/days", post(album::add_day))
+        .route("/api/v1/albums/{key}/days/next", post(album::next_day))
+        .route("/api/v1/albums/{key}/days/back", post(album::put_back_day))
         .route("/api/v1/albums/{key}/days/{day}", put(album::day_report).delete(album::remove_day))
+        .route("/api/v1/albums/{key}/days/{day}/date", put(album::move_day))
         .route("/api/v1/chapters/{key}", put(album::change_chapter).delete(album::remove_chapter))
         .route("/api/v1/chapters/{key}/photos", post(album::put_photos))
         .route("/api/v1/places/find", get(album::find_places))
+        .route("/api/v1/trips", post(trips::make))
+        .route("/api/v1/trips/proposal", post(trips::proposal))
+        .route("/api/v1/albums/{key}/candidates", get(trips::candidates))
         .route("/api/v1/texts/clean", post(album::clean_text))
 
         .route("/api/v1/background", get(activity::status))
@@ -336,6 +343,7 @@ fn router(server: Arc<Server>) -> Router {
         .route("/api/v1/photos/{id}/edits", get(photos::edits_get).put(photos::edits_put).layer(axum::extract::DefaultBodyLimit::max(64 << 20)))
         .route("/api/v1/photos/{id}/marks", put(photos::marks))
         .route("/api/v1/photos/{id}/caption", put(photos::caption))
+        .route("/api/v1/photos/{id}/info", put(photos::info))
         .route("/api/v1/libraries/{id}/photos", get(timeline::in_step))
         .route("/api/v1/libraries/{id}/restore", post(manage::restore_paths))
         .route("/api/v1/libraries/{id}/sync", delete(sync::stop))

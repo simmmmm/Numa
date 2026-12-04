@@ -14,7 +14,7 @@ pub(super) fn days(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>
         all.append(&one(state, page, chapter.map(|chapter| chapter.key.as_str()), day, photos));
     }
     if add {
-        all.append(&add_row(state, page, chapter, days.last().map(|day| day.day)));
+        all.append(&add_row(state, page, chapter));
     }
     all
 }
@@ -22,8 +22,7 @@ pub(super) fn days(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>
 fn one(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout, photos: &HashMap<i64, &Photo>) -> gtk::Box {
     let block = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let name = gtk::Label::new(Some(&numa::io::album_export::day_name(day.day)));
-    name.add_css_class("album-day-name");
+    let name = album_dates::day_name(state, &page.key, chapter, day);
     let count = gtk::Label::new(Some(&match day.count {
         0 => "No photos".to_string(),
         1 => "1 photo".to_string(),
@@ -35,6 +34,15 @@ fn one(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout, ph
     name.set_valign(gtk::Align::Baseline);
     head.append(&name);
     head.append(&count);
+
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    head.append(&spacer);
+    let of = chapter.and_then(|key| page.chapters.iter().find(|have| have.key == key)).cloned();
+    head.append(&add_photos::button(state, add_photos::Into { album: page.key.clone(), album_name: page.name.clone(), chapter: of, day: Some(day.day) }));
+    if let Some(menu) = album_dates::day_menu(&page.key, chapter, day) {
+        head.append(&menu);
+    }
     block.append(&head);
     block.append(&report(state, page, chapter, day));
     if day.strip {
@@ -60,6 +68,9 @@ fn strip(state: &App, album: &str, chapter: &str, ids: &[i64], photos: &HashMap<
         tile.set_child(Some(&picture));
         tile.set_overflow(gtk::Overflow::Hidden);
         tile.add_css_class("album-tile");
+
+        let standing = tile.downgrade();
+        tile.add_controller(add_photos::drag_source(move || standing.upgrade().and_then(|tile| tile.widget_name().parse().ok())));
         let mark = gtk::Label::new(None);
         mark.add_css_class("card-badge");
         mark.set_halign(gtk::Align::Start);
@@ -218,27 +229,18 @@ fn chevrons(row: &gtk::Overlay, list: &gtk::ListView, along: &gtk::Adjustment) {
 }
 
 fn report(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout) -> gtk::Box {
-    let (album, key, number, written) = (page.key.clone(), chapter.map(str::to_string), day.day, day.count == 0);
+    let (album, key, number) = (page.key.clone(), chapter.map(str::to_string), day.day);
     let keep = {
         let (album, key) = (album.clone(), key.clone());
         Box::new(move |state: &App, words: &str| state.catalog.set_day_report(&album, key.as_deref(), number, words))
     };
-    let left = {
-        let key = key.clone();
-        Box::new(move |state: &App, words: &str, changed: bool| {
-            state.libraries.album.focus_day.replace(None);
-            if written && words.trim().is_empty() {
 
-                let (state, album, key) = (state.clone(), album.clone(), key.clone());
-                glib::idle_add_local_once(move || match state.catalog.remove_day(&album, key.as_deref(), number) {
-                    Ok(()) => album_chapter::changed(&state, &[]),
-                    Err(err) => state.toast(&err),
-                });
-            } else if changed {
-                album_round::after_a_round(state);
-            }
-        })
-    };
+    let left = Box::new(|state: &App, _: &str, changed: bool| {
+        state.libraries.album.focus_day.replace(None);
+        if changed {
+            album_round::after_a_round(state);
+        }
+    });
     let name = format!("Report of {}", numa::io::album_export::day_name(number));
 
     let prompt = format!("Write about {}", numa::io::album_export::day_name(number).split(' ').next().unwrap_or_default());
@@ -256,7 +258,7 @@ fn report(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout)
     field
 }
 
-fn add_row(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>, last: Option<i64>) -> gtk::Button {
+fn add_row(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>) -> gtk::Button {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&gtk::Image::from_icon_name("list-add-symbolic"));
     row.append(&gtk::Label::new(Some("Add a Day…")));
@@ -265,78 +267,7 @@ fn add_row(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>, last: 
     button.add_css_class("album-add-day");
     button.set_halign(gtk::Align::Start);
     button.set_child(Some(&row));
-
-    let span = (page.kind == numa::io::catalog::AlbumKind::Trip).then(|| album_words::span(page)).flatten();
-    let asked = Asked { album: page.key.clone(), name: page.name.clone(), chapter: chapter.map(|chapter| chapter.key.clone()), own: chapter.and_then(|chapter| chapter.days), span };
-    let state = state.clone();
-    button.connect_clicked(move |_| ask_day(&state, &asked, last));
+    let (state, album, key) = (state.clone(), page.key.clone(), chapter.map(|chapter| chapter.key.clone()));
+    button.connect_clicked(move |_| album_dates::add_day(&state, &album, key.as_deref()));
     button
-}
-
-struct Asked {
-    album: String,
-    name: String,
-    chapter: Option<String>,
-    own: Option<(i64, i64)>,
-    span: Option<(i64, i64)>,
-}
-
-fn ask_day(state: &App, asked: &Asked, last: Option<i64>) {
-    let span = asked.span;
-    let today = glib::DateTime::now_local().map_or(0, |now| (now.to_unix() + now.utc_offset().as_seconds()).div_euclid(86_400));
-    let first = last.map_or(asked.own.map_or(today, |(first, _)| first), |last| last + 1);
-    let first = span.map_or(first, |(from, to)| first.clamp(from, to));
-    let calendar = gtk::Calendar::new();
-    if let Ok(date) = glib::DateTime::from_unix_utc(first * 86_400) {
-        calendar.select_day(&date);
-    }
-    let ask = adw::AlertDialog::new(Some("Add a Day"), None);
-    if let Some((first, last)) = span {
-        ask.set_body(&format!("{}: {}", asked.name, album_words::days_span(first, last, true)));
-    }
-    ask.set_extra_child(Some(&calendar));
-    ask.add_response("cancel", "Cancel");
-    ask.add_response("add", "Add");
-    ask.set_default_response(Some("add"));
-    ask.set_close_response("cancel");
-    let inside = move |day: i64| span.is_none_or(|(from, to)| (from..=to).contains(&day));
-    calendar.connect_day_selected(glib::clone!(
-        #[weak] ask,
-        move |calendar| ask.set_response_enabled("add", inside(day_of(&calendar.date())))
-    ));
-    let (state, album, key) = (state.clone(), asked.album.clone(), asked.chapter.clone());
-    let page = state.libraries.album.root.clone();
-
-    let chosen: Rc<Cell<Option<i64>>> = Rc::default();
-    let closed = Rc::new(Cell::new(false));
-    let add = Rc::new(move |day: i64| match state.catalog.add_day(&album, key.as_deref(), day) {
-        Ok(()) => {
-            state.libraries.album.focus_day.replace(Some((key.clone(), day)));
-            album_chapter::changed(&state, &[]);
-        }
-        Err(err) => state.toast(&err),
-    });
-    ask.connect_response(None, glib::clone!(
-        #[strong] chosen,
-        #[strong] closed,
-        #[strong] add,
-        move |_, response| {
-            if response != "add" {
-                return;
-            }
-            let day = day_of(&calendar.date());
-            if closed.get() { add(day) } else { chosen.set(Some(day)) }
-        }
-    ));
-    ask.connect_closed(move |_| {
-        closed.set(true);
-        if let Some(day) = chosen.take() {
-            add(day);
-        }
-    });
-    ask.present(Some(&page));
-}
-
-fn day_of(date: &glib::DateTime) -> i64 {
-    glib::DateTime::from_utc(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0).map_or(0, |utc| utc.to_unix().div_euclid(86_400))
 }

@@ -109,6 +109,10 @@ impl Catalog {
             .query_row("SELECT text FROM album_days WHERE album = ?1 AND chapter = ?2 AND day = ?3", params![album, stored(chapter), day], |row| row.get(0))
             .optional()
             .map_err(text)?;
+
+        if have.is_none() && words.trim().is_empty() {
+            return Ok(());
+        }
         if have.as_deref() != Some(words.as_str()) {
             self.put_day(album, &AlbumDay { chapter: chapter.map(str::to_string), day, text: words, changed: now() })?;
         }
@@ -157,6 +161,12 @@ impl Catalog {
     }
 
     pub(super) fn days_out_of_chapter(&self, album: &str, chapter: &str) -> Result<(), String> {
+
+        for day in self.album_days(album)?.into_iter().filter(|day| day.chapter.is_none() || day.chapter.as_deref() == Some(chapter)) {
+            if day.text.trim().is_empty() {
+                self.remove_day(album, day.chapter.as_deref(), day.day)?;
+            }
+        }
         self.move_days(album, Some(chapter), album, None)
     }
 
@@ -276,6 +286,28 @@ mod tests {
 
         catalog.delete_album(&album).unwrap();
         assert!(catalog.album_days(&album).unwrap().is_empty() && catalog.album_text_kept(&album).unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_day_never_written_on_stays_where_it_was_made_and_none_is_made_by_empty_words() {
+        let (catalog, dir) = catalog("unwritten");
+        let album = catalog.create_album("Japan").unwrap();
+        let (kanazawa, tokyo) = (catalog.add_chapter(&album, "Kanazawa", None, None).unwrap().key, catalog.add_chapter(&album, "Tokyo", None, None).unwrap().key);
+
+        catalog.add_day(&album, Some(&kanazawa), 20_790).unwrap();
+        catalog.remove_chapter(&kanazawa).unwrap();
+        assert!(catalog.album_days(&album).unwrap().is_empty(), "no loose day under the chapters");
+
+        catalog.put_album_days(&album, &[AlbumDay { chapter: None, day: 20_790, text: String::new(), changed: 0 }, AlbumDay { chapter: None, day: 20_791, text: "Rain.".into(), changed: 0 }]).unwrap();
+        let extra = catalog.add_chapter(&album, "Kyoto", None, None).unwrap().key;
+        catalog.remove_chapter(&extra).unwrap();
+        assert_eq!(catalog.album_days(&album).unwrap().iter().map(|day| day.day).collect::<Vec<_>>(), [20_791]);
+        catalog.remove_day(&album, None, 20_791).unwrap();
+
+        catalog.set_day_report(&album, None, 20_791, "").unwrap();
+        catalog.set_day_report(&album, Some(&tokyo), 20_792, " ").unwrap();
+        assert!(catalog.album_days(&album).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

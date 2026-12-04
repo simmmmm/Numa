@@ -136,7 +136,7 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= SAME_TOWN
 }
 
-fn on_days(shot: &Shot, days: Option<(i64, i64)>) -> bool {
+pub fn on_days(shot: &Shot, days: Option<(i64, i64)>) -> bool {
     days.is_none_or(|(first, last)| (first..=last).contains(&day_of(shot.taken)))
 }
 
@@ -149,11 +149,24 @@ pub fn from_those_days(shot: &Shot, days: Option<(i64, i64)>) -> bool {
 }
 
 pub fn places_of(shots: &[Shot]) -> Vec<PlaceOffered> {
+    let ordered = in_time_order(shots);
+
+    let mut days_of: Vec<(&Town, i64)> = Vec::new();
+    for shot in &ordered {
+        if let Some(town) = &shot.town {
+            days_of.push((town, day_of(shot.taken)));
+        }
+    }
+    let same = |a: &Town, b: &Town| a.name == b.name && a.latitude == b.latitude && a.longitude == b.longitude;
     let mut found: Vec<PlaceOffered> = Vec::new();
-    for shot in in_time_order(shots) {
+    for shot in ordered {
         let Some(town) = &shot.town else { continue };
         let day = day_of(shot.taken);
-        match found.iter_mut().find(|have| have.town.name == town.name && have.town.latitude == town.latitude && have.town.longitude == town.longitude) {
+        let visit = found.iter_mut().rev().find(|have| same(&have.town, town)).filter(|have| {
+
+            !days_of.iter().any(|(other, at)| !same(other, town) && *at > have.last_day && *at < day)
+        });
+        match visit {
             Some(have) => {
                 have.ids.push(shot.id);
                 have.last_day = day;
@@ -367,10 +380,11 @@ mod tests {
             [
                 ("Alpha", vec![6], 20_548, 20_548),
                 ("Tokyo", vec![1, 2], 20_548, 20_548),
-                ("Kyoto", vec![3, 4], 20_549, 20_551),
-                ("Osaka", vec![5], 20_550, 20_550)
+                ("Kyoto", vec![3], 20_549, 20_549),
+                ("Osaka", vec![5], 20_550, 20_550),
+                ("Kyoto", vec![4], 20_551, 20_551)
             ],
-            "by first day, then name"
+            "by first day, then name; Kyoto after Osaka is a second visit (TRIP-010)"
         );
         assert!(places_of(&[shot(1, DAY)]).is_empty());
     }

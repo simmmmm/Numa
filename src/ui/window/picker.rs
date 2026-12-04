@@ -142,6 +142,7 @@ pub(super) fn choose_place(state: &App, place: Place) {
     reload_grid(state);
 
     offer_clocks(state);
+    sidecars::offer(state);
 
     if library {
         home_sync::opened(state);

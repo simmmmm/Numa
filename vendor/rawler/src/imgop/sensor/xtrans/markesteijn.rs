@@ -9,19 +9,20 @@
 
 use multiversion::multiversion;
 use rayon::prelude::*;
-use std::time::Instant;
+use std::{borrow::Cow, time::Instant};
 
 use crate::{
   CFA,
   cfa::{CFA_COLOR_B, CFA_COLOR_G, CFA_COLOR_R, PlaneColor},
   imgop::{
-    Rect,
-    cielab::XYZ_to_lab,
-    matrix::multiply_row1,
-    sensor::Demosaic,
-    xyz::{CIE_1931_TRISTIMULUS_D65, SRGB_TO_XYZ_D65},
+    Dim2,
+    sensor::{
+      Demosaic, check_mosaic, check_xtrans,
+      lab::rgb_to_lab,
+      tiles::{halo_tiles, inner_area, par_tiles},
+    },
   },
-  pixarray::{Color2D, PixF32, SharedColor2D},
+  pixarray::{Color2D, DisjointRegionMut, ImageRegion, ImageRegionMut},
 };
 
 /// Markesteijn demosaicing implementation for Fujifilm X-Trans sensor data.
@@ -73,18 +74,25 @@ impl XTransMarkesteijnDemosaic {
 
 impl Demosaic<f32, 3> for XTransMarkesteijnDemosaic {
   /// Debayer image by using Markesteijn (1-pass) method.
-  fn demosaic(&self, pixels: &PixF32, cfa: &CFA, _colors: &PlaneColor, roi: Rect) -> Color2D<f32, 3> {
-    if !cfa.is_rgb() {
-      panic!("CFA pattern '{}' is not a RGB pattern, can not demosaic with Markesteijn", cfa);
+  fn demosaic(&self, pixels: ImageRegion<'_, f32>, cfa: &CFA, colors: &PlaneColor) -> crate::Result<Color2D<f32, 3>> {
+    check_mosaic::<3, f32>("Markesteijn", &pixels, cfa, colors)?;
+    check_xtrans("Markesteijn", cfa)?;
+    if pixels.dim().is_empty() {
+      return Ok(Color2D::new(pixels.width(), pixels.height()));
     }
     // Measure time
     let now = Instant::now();
-    let input = pixels.crop(roi);
+    // Contiguous samples are used in place, others are copied
+    let input = match pixels.image_view() {
+      Some(view) => Cow::Borrowed(view.as_slice()),
+      None => Cow::Owned(pixels.to_vec()),
+    };
+    let roi = pixels.area();
 
     // The ROI changes the pattern if not perfectly aligned on the origin pattern
     let cfa_roi = cfa.shift(roi.p.x, roi.p.y);
 
-    let result = demosaic_impl(&input.data, roi.width(), roi.height(), &cfa_roi, self.passes);
+    let result = demosaic_impl(&input, roi.width(), roi.height(), &cfa_roi, self.passes);
     log::debug!("X-Trans Markesteijn ({}-pass) debayer time: {:.5}s", self.passes, now.elapsed().as_secs_f32());
     result
   }
@@ -96,9 +104,9 @@ impl Demosaic<f32, 3> for XTransMarkesteijnDemosaic {
 // depends only on its neighbourhood inside the margin, so the size changes the
 // work and not the picture: identical on all 70 RAFs from raw.pixls.us. 256
 // saves a little more and wants 5 MB a tile.
-const TS: usize = 128; // Tile size
+const TS: usize = 128; // Tile size, with the halo
 
-fn demosaic_impl(input: &[f32], width: usize, height: usize, cfa: &CFA, passes: usize) -> Color2D<f32, 3> {
+fn demosaic_impl(input: &[f32], width: usize, height: usize, cfa: &CFA, passes: usize) -> crate::Result<Color2D<f32, 3>> {
   let mut output = Color2D::<f32, 3>::new(width, height);
   let ndir: usize = if passes > 1 { 8 } else { 4 };
   // Cascading padding: each stage adds 1 pixel beyond the prior because it reads
@@ -115,51 +123,40 @@ fn demosaic_impl(input: &[f32], width: usize, height: usize, cfa: &CFA, passes: 
 
   border_interpolate(input, width, height, cfa, &mut output, pad_tile);
 
-  // Collect tile coordinates
-  let stride = TS - overlap;
-  let tiles: Vec<(usize, usize, usize, usize)> = (0..height)
-    .step_by(stride)
-    .flat_map(|top| {
-      (0..width).step_by(stride).filter_map(move |left| {
-        let tile_h = TS.min(height - top);
-        let tile_w = TS.min(width - left);
-        if tile_h > overlap && tile_w > overlap {
-          Some((top, left, tile_h, tile_w))
-        } else {
-          None
-        }
-      })
-    })
-    .collect();
+  // Each tile writes the pixels inside of pad_tile from the borders of its
+  // window, the pixels pad_tile from the edges of the image are interpolated
+  // by border_interpolate
+  let dim = Dim2::new(width, height);
+  let tiles = halo_tiles(dim, inner_area(dim, pad_tile), Dim2::new(TS - overlap, TS - overlap), pad_tile)?;
+  par_tiles(
+    ImageRegionMut::from(output.view_mut()),
+    &tiles,
+    || (),
+    |_, tile, region| {
+      let window = tile.window;
+      process_tile(
+        input,
+        width,
+        height,
+        cfa,
+        &allhex,
+        &green_bounds,
+        window.p.y,
+        window.p.x,
+        window.d.h,
+        window.d.w,
+        passes,
+        ndir,
+        pad_lab,
+        pad_drv,
+        pad_homo,
+        pad_tile,
+        region,
+      );
+    },
+  )?;
 
-  // SAFETY: Each tile writes to a non-overlapping region of the output buffer.
-  // Tiles step by `stride` (TS - overlap) but only write pixels within
-  // pad_tile..tile_size-pad_tile, so adjacent tiles cover adjacent, non-overlapping pixel ranges.
-  let shared_output = SharedColor2D::<f32, 3>::new(output);
-
-  tiles.par_iter().for_each(|&(top, left, tile_h, tile_w)| {
-    process_tile(
-      input,
-      width,
-      height,
-      cfa,
-      &allhex,
-      &green_bounds,
-      top,
-      left,
-      tile_h,
-      tile_w,
-      passes,
-      ndir,
-      pad_lab,
-      pad_drv,
-      pad_homo,
-      pad_tile,
-      &shared_output,
-    );
-  });
-
-  shared_output.into_inner()
+  Ok(output)
 }
 
 /// Hex neighborhood offset lookup table built from orth/patt tables (matching dcraw/LibRaw).
@@ -270,7 +267,7 @@ struct HexLut {
 /// For non-green (g=0): `c ^ 0 = c` (identity).
 /// For green (g=1): `c ^ (2 & d)` flips bit 1 when d has bit 1 set,
 /// swapping slot pairs to match the alternating row parity.
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn build_hex_lut(cfa: &CFA) -> HexLut {
   // See doc comment above for detailed explanation of these tables.
   const ORTH: [i32; 12] = [1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1];
@@ -315,7 +312,7 @@ fn build_hex_lut(cfa: &CFA) -> HexLut {
             let v = ORTH[d] * PATT[g][c * 2] + ORTH[d + 1] * PATT[g][c * 2 + 1];
             let h = ORTH[d + 2] * PATT[g][c * 2] + ORTH[d + 3] * PATT[g][c * 2 + 1];
             // Slot permutation ensures direction buffer alignment across rotations
-            let slot = c ^ (g * 2 & d);
+            let slot = c ^ ((g * 2) & d);
             lut.hex[row as usize][col as usize][0][slot] = (v, h);
             lut.hex[row as usize][col as usize][1][slot] = (v, h);
           }
@@ -366,14 +363,14 @@ fn build_hex_lut(cfa: &CFA) -> HexLut {
 /// These bounds are used by:
 /// - [`green_interpolation`]: clamping the 4 directional green estimates
 /// - [`green_recalculation`]: clamping refined green in multi-pass mode
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn compute_green_bounds(input: &[f32], width: usize, height: usize, cfa: &CFA, allhex: &HexLut) -> Vec<[f32; 2]> {
   let npix = width * height;
   let mut bounds = vec![[0.0f32; 2]; npix];
   // Numa (PERF-029): row by row on all threads — a pixel's bounds are its own
   // neighbours' — where it was one thread over the whole frame.
   bounds.par_chunks_mut(width).enumerate().skip(2).take(height.saturating_sub(4)).for_each(|(y, bounds)| {
-    for x in 2..width - 2 {
+    for x in 2..width.saturating_sub(2) {
       let idx = y * width + x;
       if cfa.color_at(y, x) == CFA_COLOR_G {
         bounds[x] = [input[idx], input[idx]];
@@ -424,7 +421,7 @@ fn border_interpolate(input: &[f32], width: usize, height: usize, cfa: &CFA, out
 }
 
 #[inline]
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn interpolate_border_pixel(input: &[f32], width: usize, height: usize, cfa: &CFA, output: &mut Color2D<f32, 3>, y: usize, x: usize) {
   let mut rgb = [0.0f32; 3];
   let mut count = [0u32; 3];
@@ -450,7 +447,7 @@ fn interpolate_border_pixel(input: &[f32], width: usize, height: usize, cfa: &CF
 }
 
 #[allow(clippy::too_many_arguments)]
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn process_tile(
   input: &[f32],
   width: usize,
@@ -468,7 +465,7 @@ fn process_tile(
   pad_drv: usize,
   pad_homo: usize,
   pad_tile: usize,
-  output: &SharedColor2D<f32, 3>,
+  output: &mut DisjointRegionMut<f32>,
 ) {
   let tpix = tile_h * tile_w;
   let mut rgb = vec![[0.0f32; 3]; ndir * tpix];
@@ -608,18 +605,10 @@ fn process_tile(
     }
   }
 
-  // Final averaging with 5x5 homogeneity summation
-  for ty in pad_tile..tile_h.saturating_sub(pad_tile) {
-    let iy = top + ty;
-    if iy >= height {
-      break;
-    }
-
-    for tx in pad_tile..tile_w.saturating_sub(pad_tile) {
-      let ix = left + tx;
-      if ix >= width {
-        break;
-      }
+  // Final averaging with 5x5 homogeneity summation into the output region,
+  // which starts at pixel pad_tile:pad_tile of the tile
+  for (ty, row) in (pad_tile..).zip(output.rows_mut()) {
+    for (tx, pixel) in (pad_tile..).zip(row.as_chunks_mut::<3>().0) {
       let ti = ty * tile_w + tx;
 
       // Sum homogeneity over 5x5 window for each direction
@@ -665,20 +654,17 @@ fn process_tile(
 
       if cnt > 0 {
         let inv = 1.0 / cnt as f32;
-        // SAFETY: Each tile writes to a unique region of the output; no concurrent writes to same index.
-        unsafe {
-          *output.inner_mut().at_mut(iy, ix) = [
-            sum[0] * inv, // Keep
-            sum[1] * inv, // Keep
-            sum[2] * inv, // Keep
-          ];
-        }
+        *pixel = [
+          sum[0] * inv, // Keep
+          sum[1] * inv, // Keep
+          sum[2] * inv, // Keep
+        ];
       }
     }
   }
 }
 
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn green_interpolation(
   input: &[f32],
   width: usize,
@@ -788,7 +774,7 @@ fn green_interpolation(
 /// Green recalculation for passes > 0 of Markesteijn 3-pass.
 /// Uses interpolated R/B values to refine green estimates via hex neighbors.
 #[allow(clippy::too_many_arguments)]
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn green_recalculation(
   width: usize,
   cfa: &CFA,
@@ -847,7 +833,7 @@ fn green_recalculation(
   }
 }
 
-#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2+fma", "x86_64+sse4.1", "aarch64+neon"))]
+#[multiversion(targets("x86_64+avx512f+avx512bw+avx512vl", "x86_64+avx+avx2", "x86_64+sse4.1", "aarch64+neon"))]
 fn rb_interpolation(
   _input: &[f32],
   _width: usize,
@@ -1041,15 +1027,4 @@ fn rb_interpolation(
       }
     }
   }
-}
-
-/// Convert linear RGB to CIELab.
-///
-/// Uses a fixed sRGB/D65 matrix for the RGB→XYZ step. This is used by
-/// Markesteijn for homogeneity comparison — exact colorimetric accuracy
-/// is not required, only consistent relative distances.
-#[inline(always)]
-pub fn rgb_to_lab(rgb: &[f32; 3]) -> [f32; 3] {
-  let xyz = multiply_row1(&SRGB_TO_XYZ_D65, &rgb);
-  XYZ_to_lab(&xyz, &CIE_1931_TRISTIMULUS_D65)
 }

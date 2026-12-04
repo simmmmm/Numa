@@ -53,18 +53,18 @@ pub struct CrwDecoder<'a> {
   #[allow(unused)]
   rawloader: &'a RawLoader,
   ciff: CiffIFD,
-  camera: Camera,
+  camera: CameraLookup,
 }
 
 impl<'a> CrwDecoder<'a> {
   pub fn new(file: &RawSource, rawloader: &'a RawLoader) -> Result<CrwDecoder<'a>> {
-    let ciff = CiffIFD::new_file(file)?;
+    let ciff = CiffIFD::new_file(file).map_err(RawlerError::decoder_failed)?;
 
     let makemodel = fetch_ciff_tag!(ciff, CiffTag::MakeModel).get_strings();
     if makemodel.len() < 2 {
-      return Err(RawlerError::DecoderFailed("CRW: MakeModel tag needs to have 2 strings".to_string()));
+      return Err(RawlerError::decoder_failed("CRW: MakeModel tag needs to have 2 strings".to_string()));
     }
-    let camera = rawloader.check_supported_with_everything(&makemodel[0], &makemodel[1], "")?;
+    let camera = rawloader.lookup_camera_with_everything(&makemodel[0], &makemodel[1], "");
 
     Ok(CrwDecoder { ciff, rawloader, camera })
   }
@@ -72,30 +72,39 @@ impl<'a> CrwDecoder<'a> {
 
 impl<'a> Decoder for CrwDecoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
-    let image = if self.camera.model == "Canon PowerShot Pro70" {
+    let camera = self.camera.supported()?;
+    let image = if camera.model == "Canon PowerShot Pro70" {
       let src = file.subview_until_eof(26)?;
-      decompress_10le_lsb16(src, 1552, 1024, dummy)?
+      decompress_10le_lsb16(src, 1552, 1024, dummy).map_err(RawlerError::decoder_failed)?
     } else {
       let sensorinfo = fetch_ciff_tag!(self.ciff, CiffTag::SensorInfo);
-      let width = sensorinfo.get_usize(1);
-      let height = sensorinfo.get_usize(2);
-      self.decode_compressed(file, width, height, dummy)?
+      let (width, height) = match (sensorinfo.try_u32(1), sensorinfo.try_u32(2)) {
+        (Some(width), Some(height)) => (width as usize, height as usize),
+        _ => return Err(decoder_error!("CRW: SensorInfo has no image size")),
+      };
+      self.decode_compressed(camera, file, width, height, dummy)?
     };
 
     let wb = {
-      let wb_raw = self.get_wb()?;
-      match self.camera.cfa.unique_colors() {
+      let wb_raw = self.get_wb(camera)?;
+      match camera.cfa.unique_colors() {
         3 => normalize_wb(wb_raw),
         4 => {
           let maxval = wb_raw.into_iter().map(|v| v as i32).min().unwrap_or(0) as f32;
           [wb_raw[0] / maxval, wb_raw[1] / maxval, wb_raw[2] / maxval, wb_raw[3] / maxval]
         }
-        _ => unreachable!(),
+        colors => return Err(decoder_error!("CRW: CFA with {} colors is not supported", colors)),
       }
     };
 
     let cpp = 1;
-    ok_cfa_image(self.camera.clone(), cpp, wb, image, dummy)
+    let mut img = ok_cfa_image(camera.clone(), cpp, wb, image, dummy)?;
+    img.orientation = self.orientation();
+    Ok(img)
+  }
+
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
   }
 
   fn format_dump(&self) -> FormatDump {
@@ -104,8 +113,11 @@ impl<'a> Decoder for CrwDecoder<'a> {
 
   fn raw_metadata(&self, _file: &RawSource, __params: &RawDecodeParams) -> Result<RawMetadata> {
     // TODO: Add EXIF info
-    let exif = Exif::default();
-    Ok(RawMetadata::new(&self.camera, exif))
+    let exif = Exif {
+      orientation: self.orientation().map(|orientation| orientation.to_u16()),
+      ..Default::default()
+    };
+    Ok(RawMetadata::new(self.camera.metadata(), exif))
   }
 
   fn format_hint(&self) -> FormatHint {
@@ -114,9 +126,15 @@ impl<'a> Decoder for CrwDecoder<'a> {
 }
 
 impl<'a> CrwDecoder<'a> {
-  fn get_wb(&self) -> Result<[f32; 4]> {
+  /// The fourth value of the image info is the rotation in degrees
+  fn orientation(&self) -> Option<Orientation> {
+    let info = self.ciff.find_entry(CiffTag::ImageInfo).filter(|info| info.count > 3)?;
+    Orientation::from_degrees(info.get_u32(3) as i32)
+  }
+
+  fn get_wb(&self, camera: &Camera) -> Result<[f32; 4]> {
     if let Some(levels) = self.ciff.find_entry(CiffTag::WhiteBalance) {
-      let offset = self.camera.param_usize("wb_offset").unwrap_or(0);
+      let offset = camera.param_usize("wb_offset").unwrap_or(0);
       return Ok([
         levels.get_f32(offset + 0),
         levels.get_f32(offset + 1),
@@ -124,7 +142,7 @@ impl<'a> CrwDecoder<'a> {
         levels.get_f32(offset + 3),
       ]);
     }
-    if !self.camera.find_hint("nocinfo2") {
+    if !camera.find_hint("nocinfo2") {
       if let Some(cinfo) = self.ciff.find_entry(CiffTag::ColorInfo2) {
         return Ok(if cinfo.get_u32(0) > 512 {
           [cinfo.get_f32(62), cinfo.get_f32(63), cinfo.get_f32(60), cinfo.get_f32(61)]
@@ -136,7 +154,10 @@ impl<'a> CrwDecoder<'a> {
     }
     if let Some(cinfo) = self.ciff.find_entry(CiffTag::ColorInfo1) {
       if cinfo.count == 768 {
-        // D30
+        // D30, the levels are not those of a shot in auto mode
+        if self.wb_mode() == Some(0) {
+          return Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN]);
+        }
         return Ok([
           1024.0 / (cinfo.get_force_u16(36) as f32),
           1024.0 / (cinfo.get_force_u16(37) as f32),
@@ -144,16 +165,42 @@ impl<'a> CrwDecoder<'a> {
           1024.0 / (cinfo.get_force_u16(39) as f32),
         ]);
       }
-      let off = self.camera.param_usize("wb_offset").unwrap_or(0);
-      let key: [u16; 2] = if self.camera.find_hint("wb_mangle") { [0x410, 0x45f3] } else { [0, 0] };
-      return Ok([
-        (cinfo.get_force_u16(off + 1) ^ key[1]) as f32,
-        (cinfo.get_force_u16(off + 0) ^ key[0]) as f32,
-        (cinfo.get_force_u16(off + 0) ^ key[0]) as f32,
-        (cinfo.get_force_u16(off + 2) ^ key[0]) as f32,
-      ]);
+      return Ok(self.preset_wb(cinfo).unwrap_or([f32::NAN, f32::NAN, f32::NAN, f32::NAN]));
     }
     Ok([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
+  }
+
+  /// White balance levels of the shot from the table with the levels of each
+  /// white balance preset. A shot in auto mode has no levels in this table.
+  fn preset_wb(&self, cinfo: &CiffEntry) -> Option<[f32; 4]> {
+    let first = cinfo.get_force_u16(0);
+    // Index of the first row and the rows of the white balance modes:
+    // 1 daylight, 2 cloudy, 3 tungsten, 4 fluorescent, 5 flash, 14 fluorescent high, 17 underwater
+    let (first_row, rows): (usize, &[(u16, usize)]) = match (first, cinfo.count) {
+      // G3, G5, S45, S50
+      (0, 2048) => (40, &[(1, 2), (2, 3), (3, 4), (4, 5), (5, 7)]),
+      // Pro1
+      (0x410, 2048) => (44, &[(1, 2), (2, 3), (3, 4), (4, 5), (5, 7)]),
+      // G6, S60, S70
+      (0x410, 3072) => (48, &[(1, 2), (2, 3), (3, 4), (4, 5), (5, 10), (14, 6), (17, 8)]),
+      _ => return None,
+    };
+    let mode = self.wb_mode()?;
+    let (_, row) = rows.iter().find(|(preset, _)| *preset == mode)?;
+    let levels = first_row + row * 4;
+    // The first value of the table tells if the levels are encrypted
+    let key: [u16; 2] = if first == 0x410 { [0x410, 0x45f3] } else { [0, 0] };
+    let level = |i: usize| (cinfo.get_force_u16(levels + i) ^ key[i & 1]) as f32;
+    Some([level(1), level(0), level(3), level(2)])
+  }
+
+  /// White balance mode of the shot, 0 is auto
+  fn wb_mode(&self) -> Option<u16> {
+    self
+      .ciff
+      .find_entry(CiffTag::ShotInfo)
+      .filter(|info| info.count > 7)
+      .map(|info| info.get_force_u16(7))
   }
 
   fn create_hufftables(num: usize) -> [HuffTable; 2] {
@@ -175,33 +222,40 @@ impl<'a> CrwDecoder<'a> {
     htable
   }
 
-  fn decode_compressed(&self, file: &RawSource, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
-    let lowbits = !self.camera.find_hint("nolowbits");
-    let dectable = fetch_ciff_tag!(self.ciff, CiffTag::DecoderTable).get_usize(0);
+  fn decode_compressed(&self, camera: &Camera, file: &RawSource, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    let lowbits = !camera.find_hint("nolowbits");
+    let dectable = fetch_ciff_tag!(self.ciff, CiffTag::DecoderTable)
+      .try_u32(0)
+      .ok_or_else(|| decoder_error!("CRW: DecoderTable has no value"))? as usize;
     if dectable > 2 {
-      return Err(RawlerError::DecoderFailed(format!("CRW: Unknown decoder table {}", dectable)));
+      return Err(decoder_error!("CRW: Unknown decoder table {}", dectable));
     }
     Self::do_decode(file, lowbits, dectable, width, height, dummy)
   }
 
   pub(crate) fn do_decode(file: &RawSource, lowbits: bool, dectable: usize, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    // The 2 low bits of each pixel are stored before the compressed data
+    let lowbits_len = width
+      .checked_mul(height)
+      .map(|pixels| pixels / 4)
+      .ok_or_else(|| decoder_error!("CRW: image size {}x{} overflows", width, height))?;
     let mut out = alloc_image_ok!(width, height, dummy);
 
     let htables = Self::create_hufftables(dectable);
-    let offset = 540 + (lowbits as usize) * height * width / 4;
+    let offset = 540 + if lowbits { lowbits_len } else { 0 };
     let src = file.subview_until_eof(offset as u64)?;
     let mut pump = BitPumpJPEG::new(src);
 
     let mut carry: i32 = 0;
     let mut base = [0_i32; 2];
     let mut pnum = 0;
-    for pixout in out.pixels_mut().chunks_exact_mut(64) {
+    for pixout in out.pixels_mut().as_chunks_mut::<64>().0 {
       // Decode a block of 64 differences
       let mut diffbuf = [0_i32; 64];
       let mut i: usize = 0;
       while i < 64 {
         let tbl = &htables[(i > 0) as usize];
-        let leaf = tbl.huff_get_bits(&mut pump);
+        let leaf = tbl.huff_get_bits(&mut pump)?;
         if leaf == 0 && i != 0 {
           break;
         }
@@ -215,7 +269,7 @@ impl<'a> CrwDecoder<'a> {
           i += 1;
           continue;
         }
-        let mut diff: i32 = pump.get_bits(len) as i32;
+        let mut diff: i32 = pump.get_bits(len)? as i32;
         if (diff & (1 << (len - 1))) == 0 {
           diff -= (1 << len) - 1;
         }
@@ -224,7 +278,9 @@ impl<'a> CrwDecoder<'a> {
         }
         i += 1;
       }
-      diffbuf[0] += carry;
+      // The sums of differences overflow for crafted data only, they wrap like
+      // in release builds
+      diffbuf[0] = diffbuf[0].wrapping_add(carry);
       carry = diffbuf[0];
 
       // Save those differences to 64 pixels adjusting the predictor as we go
@@ -235,16 +291,17 @@ impl<'a> CrwDecoder<'a> {
           base[1] = 512;
         }
         pnum += 1;
-        base[i & 1] += diffbuf[i];
+        base[i & 1] = base[i & 1].wrapping_add(diffbuf[i]);
         pixout[i] = base[i & 1] as u16;
       }
     }
 
     if lowbits {
-      let buffer = file.as_vec()?;
+      // The compressed data follows the low bits, so they are in the file
+      let low = file.subview(26, lowbits_len as u64)?;
       // Add the uncompressed 2 low bits to the decoded 8 high bits
-      for (i, o) in out.pixels_mut().chunks_exact_mut(4).enumerate() {
-        let c = buffer[26 + i] as u16;
+      for (o, &c) in out.pixels_mut().as_chunks_mut::<4>().0.iter_mut().zip(low) {
+        let c = c as u16;
         o[0] = (o[0] << 2) | (c) & 0x03;
         o[1] = (o[1] << 2) | (c >> 2) & 0x03;
         o[2] = (o[2] << 2) | (c >> 4) & 0x03;
@@ -282,4 +339,17 @@ fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
     }
   });
   [norm[0], (norm[1] + norm[2]) / 2.0, norm[3], f32::NAN]
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn hufftables_initialize() {
+    for num in 0..CRW_FIRST_TREE.len() {
+      let tables = CrwDecoder::create_hufftables(num);
+      assert!(tables.iter().all(|table| table.nbits > 0), "tables {num}");
+    }
+  }
 }

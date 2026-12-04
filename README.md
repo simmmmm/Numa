@@ -100,7 +100,7 @@ flatpak install --user Numa-*-x86_64.flatpak
 flatpak run com.tijmen.Numa
 ```
 
-**AppImage** (glibc 2.39 or newer; needs `fusermount3`, from the `fuse3` package)
+**AppImage** (glibc 2.35 or newer; needs `fusermount3`, from the `fuse3` package)
 
 ```sh
 chmod +x Numa-*-x86_64.AppImage

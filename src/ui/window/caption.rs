@@ -4,7 +4,7 @@ const KEEP_AFTER_MS: u64 = 900;
 
 pub(super) fn caption_group(state: &App, id: i64) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
-    group.set_title("Caption");
+    label_group(&group, "Caption");
 
     let text = gtk::TextView::new();
     text.set_wrap_mode(gtk::WrapMode::WordChar);

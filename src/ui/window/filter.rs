@@ -4,6 +4,8 @@ use super::*;
 enum Facet {
     Rating,
     Flag,
+
+    Label,
     Questionable,
     BestOfBurst,
     Type,
@@ -16,11 +18,14 @@ enum Facet {
     Place,
     Camera,
     Date,
+
+    Keyword,
 }
 
-const EVERY_FACET: [Facet; 12] = [
+const EVERY_FACET: [Facet; 14] = [
     Facet::Rating,
     Facet::Flag,
+    Facet::Label,
     Facet::Questionable,
     Facet::BestOfBurst,
     Facet::Type,
@@ -31,18 +36,27 @@ const EVERY_FACET: [Facet; 12] = [
     Facet::Place,
     Facet::Camera,
     Facet::Date,
+    Facet::Keyword,
 ];
+
+pub(super) fn label_chip(label: Label) -> String {
+    match label {
+        Label::None => label.word().to_string(),
+        _ => format!("{} Label", label.word()),
+    }
+}
 
 const FLAGS: [(&str, Flag); 3] = [("Picked", Flag::Picked), ("Rejected", Flag::Rejected), ("No Flag", Flag::None)];
 
 const TYPES: [(&str, FileType); 2] = [("RAW Only", FileType::Raw), ("JPEG and Others", FileType::NotRaw)];
 
-const SORTS: [(&str, &str, Sort); 5] = [
+const SORTS: [(&str, &str, Sort); 6] = [
     ("date", "Date", Sort::Captured),
     ("name", "Name", Sort::Name),
     ("rating", "Rating", Sort::Rating),
     ("sharpness", "Sharpness", Sort::Sharpness),
     ("suggestion", "Suggestion", Sort::Suggested),
+    ("label", "Colour Label", Sort::Label),
 ];
 
 #[derive(Clone)]
@@ -60,7 +74,6 @@ struct Shown {
 
 pub(super) fn build_filter_bar(state: &App, window: &adw::ApplicationWindow) -> gtk::Revealer {
     let actions = install_sort_actions(state, window);
-    let analyse = build_analyse_button(state);
 
     let (group, export) = export_buttons(state, |state| export_selected_now(state));
     group.set_visible(false);
@@ -79,7 +92,6 @@ pub(super) fn build_filter_bar(state: &App, window: &adw::ApplicationWindow) -> 
     ));
 
     let end = &state.grid.header_end;
-    end.append(&analyse);
     end.append(&group);
     cullbar::keep_focus(end.upcast_ref());
 
@@ -163,6 +175,7 @@ fn build_chips(state: &App) -> (gtk::Revealer, gtk::Box, Vec<gtk::ToggleButton>,
     bar.append(&count);
     let (order, direction) = order_buttons();
 
+    bar.append(&head_strip::stacks());
     bar.append(&order);
     direction.set_visible(false);
     bar.append(&select_toggle(state));
@@ -234,6 +247,7 @@ fn direction_words(sort: Sort, reversed: bool) -> (&'static str, &'static str) {
         Sort::Rating => ("Highest First", "Lowest First"),
         Sort::Sharpness => ("Sharpest First", "Softest First"),
         Sort::Suggested => ("Best First", "Weakest First"),
+        Sort::Label => ("Red First", "No Label First"),
     };
     if reversed { (back, ahead) } else { (ahead, back) }
 }
@@ -312,6 +326,9 @@ fn facets(filter: &Filter, folder: Option<&Path>, words: Option<&str>, thing: Op
     if let Some((label, _)) = FLAGS.iter().find(|(_, flag)| Some(*flag) == filter.flag) {
         facets.push((Facet::Flag, label.to_string()));
     }
+    if let Some(label) = filter.label {
+        facets.push((Facet::Label, label_chip(label)));
+    }
     if filter.only_questionable {
         facets.push((Facet::Questionable, "Questionable".to_string()));
     }
@@ -330,7 +347,7 @@ fn facets(filter: &Filter, folder: Option<&Path>, words: Option<&str>, thing: Op
     if let Some(thing) = thing {
         facets.push((Facet::Thing, thing.to_string()));
     }
-    for (facet, said) in [(Facet::Person, &narrow.person), (Facet::Place, &narrow.place), (Facet::Camera, &narrow.camera)] {
+    for (facet, said) in [(Facet::Person, &narrow.person), (Facet::Place, &narrow.place), (Facet::Camera, &narrow.camera), (Facet::Keyword, &narrow.keyword)] {
         if let Some(said) = said {
             facets.push((facet, said.clone()));
         }
@@ -361,11 +378,12 @@ fn let_through(filter: &mut Filter, facet: Facet) {
     match facet {
         Facet::Rating => filter.min_rating = 0,
         Facet::Flag => filter.flag = None,
+        Facet::Label => filter.label = None,
         Facet::Questionable => filter.only_questionable = false,
         Facet::BestOfBurst => filter.best_of_burst = false,
         Facet::Type => filter.file_type = FileType::Any,
 
-        Facet::Folder | Facet::Words | Facet::Thing | Facet::Person | Facet::Place | Facet::Camera | Facet::Date => {}
+        Facet::Folder | Facet::Words | Facet::Thing | Facet::Person | Facet::Place | Facet::Camera | Facet::Date | Facet::Keyword => {}
     }
 }
 
@@ -389,6 +407,7 @@ fn clear(state: &App, facets: &[Facet]) {
                 Facet::Person => narrow.person = None,
                 Facet::Place => narrow.place = None,
                 Facet::Camera => narrow.camera = None,
+                Facet::Keyword => narrow.keyword = None,
                 Facet::Date => narrow.date = None,
                 _ => {}
             }
@@ -436,18 +455,6 @@ fn install_sort_actions(state: &App, window: &adw::ApplicationWindow) -> Vec<gio
     window.add_action(&sort);
     window.add_action(&reversed);
     vec![sort, reversed]
-}
-
-fn build_analyse_button(state: &App) -> gtk::Button {
-    let analyse = gtk::Button::with_label("Analyse");
-    analyse.add_css_class("flat");
-    analyse.set_tooltip_text(Some("Analyse sharpness, blown highlights, bursts and faces"));
-    analyse.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |button| analyse_library(&state, button)
-    ));
-    state.libraries.analyse_button.replace(Some(analyse.clone()));
-    analyse
 }
 
 fn build_grid_sizes(state: &App) -> gtk::MenuButton {

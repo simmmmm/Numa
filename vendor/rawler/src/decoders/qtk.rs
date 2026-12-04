@@ -24,18 +24,19 @@ use crate::pumps::BitPumpMSB;
 use crate::pumps::ByteStream;
 use crate::rawsource::RawSource;
 
-use super::Camera;
+use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
 use super::RawDecodeParams;
 use super::RawMetadata;
+use super::image_bytes;
 use super::ok_cfa_image;
 
 #[derive(Debug, Clone)]
 pub struct QtkDecoder<'a> {
   #[allow(unused)]
   rawloader: &'a RawLoader,
-  camera: Camera,
+  camera: CameraLookup,
 }
 
 pub fn is_qtk(file: &RawSource) -> bool {
@@ -51,68 +52,71 @@ impl<'a> QtkDecoder<'a> {
       b"qktk" => {
         let make = "Apple";
         let model = "QuickTake 100";
-        let camera = rawloader.check_supported_with_everything(make, model, "")?;
+        let camera = rawloader.lookup_camera_with_everything(make, model, "");
         Ok(QtkDecoder { rawloader, camera })
       }
       b"qktn" => {
         if file.subview(0, 6)?[5] != 0 {
           let make = "Apple";
           let model = "QuickTake 200";
-          let camera = rawloader.check_supported_with_everything(make, model, "")?;
+          let camera = rawloader.lookup_camera_with_everything(make, model, "");
           Ok(QtkDecoder { rawloader, camera })
         } else {
           let make = "Apple";
           let model = "QuickTake 150";
-          let camera = rawloader.check_supported_with_everything(make, model, "")?;
+          let camera = rawloader.lookup_camera_with_everything(make, model, "");
           Ok(QtkDecoder { rawloader, camera })
         }
       }
-      sig => Err(crate::RawlerError::DecoderFailed(format!(
-        "Unable to use QTK decoder on file with signature: '{:?}'",
-        sig
-      ))),
+      sig => Err(decoder_error!("Unable to use QTK decoder on file with signature: '{:?}'", sig)),
     }
   }
 }
 
 impl<'a> Decoder for QtkDecoder<'a> {
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    let camera = self.camera.supported()?;
     const META_OFFSET: u64 = 544;
     let meta = file.subview(META_OFFSET, 16)?;
     let mut stream = ByteStream::new(meta, Endian::Big);
-    let mut height = stream.get_u16() as usize;
-    let mut width = stream.get_u16() as usize;
-    let _zero = stream.get_u32();
-    let hint = stream.get_u16();
+    let mut height = stream.get_u16()? as usize;
+    let mut width = stream.get_u16()? as usize;
+    let _zero = stream.get_u32()?;
+    let hint = stream.get_u16()?;
     let offset = if hint == 30 { 738 } else { 736 };
-    let mut orientation = Orientation::Normal;
+    let mut orientation = None;
 
     if height > width {
       swap(&mut width, &mut height);
       let info = file.subview(offset - 6, 6)?;
-      orientation = if BEu16(info, 0).not() & 3 > 0 {
+      orientation = Some(if BEu16(info, 0).not() & 3 > 0 {
         Orientation::Rotate90
       } else {
         Orientation::Rotate270
-      };
+      });
       log::debug!("QTK file has flipped width/height, new orientation: {:?}", orientation);
     }
 
     log::debug!("QTK file w: {}, h: {}, hint: {}", width, height, hint);
+    image_bytes("QTK", width, height, 16)?;
 
     let src = file.subview_until_eof_padded(offset as u64)?;
 
     let image = match file.subview(0, 4)? {
       b"qktk" => Self::decompress_quicktake_100(self, &src, width, height, dummy)?,
       b"qktn" => Self::decompress_quicktake_150(self, &src, width, height, dummy)?,
-      _ => unreachable!(),
+      sig => return Err(decoder_error!("Unable to use QTK decoder on file with signature: '{:?}'", sig)),
     };
 
     let cpp = 1;
-    ok_cfa_image(self.camera.clone(), cpp, self.get_wb()?, image, dummy).map(|mut image| {
+    ok_cfa_image(camera.clone(), cpp, self.get_wb()?, image, dummy).map(|mut image| {
       image.orientation = orientation;
       image
     })
+  }
+
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
   }
 
   fn format_dump(&self) -> FormatDump {
@@ -120,7 +124,7 @@ impl<'a> Decoder for QtkDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    let meta = RawMetadata::new(&self.camera, Exif::default());
+    let meta = RawMetadata::new(self.camera.metadata(), Exif::default());
     Ok(meta)
   }
 
@@ -141,7 +145,10 @@ impl<'a> QtkDecoder<'a> {
   }
 
   pub fn decompress_quicktake_100(&self, src: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
-    assert!(width > height);
+    // The work buffer below has room for 640x480 pixels and their borders
+    if width <= height || width > 640 || height > 480 {
+      return Err(decoder_error!("QTK: QuickTake 100 image of {}x{} pixels is not supported", width, height));
+    }
     let mut out = alloc_image_ok!(width, height, dummy);
     let mut pump = BitPumpMSB::new(src);
 
@@ -173,7 +180,7 @@ impl<'a> QtkDecoder<'a> {
       let cstart = 2 + (row & 1);
       let mut val = 0;
       for col in (cstart..(width + 2)).step_by(2) {
-        val = (((pix[row - 1][col - 1] + 2 * pix[row - 1][col + 1] + pix[row][col - 2]) >> 2) + GSTEP[pump.get_bits(4) as usize]).clamp(0, 255);
+        val = (((pix[row - 1][col - 1] + 2 * pix[row - 1][col + 1] + pix[row][col - 2]) >> 2) + GSTEP[pump.get_bits(4)? as usize]).clamp(0, 255);
         pix[row][col] = val;
         if col < 4 {
           pix[row][col - 2] = val;
@@ -206,7 +213,7 @@ impl<'a> QtkDecoder<'a> {
             }
           };
 
-          let val = (((pix[row - 2][col] + pix[row][col - 2]) >> 1) + RSTEP[sharp][pump.get_bits(2) as usize]).clamp(0, 255);
+          let val = (((pix[row - 2][col] + pix[row][col - 2]) >> 1) + RSTEP[sharp][pump.get_bits(2)? as usize]).clamp(0, 255);
 
           pix[row][col] = val;
           if row < 4 {
@@ -236,5 +243,21 @@ impl<'a> QtkDecoder<'a> {
     });
 
     Ok(out)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn quicktake_100_of_unsupported_sizes() -> Result<()> {
+    let decoder = QtkDecoder::new(&RawSource::new_from_slice(b"qktk\0\0"), crate::global_loader())?;
+    let data = vec![0; 640 * 480];
+    for (width, height) in [(480, 480), (641, 480), (640, 481), (2000, 1000)] {
+      assert!(decoder.decompress_quicktake_100(&data, width, height, false).is_err(), "{width}x{height}");
+    }
+    decoder.decompress_quicktake_100(&data, 640, 480, false)?;
+    Ok(())
   }
 }

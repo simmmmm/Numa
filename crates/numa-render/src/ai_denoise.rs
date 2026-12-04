@@ -366,6 +366,8 @@ mod tests {
             as_shot: [2.1, 1.0, 1.6],
             xyz_to_cam: [[0.9, 0.1, 0.0], [0.2, 0.8, 0.1], [0.0, 0.1, 0.9]],
             cam_to_srgb: [[1.7, -0.5, -0.2], [-0.2, 1.4, -0.2], [0.0, -0.4, 1.4]],
+            second: None,
+            calibration: None,
         };
         let data = vec![0.02, 0.05, 0.03, 0.2, 0.3, 0.1, 0.9, 1.4, 0.8, 0.0, 0.001, 0.4];
         let source = LinearImage::new(4, 1, data.clone()).with_profile(profile);

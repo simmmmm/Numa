@@ -24,6 +24,9 @@ fn filter_of_this_place(state: &App, library: &Library) {
         };
     }
 
+    if choosing::holds_filter(state) {
+        return;
+    }
     state.catalog.remember(GRID_FILTER, &*state.libraries.filter.borrow());
     state.catalog.remember(&key, &*state.libraries.filter.borrow());
 }

@@ -74,10 +74,9 @@ pub(super) fn paint_loupe(state: &App) {
     let id = state.loupe.at.get().and_then(|at| id_at(state, at));
     let at_home = id.is_some_and(|id| state.grid.at_home.borrow().contains_key(&id));
     let coming = id.and_then(progress);
-    let review = state.loupe.band.review.pill.reveals_child();
     LOUPE_PILL.with(|pill| {
         if let Some((pill, get, bar, stop)) = pill.borrow().as_ref() {
-            pill.set_visible(at_home && !review);
+            pill.set_visible(at_home);
             get.set_visible(coming.is_none());
             bar.set_visible(coming.is_some());
             stop.set_visible(coming.is_some());
@@ -166,7 +165,7 @@ pub(super) fn fetch_first(state: &App, id: i64, then: impl FnOnce(&App) + 'stati
 
 fn remote(library: &Library, path: &Path, mtime: i64, id: String, size: u64) -> Remote {
     let path = path.strip_prefix(&library.path).unwrap_or(path).to_string_lossy().into_owned();
-    Remote { id, path, size, mtime, taken: None, rating: 0, flag: "none".into(), edited: false, updated: 0, albums: None, caption: None, deleted: None }
+    Remote { id, path, size, mtime, taken: None, rating: 0, flag: "none".into(), edited: false, updated: 0, albums: None, caption: None, label: None, info: None, deleted: None }
 }
 
 fn failed(state: &App, failure: Failure, account: &Account) {

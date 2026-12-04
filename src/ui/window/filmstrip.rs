@@ -65,6 +65,24 @@ pub(super) fn install_filmstrip(state: &App) {
         }
     ));
     let strip = &state.filmstrip.strip;
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(glib::clone!(
+        #[strong] state,
+        move |_, key, _, _| {
+            if state.stack.visible_child_name().as_deref() != Some("editor") {
+                return glib::Propagation::Proceed;
+            }
+            match key {
+                gtk::gdk::Key::Left | gtk::gdk::Key::Page_Up => step_photo(&state, false),
+                gtk::gdk::Key::Right | gtk::gdk::Key::Page_Down => step_photo(&state, true),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        }
+    ));
+    strip.add_controller(keys);
     strip.set_factory(Some(&factory));
     strip.set_model(Some(&gtk::NoSelection::new(Some(state.filmstrip.model.clone()))));
     strip.set_orientation(gtk::Orientation::Horizontal);
@@ -101,17 +119,21 @@ fn make_frame(state: &App) -> gtk::Button {
     stacked.add_overlay(&hint);
 
     let frame = gtk::Button::new();
+
+    frame.set_focus_on_click(false);
     frame.set_child(Some(&stacked));
     frame.add_css_class("filmstrip-frame");
     frame.connect_clicked(glib::clone!(
         #[strong] state,
         move |frame| {
             let Ok(id) = frame.widget_name().parse::<i64>() else { return };
+            state.filmstrip.clicked.set(true);
 
             if state.loupe.reveal.reveals_child() && state.stack.visible_child_name().as_deref() == Some("library") {
                 let at = state.grid.lazy.borrow().iter().position(|card| card.id == id);
+
                 if let Some(at) = at {
-                    show_loupe(&state, at);
+                    go_to(&state, at);
                 }
             } else {
                 open_photo(&state, id);
@@ -241,10 +263,14 @@ pub(super) fn back_home(state: &App) {
     home.insert_child_after(scroller, after.as_ref());
 }
 
+const STRIP_MARGIN: f64 = 12.0;
+
 pub(super) fn mark_filmstrip(state: &App, current: i64) {
+    let clicked = state.filmstrip.clicked.replace(false);
     state.filmstrip.current.set(Some(current));
     rebind_frames(state);
     let Some(index) = state.filmstrip.lazy.borrow().iter().position(|card| card.id == current) else { return };
+    check_after_step(state, index, clicked);
 
     let state = state.clone();
     let frames_waited = Cell::new(0);
@@ -263,14 +289,153 @@ pub(super) fn mark_filmstrip(state: &App, current: i64) {
                 false => glib::ControlFlow::Break,
             };
         };
-        let Some(bounds) = frame.compute_bounds(strip) else { return glib::ControlFlow::Break };
-        let adjustment = state.filmstrip.scroller.hadjustment();
-        let centre = adjustment.value() + bounds.x() as f64 + bounds.width() as f64 / 2.0;
-        let reach = adjustment.upper() - adjustment.page_size();
 
-        glide(strip, &adjustment, (centre - adjustment.page_size() / 2.0).clamp(0.0, reach.max(0.0)));
+        if let Some(earlier) = GLIDE.with(|glide| glide.borrow_mut().take()) {
+            earlier.pause();
+        }
+        let Some(bounds) = frame.compute_bounds(strip) else { return glib::ControlFlow::Break };
+        let (x, width, page) = (bounds.x() as f64, bounds.width() as f64, state.filmstrip.scroller.hadjustment().page_size());
+
+        let to = match clicked {
+            true if x >= 0.0 && x + width <= page => return glib::ControlFlow::Break,
+            true if x < 0.0 => STRIP_MARGIN,
+            true => page - width - STRIP_MARGIN,
+            false => (page - width) / 2.0,
+        };
+        glide_frame(&state, index, x, to);
         glib::ControlFlow::Break
     });
+}
+
+thread_local! {
+
+    static GLIDE: RefCell<Option<adw::TimedAnimation>> = const { RefCell::new(None) };
+}
+
+fn glide_frame(state: &App, index: usize, from: f64, to: f64) {
+    let strip = state.filmstrip.strip.clone();
+    let target = adw::CallbackAnimationTarget::new(glib::clone!(
+        #[strong] state,
+        move |progress| {
+            let Some((x, _)) = frame_place(&state, index) else { return };
+            let want = from + (to - from) * progress;
+            let adjustment = state.filmstrip.scroller.hadjustment();
+            let reach = (adjustment.upper() - adjustment.page_size()).max(0.0);
+            adjustment.set_value((adjustment.value() + x - want).clamp(0.0, reach));
+        }
+    ));
+    let animation = adw::TimedAnimation::new(&strip, 0.0, 1.0, 200, target);
+    animation.set_easing(adw::Easing::EaseOutCubic);
+    if let Some(earlier) = GLIDE.with(|glide| glide.replace(Some(animation.clone()))) {
+        earlier.pause();
+    }
+    animation.play();
+}
+
+fn strip_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NUMA_STRIP_CHECK").is_some())
+}
+
+thread_local! {
+    static CHECK: Cell<(u64, f64, i64)> = const { Cell::new((0, 0.0, 0)) };
+}
+
+fn check_after_step(state: &App, index: usize, clicked: bool) {
+    if !strip_check() {
+        return;
+    }
+    let adjustment = state.filmstrip.scroller.hadjustment();
+    let (step, _, _) = CHECK.with(Cell::get);
+    let step = step + 1;
+    let before = adjustment.value();
+
+    let start = frame_place(state, index).map(|(x, _)| x);
+    let now = glib::monotonic_time();
+    CHECK.with(|check| check.set((step, before, now)));
+    if step == 1 {
+        let watched = state.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+            let (_, last, at) = CHECK.with(Cell::get);
+            let adjustment = watched.filmstrip.scroller.hadjustment();
+            let value = adjustment.value();
+            if glib::monotonic_time() - at > 600_000 && (value - last).abs() > 0.5 {
+                let current = watched.filmstrip.current.get();
+                let index = watched.filmstrip.lazy.borrow().iter().position(|card| Some(card.id) == current);
+                let place = index.and_then(|index| frame_place(&watched, index));
+                eprintln!("strip-drift from={last:.1} to={value:.1} upper={:.1} place={place:?}", adjustment.upper());
+                CHECK.with(|check| check.set((check.get().0, value, check.get().2)));
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    let lurch = Rc::new(Cell::new(0.0_f64));
+    let last = Cell::new(start);
+    let watched = lurch.clone();
+    state.filmstrip.strip.add_tick_callback(glib::clone!(
+        #[strong] state,
+        move |_, _| {
+            if let Some((x, _)) = frame_place(&state, index) {
+                if let Some(was) = last.get() {
+                    watched.set(watched.get().max((x - was).abs()));
+                }
+                last.set(Some(x));
+            }
+            match glib::monotonic_time() - now < 450_000 {
+                true => glib::ControlFlow::Continue,
+                false => glib::ControlFlow::Break,
+            }
+        }
+    ));
+
+    let late = state.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+        let page = late.filmstrip.scroller.hadjustment().page_size();
+        let place = frame_place(&late, index);
+        let inside = place.is_some_and(|(x, w)| x >= -0.5 && x + w <= page + 0.5);
+        eprintln!("strip-late step={step} index={index} current={} inside={inside}", late.filmstrip.current.get() == late.filmstrip.lazy.borrow().get(index).map(|card| card.id));
+    });
+    let state = state.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(450), move || {
+        let adjustment = state.filmstrip.scroller.hadjustment();
+        let after = adjustment.value();
+        let page = adjustment.page_size();
+        let place = frame_place(&state, index);
+        let (x, w) = place.unwrap_or((f64::NAN, f64::NAN));
+        let inside = place.is_some_and(|(x, w)| x >= -0.5 && x + w <= page + 0.5);
+
+        let height = state.filmstrip.height.get();
+        let aspects = state.filmstrip.aspects.borrow();
+        let live: Vec<(usize, gtk::Button)> = state.filmstrip.live.borrow().iter().map(|(i, f)| (*i, f.clone())).collect();
+        let off: Vec<String> = live
+            .iter()
+            .filter(|(_, frame)| frame.is_mapped())
+            .filter_map(|(i, frame)| {
+                let want = (height * aspects.get(*i).copied().unwrap_or(justified::UNKNOWN_ASPECT)).round() as i32;
+                let got = frame.width();
+                (got != want).then(|| format!("{i}:{got}/{want}"))
+            })
+            .collect();
+        CHECK.with(|check| check.set((check.get().0, after, check.get().2)));
+        eprintln!(
+            "strip-check step={step} index={index} clicked={clicked} before={before:.1} after={after:.1} moved={:.1} page={page:.1} upper={:.1} x={x:.1} w={w:.1} inside={inside} lurch={:.1} off={}",
+            start.map_or(f64::NAN, |start| (x - start).abs()),
+            adjustment.upper(),
+            lurch.get(),
+            off.join(",")
+        );
+    });
+}
+
+fn frame_place(state: &App, index: usize) -> Option<(f64, f64)> {
+    let strip = &state.filmstrip.strip;
+    let frame = state.filmstrip.live.borrow().get(&index).cloned()?;
+    if !frame.is_mapped() {
+        return None;
+    }
+    let bounds = frame.compute_bounds(strip)?;
+    Some((bounds.x() as f64, bounds.width() as f64))
 }
 
 #[derive(Clone)]
@@ -289,6 +454,8 @@ pub(super) struct State {
     pub(super) current: Rc<Cell<Option<i64>>>,
 
     pub(super) height: Rc<Cell<f32>>,
+
+    clicked: Rc<Cell<bool>>,
 }
 
 impl State {
@@ -302,6 +469,7 @@ impl State {
             live: Rc::default(),
             current: Rc::default(),
             height: Rc::new(Cell::new(HEIGHT)),
+            clicked: Rc::default(),
         }
     }
 }

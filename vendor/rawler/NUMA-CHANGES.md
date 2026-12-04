@@ -1,14 +1,93 @@
 # rawler, as Numa carries it
 
-This is rawler 0.8.0 as published on crates.io (dnglab, git `ae01bcb2`),
-LGPL-2.1 (`LICENSE`), with the changes listed below. Numa carries it so that
-its raw decoders can be made faster; every change keeps the decoded frame
-bit for bit what 0.8.0 produces, checked by hashing the mosaic of every test
-raw before and after, except a fix that says so.
+This is the `rawler` crate of dnglab's `main` at git `e3f7cded` (1 December
+2026, still version 0.8.0), LGPL-2.1 (`LICENSE`), with the changes listed
+below. Numa carries it so that its raw decoders can be made faster; every
+change keeps the decoded frame bit for bit what upstream produces, checked by
+hashing the mosaic of every test raw before and after, except a fix that says
+so.
 
-Left out of the published crate: `src/bin`, `tests`, `benches`,
+Left out of the crate: `src/bin`, `tests`, `benches`, `examples`, `fuzz`,
 `data/testdata`, and the targets and dev-dependencies in `Cargo.toml` that
-named them. Nothing else was removed.
+named them. `Cargo.toml` is written by hand from upstream's, with the
+workspace lints spelled out. Nothing else was removed.
+
+## IO-043: from 0.8.0 (`ae01bcb2`) to `main` (`e3f7cded`) (2 December 2026)
+
+557 commits. Numa's changes were put back on top by a three-way merge of
+0.8.0 + Numa onto `main`.
+
+**Kept, ported to upstream's code** (bit pumps and Huffman reads now return
+errors; LJPEG has restart markers and a decoder per predictor):
+
+- PERF-021 Huffman: the 12-bit cache of one `u32` an entry, generic pumps.
+  Filled in runs as upstream now does. Like upstream's, the cache keeps a
+  difference in 16 bits.
+- PERF-062: the `CODE_ONLY` cache entries.
+- PERF-022: `parallel.rs`, CR2 `fields_in_place` (now a `break` into the
+  shared end of `raw_image`), NEF `decode_parallel` (wrapping sums like the
+  serial loop). The pump keeps `new_zero_padded` and `bit_pos` beside
+  upstream's 64-bit refill. A frame with restart markers, subsampling or a
+  Huffman table that does not read goes to the single reader, which reports
+  the error.
+- PERF-027: ORF's `predict` and PPG's selects. Upstream's PPG hue transit now
+  divides the second term by 2 (dcraw's formula); the select keeps that.
+- PERF-029: Markesteijn tiles of 128 (upstream's tiles now include the
+  halo) and the green bounds on all threads.
+- PERF-061: `#[inline(always)]` instead of `#[multiversion]` on the Fuji
+  sample and block functions.
+- PERF-063: `unpack_lines_fn` and the two runs in `decompress_lines`.
+- IO-021: `RawSource::new` without `populate`; `subview_padded_or_dummy` and
+  `subview_until_eof_padded_or_dummy` in NEF, ORF, RAF and RW2.
+
+**Dropped, upstream does the same now:** PERF-021's `BitPumpMSB` (upstream
+`8a5ee0ce` refills 64 bits at a time); IO-008's FX2 entry (`310714a1`, the
+same matrices); IO-036 (`rescale` handles any samples per pixel); the black
+level deltas (`BlackLevel::with_deltas`, per row and column as the DNG
+specification says, instead of their means); the TIFF count guard
+(`00c161fa`); IO-021's DNG dummy decode and `file.buf()` in ARW (upstream
+passes `dummy` through and uses the buffer).
+
+**The check.** rawler's `decode_file` on 1 272 files (1 228 raws of every make
+from raw.pixls.us in `raws-cc0`, the photographer's ten test raws, the
+corpus): width, height, samples, an FNV hash of the mosaic, black, white,
+white balance, active area and crop. Upstream `main` against `main` with
+Numa's changes: **identical on all 1 272**. 0.8.0 with Numa's changes against
+`main`, every frame that changes and why:
+
+- 305 RW2 and RWL mosaics: `79e78979`, a Panasonic v4 window that straddles
+  the block split took its high byte from the next block (dashes LibRaw does
+  not show). Checked by building `main` with that commit undone: those 305
+  then hash as before.
+- 14 Phase One IIQ and TIF mosaics: the IIQ sensor calibrations
+  (`57796795` red-blue flat field, `bd7b5798`, `26c75cf7`, `f832296d`,
+  `3b7711ee`).
+- 4 Galaxy S23 DNG mosaics: lossless JPEG with restart markers, which 0.8.0
+  read as one stream (`5dcaf4c1`, `df22a854`).
+- 6 DNG mosaics with a LinearizationTable (Blackmagic ×3, Leica M8, Nikon
+  D80, Sigma fp): the table is applied in `apply_scaling` now, after
+  OpcodeList1 (`a19ae6b3`); the mosaic holds the stored values. Numa's own
+  level paths (proxy, GPU, clipping count) leave such frames to
+  `apply_scaling`.
+- 8 Super CCD RAFs: kept as a staggered CFA and demosaiced as one
+  (`81332e94`), not rotated in the decoder; other dimensions.
+- 84 CR3 active areas two pixels larger: IAD1 borders are inclusive
+  (`f5e711bf`); 20 of them (R7, R8, R10, R50, R6 II) also a white level of
+  14 338 for 12 735, ColorData 48 (`4d41508b`).
+- 4 Leaf IIQ active areas from the makernote (`9d901cfb`); the Stylus 1's
+  (`954c3677`).
+- Black levels: 7 Canon CRW and CR2 by the median of the masked areas
+  (`d7390b2b`), the EOS 1000D in 12 bits (`f5e711bf`), Samsung NX500 SRW
+  (`144d7bdd`), Sony A200–A390 ARW1 shifted to 12 bits with their white
+  (`4cb625cc`); the DC-GH5S's white (`47d2b4bd`).
+- White balance: two CR2 multiple exposures to 1, 1, 1 (`ce329049`); the
+  EOS-1Ds from its makernote (`d26d8926`).
+- 14 files that did not decode do now (new bodies, CHDK CRWs, a short
+  Hasselblad strip). None that decoded fails.
+
+Also changed for Numa's renders, not the mosaic: `apply_scaling` divides by
+the white level less the largest black level of each plane (it was each 2×2
+position's own), clips below black and multiplies by the reciprocal.
 
 ## Changes
 
@@ -215,3 +294,26 @@ and cropped as its PEF (7082) does (`raw::tests::a_monochrome_sensor_develops_to
 Checked: 295 MIT-Adobe FiveK DNGs against their own embedded preview, median
 a* +10.25 before and +0.05 after; every Canon body within 0.8, the Nikon and
 Leica bodies unchanged. The corpus fingerprints hold.
+
+### IO-042: a white level at or below black (3 December 2026)
+
+- `rawimage.rs`: `RawImage::guard_white_level`, called by `apply_scaling`
+  and by the render's `RescaleMosaic` step (`imgop/render/exec.rs`). For
+  integer data a white level at or below the largest black level becomes
+  the full range of the bits per sample (16 bits without them), with a
+  warning, as darktable does; upstream's `rescale` returned an error and the
+  frame did not develop. A frame whose white is above black is untouched.
+
+Checked: `rawimage::tests::white_at_or_below_black_takes_the_full_range`.
+
+### A CR3 without its GPS box (4 December 2026)
+
+- `formats/bmff/ext_cr3/cr3desc.rs`: `Cr3DescBox::cmt4` is an `Option`; a
+  missing CMT4 is no longer "corrupt file?". `decoders/cr3.rs` reads the GPS
+  tags, the GPS directory and its makernote blob only where the box is.
+  exiftool's `-gps:all=` removes CMT4 from a CR3, as photographers do before
+  sharing; upstream then found no make or model and the frame did not open.
+
+Checked: `tests/corpus.rs` `a_cr3_without_its_gps_box_still_decodes` (the R6
+frame with its CMT4 made a `free` box), and an EOS R5 APS-C frame stripped by
+exiftool.

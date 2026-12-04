@@ -6,10 +6,16 @@ use serde::Serialize;
 
 use super::BlackLevel;
 use super::Camera;
+use super::CameraLookup;
 use super::Decoder;
 use super::FormatHint;
+use super::Orientation;
 use super::RawDecodeParams;
 use super::RawMetadata;
+use super::WellKnownIFD;
+use super::image_bytes;
+use super::makernotes;
+use super::tiff_ifd;
 use crate::RawImage;
 use crate::RawLoader;
 use crate::RawlerError;
@@ -36,14 +42,15 @@ use crate::rawimage::RawPhotometricInterpretation;
 use crate::rawsource::RawSource;
 use crate::tags::ExifTag;
 use crate::tags::TiffCommonTag;
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct PefDecoder<'a> {
-  camera: Camera,
+  camera: CameraLookup,
   #[allow(unused)]
   rawloader: &'a RawLoader,
   tiff: GenericTiffReader,
-  makernote: IFD,
+  makernote: Arc<IFD>,
   /// Offset of makernote, needed to correct offsets of preview image
   makernote_offset: u32,
 }
@@ -52,7 +59,7 @@ impl<'a> PefDecoder<'a> {
   pub fn new(file: &RawSource, tiff: GenericTiffReader, rawloader: &'a RawLoader) -> Result<PefDecoder<'a>> {
     debug!("PEF decoder choosen");
 
-    let camera = rawloader.check_supported(tiff.root_ifd())?;
+    let camera = rawloader.lookup_camera(tiff.root_ifd())?;
 
     let makernote = if let Some(exif) = tiff.find_first_ifd_with_tag(ExifTag::MakerNotes) {
       exif.parse_makernote(&mut file.reader(), OffsetMode::Absolute, &[])?
@@ -60,7 +67,7 @@ impl<'a> PefDecoder<'a> {
       warn!("PEF makernote not found");
       None
     }
-    .ok_or("File has not makernotes")?;
+    .ok_or_else(|| RawlerError::decoder_failed("File has not makernotes"))?;
 
     let makernote_offset = tiff
       .find_first_ifd_with_tag(ExifTag::MakerNotes)
@@ -77,7 +84,7 @@ impl<'a> PefDecoder<'a> {
       camera,
       tiff,
       rawloader,
-      makernote,
+      makernote: Arc::new(makernote),
       makernote_offset,
     })
   }
@@ -96,6 +103,7 @@ impl<'a> Decoder for PefDecoder<'a> {
   }
 
   fn raw_image(&self, file: &RawSource, _params: &RawDecodeParams, dummy: bool) -> Result<RawImage> {
+    let camera = self.camera.supported()?;
     //for (i, ifd) in self.tiff.chains().iter().enumerate() {
     //  eprintln!("IFD {}", i);
     //  for line in ifd.dump::<crate::tags::LegacyTiffRootTag>(10) {
@@ -103,35 +111,40 @@ impl<'a> Decoder for PefDecoder<'a> {
     //  }
     //}
 
-    let raw = self
-      .tiff
-      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
-      .ok_or_else(|| RawlerError::unsupported(&self.camera, "Unable to find IFD"))?;
+    let raw = self.get_raw_ifd().map_err(|_| RawlerError::unsupported(camera, "Unable to find IFD"))?;
     let width = fetch_tiff_tag!(raw, TiffCommonTag::ImageWidth).force_usize(0);
     let height = fetch_tiff_tag!(raw, TiffCommonTag::ImageLength).force_usize(0);
     let offset = fetch_tiff_tag!(raw, TiffCommonTag::StripOffsets).force_usize(0);
+    // The decoders below store 16 bits per pixel
+    image_bytes("PEF", width, height, 16)?;
 
     let src = file.subview_until_eof(offset as u64)?;
 
     let image = match fetch_tiff_tag!(raw, TiffCommonTag::Compression).get_u32(0) {
-      Ok(Some(1)) => decompress_16be(src, width, height, dummy)?,
-      Ok(Some(32773)) => decompress_12be(src, width, height, dummy)?,
+      Ok(Some(1)) => decompress_16be(src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
+      Ok(Some(32773)) => decompress_12be(src, width, height, dummy).map_err(RawlerError::decoder_failed)?,
       Ok(Some(65535)) => self.decode_compressed(src, width, height, dummy)?,
-      Ok(Some(c)) => return Err(RawlerError::unsupported(&self.camera, format!("PEF: Don't know how to read compression {}", c))),
-      _ => return Err(RawlerError::unsupported(&self.camera, "PEF: No compression tag found")),
+      Ok(Some(c)) => return Err(RawlerError::unsupported(camera, format!("PEF: Don't know how to read compression {}", c))),
+      _ => return Err(RawlerError::unsupported(camera, "PEF: No compression tag found")),
     };
 
     let cpp = 1;
     let wb = self.get_wb()?;
-    let blacklevel = self.get_blacklevel()?;
+    let blacklevel = self.get_blacklevel(camera)?;
     let whitelevel = None;
     debug!("Found WB: {:?}", wb);
-    let photometric = if self.camera.cfa.is_valid() {
-      RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&self.camera))
+    let photometric = if camera.cfa.is_valid() {
+      RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(camera))
     } else {
       RawPhotometricInterpretation::LinearRaw
     };
-    Ok(RawImage::new(self.camera.clone(), image, cpp, wb, photometric, blacklevel, whitelevel, dummy))
+    let mut img = RawImage::new(camera.clone(), image, cpp, wb, photometric, blacklevel, whitelevel, dummy);
+    img.orientation = Orientation::from_tiff(self.tiff.root_ifd());
+    Ok(img)
+  }
+
+  fn check_supported(&self) -> Result<()> {
+    self.camera.supported().map(|_| ())
   }
 
   fn preview_image(&self, file: &RawSource, params: &RawDecodeParams) -> Result<Option<DynamicImage>> {
@@ -149,14 +162,13 @@ impl<'a> Decoder for PefDecoder<'a> {
         let len = length.force_u32(0);
         let offset = start.force_u32(0);
         if len > 0 && offset > 0 {
-          let buf = file.subview((self.makernote_offset + offset) as u64, len as u64)?;
+          let buf = file.subview(self.makernote_offset as u64 + offset as u64, len as u64)?;
           match image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg) {
             Ok(img) => Some(img),
             Err(_) => {
               // Test offset without correction
               let buf = file.subview(offset as u64, len as u64)?;
-              let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg)
-                .map_err(|err| RawlerError::DecoderFailed(format!("Failed to read JPEG: {:?}", err)))?;
+              let img = image::load_from_memory_with_format(buf, image::ImageFormat::Jpeg).map_err(|err| decoder_error!("Failed to read JPEG: {:?}", err))?;
               Some(img)
             }
           }
@@ -174,11 +186,18 @@ impl<'a> Decoder for PefDecoder<'a> {
         value: Value::Byte(borders), ..
       }) = self.makernote.get_entry(PefMakernote::PreviewImageBorders)
       {
-        let y = borders[0] as u32;
-        let x = borders[2] as u32;
-        let width = image.width() - x - borders[3] as u32;
-        let height = image.height() - y - borders[1] as u32;
-        return Ok(Some(image.crop_imm(x, y, width, height)));
+        return Ok(Some(match preview_area(borders, image.width(), image.height()) {
+          Some((x, y, width, height)) => image.crop_imm(x, y, width, height),
+          None => {
+            warn!(
+              "PEF: preview borders {:?} don't fit the preview of {}x{} pixels, using it uncropped",
+              borders,
+              image.width(),
+              image.height()
+            );
+            image
+          }
+        }));
       } else {
         return Ok(Some(image));
       }
@@ -189,8 +208,23 @@ impl<'a> Decoder for PefDecoder<'a> {
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
     let exif = Exif::new(self.tiff.root_ifd())?;
-    let mdata = RawMetadata::new_with_lens(&self.camera, exif, self.get_lens_description()?.cloned());
+    let mdata = RawMetadata::new_with_lens(self.camera.metadata(), exif, self.get_lens_description()?.cloned());
     Ok(mdata)
+  }
+
+  fn ifd(&self, _file: &RawSource, _params: &RawDecodeParams, wk_ifd: WellKnownIFD) -> Result<Option<Arc<IFD>>> {
+    Ok(match wk_ifd {
+      WellKnownIFD::Root | WellKnownIFD::Exif | WellKnownIFD::ExifGps => tiff_ifd(self.tiff.root_ifd(), wk_ifd),
+      WellKnownIFD::Raw => Some(Arc::new(self.get_raw_ifd()?.clone())),
+      WellKnownIFD::Makernote => Some(self.makernote.clone()),
+      WellKnownIFD::VirtualMakernotes => makernotes::from_exif(
+        self.format_hint(),
+        self.tiff.find_first_ifd_with_tag(ExifTag::MakerNotes),
+        Some(&self.makernote),
+      )
+      .map(Arc::new),
+      _ => None,
+    })
   }
 
   fn format_hint(&self) -> FormatHint {
@@ -199,6 +233,14 @@ impl<'a> Decoder for PefDecoder<'a> {
 }
 
 impl<'a> PefDecoder<'a> {
+  /// The IFD with the raw image data
+  fn get_raw_ifd(&self) -> Result<&IFD> {
+    self
+      .tiff
+      .find_first_ifd_with_tag(TiffCommonTag::StripOffsets)
+      .ok_or_else(|| decoder_error!("Failed to find a IFD with StripOffsets tag"))
+  }
+
   fn get_wb(&self) -> Result<[f32; 4]> {
     match self.makernote.get_entry(PefMakernote::WhitePoint) {
       Some(wb) => {
@@ -209,12 +251,12 @@ impl<'a> PefDecoder<'a> {
     }
   }
 
-  fn get_blacklevel(&self) -> Result<Option<BlackLevel>> {
+  fn get_blacklevel(&self, camera: &Camera) -> Result<Option<BlackLevel>> {
     match self.makernote.get_entry(PefMakernote::BlackPoint) {
       Some(data) => {
-        if self.camera.cfa.is_valid() {
+        if camera.cfa.is_valid() {
           let levels = [data.force_u16(0), data.force_u16(1), data.force_u16(2), data.force_u16(3)];
-          Ok(Some(BlackLevel::new(&levels, self.camera.cfa.width, self.camera.cfa.height, 1)))
+          Ok(Some(BlackLevel::new(&levels, camera.cfa.width, camera.cfa.height, 1)))
         } else {
           // Monochrome PEF like K-3
           let levels = [data.force_u16(0)];
@@ -230,8 +272,9 @@ impl<'a> PefDecoder<'a> {
     if let Some(Entry {
       value: Value::Byte(settings), ..
     }) = self.makernote.get_entry(PefMakernote::LensRec)
+      && let [lens_type, lens_model, ..] = settings[..]
     {
-      let lens_id = (settings[0] as u32, settings[1] as u32);
+      let lens_id = (lens_type as u32, lens_model as u32);
       debug!("LensRec tag: {:?}", lens_id);
       if [0, 1, 2].contains(&lens_id.0) {
         // 0 = M-42 or no lens
@@ -240,7 +283,7 @@ impl<'a> PefDecoder<'a> {
         return Ok(None);
       } else {
         let resolver = LensResolver::new()
-          .with_camera(&self.camera)
+          .with_camera(self.camera.metadata())
           .with_lens_id(lens_id)
           .with_mounts(&["k-mount".into()]);
         return Ok(resolver.resolve());
@@ -251,16 +294,18 @@ impl<'a> PefDecoder<'a> {
 
   fn decode_compressed(&self, src: &[u8], width: usize, height: usize, dummy: bool) -> Result<PixU16> {
     if let Some(huff) = self.makernote.get_entry(PefMakernote::HuffmanTable) {
-      match &huff.value {
-        Value::Undefined(data) => Self::do_decode(src, Some((data, self.tiff.get_endian())), width, height, dummy),
-        _ => todo!(), // should not happen!
-      }
+      Self::do_decode(src, Some((huff.value.get_data()?, self.tiff.get_endian())), width, height, dummy)
     } else {
       Self::do_decode(src, None, width, height, dummy)
     }
   }
 
   pub(crate) fn do_decode(src: &[u8], huff: Option<(&[u8], Endian)>, width: usize, height: usize, dummy: bool) -> Result<PixU16> {
+    image_bytes("PEF", width, height, 16)?;
+    // The pixels are decoded in pairs
+    if !width.is_multiple_of(2) {
+      return Err(decoder_error!("PEF: compressed image with an odd width of {} pixels", width));
+    }
     let mut out = alloc_image_ok!(width, height, dummy);
     let mut htable = HuffTable::empty();
 
@@ -269,17 +314,21 @@ impl<'a> PefDecoder<'a> {
       debug!("Use in-file Huffman table");
       let mut stream = ByteStream::new(huff, endian);
 
-      let depth: usize = (stream.get_u16() as usize + 12) & 0xf;
-      stream.consume_bytes(12);
+      let depth: usize = (stream.get_u16()? as usize + 12) & 0xf;
+      stream.consume_bytes(12)?;
 
       let mut v0: [u32; 16] = [0; 16];
       for i in 0..depth {
-        v0[i] = stream.get_u16() as u32;
+        v0[i] = stream.get_u16()? as u32;
       }
 
       let mut v1: [u32; 16] = [0; 16];
       for i in 0..depth {
-        v1[i] = stream.get_u8() as u32;
+        v1[i] = stream.get_u8()? as u32;
+      }
+      // The codes have up to 12 bits
+      if let Some(len) = v1[..depth].iter().find(|&&len| len > 12) {
+        return Err(decoder_error!("PEF: Huffman code length {} exceeds 12 bits", len));
       }
 
       // Calculate codes and store bitcounts
@@ -316,7 +365,7 @@ impl<'a> PefDecoder<'a> {
       }
     }
 
-    htable.initialize()?;
+    htable.initialize().map_err(RawlerError::decoder_failed)?;
 
     let mut pump = BitPumpMSB::new(src);
     let mut pred_up1: [i32; 2] = [0, 0];
@@ -324,16 +373,17 @@ impl<'a> PefDecoder<'a> {
     let mut pred_left1: i32;
     let mut pred_left2: i32;
 
+    // The predictions of crafted data wrap around, only the low 16 bits are stored
     for row in 0..height {
-      pred_up1[row & 1] += htable.huff_decode(&mut pump)?;
-      pred_up2[row & 1] += htable.huff_decode(&mut pump)?;
+      pred_up1[row & 1] = pred_up1[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
+      pred_up2[row & 1] = pred_up2[row & 1].wrapping_add(htable.huff_decode(&mut pump)?);
       pred_left1 = pred_up1[row & 1];
       pred_left2 = pred_up2[row & 1];
       out[row * width + 0] = pred_left1 as u16;
       out[row * width + 1] = pred_left2 as u16;
       for col in (2..width).step_by(2) {
-        pred_left1 += htable.huff_decode(&mut pump)?;
-        pred_left2 += htable.huff_decode(&mut pump)?;
+        pred_left1 = pred_left1.wrapping_add(htable.huff_decode(&mut pump)?);
+        pred_left2 = pred_left2.wrapping_add(htable.huff_decode(&mut pump)?);
         out[row * width + col + 0] = pred_left1 as u16;
         out[row * width + col + 1] = pred_left2 as u16;
       }
@@ -342,11 +392,27 @@ impl<'a> PefDecoder<'a> {
   }
 }
 
+/// Area (left, top, width, height) of a preview of `width` × `height`
+/// pixels inside of its `borders` (top, bottom, left, right), `None` if the
+/// borders don't fit into the preview
+fn preview_area(borders: &[u8], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+  let [top, bottom, left, right] = <[u8; 4]>::try_from(borders.get(0..4)?).ok()?.map(u32::from);
+  Some((
+    left,
+    top,
+    width.checked_sub(left)?.checked_sub(right)?,
+    height.checked_sub(top)?.checked_sub(bottom)?,
+  ))
+}
+
 fn normalize_wb(raw_wb: [f32; 4]) -> [f32; 4] {
   debug!("PEF raw wb: {:?}", raw_wb);
   // We never have more then RGB colors so far (no RGBE etc.)
   // So we combine G1 and G2 to get RGB wb.
   let div = raw_wb[1];
+  if !div.is_normal() {
+    return [f32::NAN; 4];
+  }
   let mut norm = raw_wb;
   norm.iter_mut().for_each(|v| {
     if v.is_normal() {
@@ -515,4 +581,43 @@ pub enum PefMakernote {
   ToneCurves = 0x0403,
   UnknownBlock = 0x0405,
   PrintIM = 0x0e00,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Huffman table of the makernote with the given code lengths
+  fn huffman_table(lengths: &[u8]) -> Vec<u8> {
+    // The depth is the first value plus 12, modulo 16
+    let mut table = vec![0, (lengths.len() as u8 + 4) & 0xf];
+    table.extend_from_slice(&[0; 12]);
+    table.extend(std::iter::repeat_n(0, lengths.len() * 2));
+    table.extend_from_slice(lengths);
+    table
+  }
+
+  #[test]
+  fn preview_area_inside_of_borders() {
+    assert_eq!(preview_area(&[1, 2, 3, 4], 100, 50), Some((3, 1, 93, 47)));
+    assert_eq!(preview_area(&[1, 2, 3], 100, 50), None);
+    assert_eq!(preview_area(&[0, 0, 60, 50], 100, 50), None);
+    assert_eq!(preview_area(&[40, 20, 0, 0], 100, 50), None);
+  }
+
+  #[test]
+  fn wb_without_green_is_unknown() {
+    assert!(normalize_wb([1.0, 0.0, 0.0, 1.0]).iter().all(|v| v.is_nan()));
+    assert_eq!(normalize_wb([512.0, 256.0, 256.0, 384.0])[..3], [2.0, 1.0, 1.5]);
+  }
+
+  #[test]
+  fn compressed_with_invalid_parameters_is_an_error() {
+    let data = [0; 64];
+    let table = huffman_table(&[13, 1]);
+    assert!(PefDecoder::do_decode(&data, Some((&table, Endian::Big)), 4, 2, false).is_err());
+    for (width, height) in [(0, 2), (2, 0), (3, 2), (1, 2)] {
+      assert!(PefDecoder::do_decode(&data, None, width, height, false).is_err(), "{width}x{height}");
+    }
+  }
 }

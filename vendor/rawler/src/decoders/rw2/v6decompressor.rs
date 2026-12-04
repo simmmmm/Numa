@@ -11,37 +11,23 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
 
   const V6_BYTES_PER_BLOCK: usize = 16;
 
-  let pixels_per_block;
-
-  let pixelbase0;
-  let pixelbase_compare;
-  let spix_compare;
-  let pixel_mask;
-
-  match bps {
-    12 => {
-      pixels_per_block = 14;
-      pixelbase0 = 0x80;
-      pixelbase_compare = 0x800;
-      spix_compare = 0x3fff;
-      pixel_mask = 0xfff;
-    }
-    14 => {
-      pixels_per_block = 11;
-      pixelbase0 = 0x200;
-      pixelbase_compare = 0x2000;
-      spix_compare = 0xffff;
-      pixel_mask = 0x3fff;
-    }
-    _ => {
-      unreachable!()
-    }
-  }
+  let (pixels_per_block, pixelbase0, pixelbase_compare, spix_compare, pixel_mask) = match bps {
+    12 => (14, 0x80, 0x800, 0x3fff, 0xfff),
+    14 => (11, 0x200, 0x2000, 0xffff, 0x3fff),
+    _ => return Err(format!("RW2 v6: unsupported bit depth {}", bps)),
+  };
 
   let blocks_per_row = width / pixels_per_block;
   let bytes_per_row = V6_BYTES_PER_BLOCK * blocks_per_row;
 
-  assert_eq!(width % pixels_per_block, 0);
+  if !width.is_multiple_of(pixels_per_block) {
+    return Err(format!("RW2 v6: width {} is not a multiple of {} pixels per block", width, pixels_per_block));
+  }
+
+  let need = bytes_per_row * height;
+  if buf.len() < need {
+    return Err(format!("RW2 v6: buffer too short ({} < {})", buf.len(), need));
+  }
 
   //log::debug!("RW2 V5 decoder: pixels per block: {}, bps: {}", pixels_per_block, bps);
 
@@ -53,7 +39,7 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
     dummy,
     &(|out, row| {
       let src = &buf[row * bytes_per_row..row * bytes_per_row + bytes_per_row];
-      for (block_id, block) in src.chunks_exact(V6_BYTES_PER_BLOCK).enumerate() {
+      for (block_id, block) in src.as_chunks::<V6_BYTES_PER_BLOCK>().0.iter().enumerate() {
         let out = &mut out[block_id * pixels_per_block..];
         let mut pixelbuffer = [0_u16; 18];
 
@@ -62,41 +48,41 @@ pub(crate) fn decode_panasonic_v6(buf: &[u8], width: usize, height: usize, bps: 
         match bps {
           14 => {
             // We fill from reverse, because bitstream is reversed
-            pump.get_bits(4); // padding bits, ignore it
-            pixelbuffer[13] = pump.get_bits(10) as u16;
-            pixelbuffer[12] = pump.get_bits(10) as u16;
-            pixelbuffer[11] = pump.get_bits(10) as u16;
-            pixelbuffer[10] = pump.get_bits(2) as u16;
-            pixelbuffer[9] = pump.get_bits(10) as u16;
-            pixelbuffer[8] = pump.get_bits(10) as u16;
-            pixelbuffer[7] = pump.get_bits(10) as u16;
-            pixelbuffer[6] = pump.get_bits(2) as u16;
-            pixelbuffer[5] = pump.get_bits(10) as u16;
-            pixelbuffer[4] = pump.get_bits(10) as u16;
-            pixelbuffer[3] = pump.get_bits(10) as u16;
-            pixelbuffer[2] = pump.get_bits(2) as u16;
-            pixelbuffer[1] = pump.get_bits(14) as u16;
-            pixelbuffer[0] = pump.get_bits(14) as u16;
+            pump.get_bits(4)?; // padding bits, ignore it
+            pixelbuffer[13] = pump.get_bits(10)? as u16;
+            pixelbuffer[12] = pump.get_bits(10)? as u16;
+            pixelbuffer[11] = pump.get_bits(10)? as u16;
+            pixelbuffer[10] = pump.get_bits(2)? as u16;
+            pixelbuffer[9] = pump.get_bits(10)? as u16;
+            pixelbuffer[8] = pump.get_bits(10)? as u16;
+            pixelbuffer[7] = pump.get_bits(10)? as u16;
+            pixelbuffer[6] = pump.get_bits(2)? as u16;
+            pixelbuffer[5] = pump.get_bits(10)? as u16;
+            pixelbuffer[4] = pump.get_bits(10)? as u16;
+            pixelbuffer[3] = pump.get_bits(10)? as u16;
+            pixelbuffer[2] = pump.get_bits(2)? as u16;
+            pixelbuffer[1] = pump.get_bits(14)? as u16;
+            pixelbuffer[0] = pump.get_bits(14)? as u16;
           }
           12 => {
-            pixelbuffer[17] = pump.get_bits(8) as u16;
-            pixelbuffer[16] = pump.get_bits(8) as u16;
-            pixelbuffer[15] = pump.get_bits(8) as u16;
-            pixelbuffer[14] = pump.get_bits(2) as u16;
-            pixelbuffer[13] = pump.get_bits(8) as u16;
-            pixelbuffer[12] = pump.get_bits(8) as u16;
-            pixelbuffer[11] = pump.get_bits(8) as u16;
-            pixelbuffer[10] = pump.get_bits(2) as u16;
-            pixelbuffer[9] = pump.get_bits(8) as u16;
-            pixelbuffer[8] = pump.get_bits(8) as u16;
-            pixelbuffer[7] = pump.get_bits(8) as u16;
-            pixelbuffer[6] = pump.get_bits(2) as u16;
-            pixelbuffer[5] = pump.get_bits(8) as u16;
-            pixelbuffer[4] = pump.get_bits(8) as u16;
-            pixelbuffer[3] = pump.get_bits(8) as u16;
-            pixelbuffer[2] = pump.get_bits(2) as u16;
-            pixelbuffer[1] = pump.get_bits(12) as u16;
-            pixelbuffer[0] = pump.get_bits(12) as u16;
+            pixelbuffer[17] = pump.get_bits(8)? as u16;
+            pixelbuffer[16] = pump.get_bits(8)? as u16;
+            pixelbuffer[15] = pump.get_bits(8)? as u16;
+            pixelbuffer[14] = pump.get_bits(2)? as u16;
+            pixelbuffer[13] = pump.get_bits(8)? as u16;
+            pixelbuffer[12] = pump.get_bits(8)? as u16;
+            pixelbuffer[11] = pump.get_bits(8)? as u16;
+            pixelbuffer[10] = pump.get_bits(2)? as u16;
+            pixelbuffer[9] = pump.get_bits(8)? as u16;
+            pixelbuffer[8] = pump.get_bits(8)? as u16;
+            pixelbuffer[7] = pump.get_bits(8)? as u16;
+            pixelbuffer[6] = pump.get_bits(2)? as u16;
+            pixelbuffer[5] = pump.get_bits(8)? as u16;
+            pixelbuffer[4] = pump.get_bits(8)? as u16;
+            pixelbuffer[3] = pump.get_bits(8)? as u16;
+            pixelbuffer[2] = pump.get_bits(2)? as u16;
+            pixelbuffer[1] = pump.get_bits(12)? as u16;
+            pixelbuffer[0] = pump.get_bits(12)? as u16;
           }
           _ => unreachable!(),
         }

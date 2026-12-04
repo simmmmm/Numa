@@ -62,7 +62,7 @@ pub struct Document {
     pub schema: u32,
 }
 
-pub const SCHEMA: u32 = 0;
+pub const SCHEMA: u32 = 1;
 
 fn stamp<S: serde::Serializer>(read: &u32, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u32((*read).max(SCHEMA))
@@ -1132,8 +1132,8 @@ mod tests {
     }
 
     const SHAPE: (u32, &str) = (
-        0,
-        "ai_denoise ai_sharpen basic.blacks basic.blue_hue basic.blue_saturation basic.clarity basic.contrast basic.defringe basic.dehaze basic.denoise_colour basic.denoise_contrast basic.denoise_detail basic.denoise_luma basic.exposure basic.grain basic.grain_roughness basic.grain_size basic.green_hue basic.green_saturation basic.hdr basic.highlights basic.lens_distortion basic.lens_vignetting basic.mist basic.moire basic.red_hue basic.red_saturation basic.saturation basic.shadow_tint basic.shadows basic.sharpen basic.sharpen_masking basic.sharpen_radius basic.temperature basic.texture basic.tint basic.vibrance basic.vignette basic.vignette_feather basic.vignette_midpoint basic.vignette_roundness basic.whites colour_profile film_simulation operations source source.path white_balance working_space",
+        1,
+        "ai_denoise ai_sharpen basic.blacks basic.blue_hue basic.blue_saturation basic.clarity basic.contrast basic.defringe basic.dehaze basic.denoise_colour basic.denoise_contrast basic.denoise_detail basic.denoise_luma basic.exposure basic.grain basic.grain_roughness basic.grain_size basic.green_hue basic.green_saturation basic.hdr basic.highlights basic.lens_distortion basic.lens_vignetting basic.mist basic.moire basic.red_hue basic.red_saturation basic.saturation basic.shadow_tint basic.shadows basic.sharpen basic.sharpen_masking basic.sharpen_radius basic.temperature basic.texture basic.tint basic.vibrance basic.vignette basic.vignette_feather basic.vignette_midpoint basic.vignette_roundness basic.whites colour_profile film_simulation operations schema source source.path white_balance working_space",
     );
 
     #[test]

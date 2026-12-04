@@ -15,6 +15,9 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
     let album_title = named.clone();
     header.set_show_title(false);
     header.pack_start(&title);
+
+    header.set_title_widget(Some(&build_crumbs(state)));
+    let bar = header.downgrade();
     align_title(state, &title);
 
     install_header_actions(state, window);
@@ -26,12 +29,7 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
     menu_button.set_menu_model(Some(&library_menu));
     cullbar::back_to_grid(state, &menu_button);
 
-    let today_menu = gio::Menu::new();
-    let today_section = gio::Menu::new();
-    today_section.append(Some("Only My Photographs"), Some("win.today-mine"));
-    today_section.append(Some("Whose…"), Some("win.today-whose"));
-    today_menu.append_section(Some("Today"), &today_section);
-    today_menu.append_section(None, &main_menu);
+    let today_menu = today_menu(&main_menu);
     let editor_menu = state.editor_page.photo_menu.clone();
     editor_menu.append_section(None, &main_menu);
     install_shortcuts(state, window, &main_menu, &library_menu, &editor_menu);
@@ -44,6 +42,8 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
     end.set_hhomogeneous(false);
 
     let library_end = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+    library_end.append(&camera_pill());
     library_end.append(&state.grid.header_end);
 
     let search = words::search_button(state);
@@ -74,6 +74,7 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
         move |loupe| start.set_visible(loupe.reveals_child() || stack.visible_child_name().as_deref() == Some("editor"))
     ));
     start.set_visible(false);
+    let show_editor_menu = editor_menu_shower(state, &menu_button, &editor_menu);
     state.stack.connect_visible_child_name_notify(move |stack| {
         if let Some(page) = stack.visible_child_name() {
 
@@ -96,22 +97,49 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
                 _ => "folders",
             };
             title.set_visible_child_name(name);
+            title.set_visible(name != "editor");
+            if let Some(bar) = bar.upgrade() {
+                bar.set_show_title(name == "editor");
+            }
             start.set_visible_child_name(name);
 
             start.set_visible(name == "editor" || (name == "library" && loupe.reveals_child()));
             end.set_visible_child_name(if page == "album" { "album" } else { name });
-            menu_button.set_menu_model(Some(match name {
-                "editor" => &editor_menu,
-                "library" => &library_menu,
-                _ if page == "today" => &today_menu,
-                _ => &main_menu,
-            }));
+            match name {
+                "editor" => show_editor_menu(),
+                "library" => menu_button.set_menu_model(Some(&library_menu)),
+                _ if page == "today" => menu_button.set_menu_model(Some(&today_menu)),
+                _ => menu_button.set_menu_model(Some(&main_menu)),
+            }
         }
     });
 
     album_page::follow_name(state, &album_title);
 
     header
+}
+
+fn today_menu(main_menu: &gio::Menu) -> gio::Menu {
+    let menu = gio::Menu::new();
+    let section = gio::Menu::new();
+    section.append(Some("Only My Photographs"), Some("win.today-mine"));
+    section.append(Some("Whose…"), Some("win.today-whose"));
+    menu.append_section(Some("Today"), &section);
+    menu.append_section(None, main_menu);
+    menu
+}
+
+fn editor_menu_shower(state: &App, menu_button: &gtk::MenuButton, editor_menu: &gio::Menu) -> impl Fn() {
+    let popover = gtk::PopoverMenu::from_model(Some(editor_menu));
+    let with_row = Cell::new(false);
+    let state = state.clone();
+    let menu_button = menu_button.clone();
+    move || {
+        if !with_row.replace(true) {
+            menu_marks::copy_row(&state, &popover);
+        }
+        menu_button.set_popover(Some(&popover));
+    }
 }
 
 fn install_shortcuts(state: &App, window: &adw::ApplicationWindow, main: &gio::Menu, library: &gio::Menu, editor: &gio::Menu) {
@@ -155,13 +183,6 @@ fn build_header_start(state: &App) -> gtk::Stack {
         true
     }));
     library_actions.prepend(&back_out);
-
-    let rating = build_loupe_rating(state);
-    library_actions.append(&rating);
-    state.loupe.reveal.bind_property("reveal-child", &rating, "visible").sync_create().build();
-
-    let pill = camera_pill();
-    library_actions.append(&pill);
 
     let back = gtk::Button::from_icon_name("go-previous-symbolic");
     back.set_tooltip_text(Some("Back to the library"));
@@ -231,11 +252,18 @@ fn build_header_title(state: &App) -> (gtk::Stack, adw::WindowTitle) {
     search.set_hexpand(true);
     search.append(&state.libraries.head_slot);
 
+    let loupe_title = gtk::Label::new(Some("Loupe"));
+    loupe_title.add_css_class("title");
+    loupe_title.set_visible(false);
+    search.append(&loupe_title);
+    state.loupe.reveal.bind_property("reveal-child", &loupe_title, "visible").sync_create().build();
+
     state.loupe.reveal.bind_property("reveal-child", &state.libraries.head_slot, "visible").invert_boolean().sync_create().build();
     state.loupe.reveal.bind_property("reveal-child", &state.libraries.words.bar, "visible").invert_boolean().sync_create().build();
     title.add_named(&search, Some("library"));
     title.add_named(&named, Some("folders"));
-    title.add_named(&build_crumbs(state), Some("editor"));
+
+    title.add_named(&gtk::Box::new(gtk::Orientation::Horizontal, 0), Some("editor"));
     title.set_visible_child_name("library");
     (title, named)
 }
@@ -258,7 +286,6 @@ fn install_header_actions(state: &App, window: &adw::ApplicationWindow) {
     window.add_action(&manage);
     install_album_actions(state, window);
 
-    tonight::install_tonight_action(state, window);
     tracks::install_track_action(state, window);
 
     let preferences = gio::SimpleAction::new("preferences", None);
@@ -373,6 +400,24 @@ fn install_rescan_action(state: &App, window: &adw::ApplicationWindow) {
 
 fn library_menu(main_menu: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
+    menu.append_section(None, &head_strip::menu());
+    let place = gio::Menu::new();
+    for (label, action) in [
+        ("Add a Chapter…", "place-add-chapter"),
+        ("Make a Trip", "place-make-trip"),
+        ("Make a Wedding", "place-make-wedding"),
+        ("Export…", "place-export"),
+        ("Make a Trip…", "place-trip"),
+        ("Tidy Up", "place-tidy"),
+        ("Read Lightroom Edits…", "place-lightroom"),
+        ("Rename…", "place-rename"),
+        ("Show in Files", "place-files"),
+    ] {
+        let item = gio::MenuItem::new(Some(label), Some(&format!("win.{action}")));
+        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        place.append_item(&item);
+    }
+    menu.append_section(None, &place);
     let library = gio::Menu::new();
     library.append(Some("Rescan Library"), Some("win.rescan"));
 
@@ -389,11 +434,7 @@ fn library_menu(main_menu: &gio::Menu) -> gio::Menu {
     library.append(Some("Add Places from a Track…"), Some("win.places-from-track"));
 
     library.append(Some("Paste the Client's Picks…"), Some("win.client-picks"));
-
-    let out = gio::Menu::new();
-    out.append(Some("Tonight…"), Some("win.tonight"));
     menu.append_section(None, &library);
-    menu.append_section(None, &out);
     menu.append_section(None, main_menu);
     menu
 }

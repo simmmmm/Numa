@@ -1,4 +1,4 @@
-use crate::pumps::BitPump;
+use crate::pumps::{BitPump, BitPumpError};
 use std::fmt;
 
 // Numa (PERF-021): 12 rather than 13. With the entries below the table is
@@ -70,37 +70,6 @@ pub struct HuffTable {
   initialized: bool,
 }
 
-struct MockPump {
-  bits: u64,
-  nbits: u32,
-}
-
-impl MockPump {
-  pub fn empty() -> Self {
-    MockPump { bits: 0, nbits: 0 }
-  }
-
-  pub fn set(&mut self, bits: u32, nbits: u32) {
-    self.bits = (bits as u64) << 32;
-    self.nbits = nbits + 32;
-  }
-
-  pub fn validbits(&self) -> i32 {
-    self.nbits as i32 - 32
-  }
-}
-
-impl BitPump for MockPump {
-  fn peek_bits(&mut self, num: u32) -> u32 {
-    (self.bits >> (self.nbits - num)) as u32
-  }
-
-  fn consume_bits(&mut self, num: u32) {
-    self.nbits -= num;
-    self.bits &= (1 << self.nbits) - 1;
-  }
-}
-
 impl HuffTable {
   pub fn empty() -> HuffTable {
     HuffTable {
@@ -134,15 +103,6 @@ impl HuffTable {
     Ok(tbl)
   }
 
-  /// Numa (PERF-022): whether `other` reads every code as this table does.
-  pub fn same_code(&self, other: &HuffTable) -> bool {
-    self.bits == other.bits
-      && self.huffval == other.huffval
-      && self.shiftval == other.shiftval
-      && self.dng_bug == other.dng_bug
-      && self.disable_cache == other.disable_cache
-  }
-
   pub fn initialize(&mut self) -> Result<(), String> {
     // Find out the max code length and allocate a table with that size
     self.nbits = 16;
@@ -158,123 +118,197 @@ impl HuffTable {
     let mut h = 0;
     let mut pos = 0;
     for len in 0..self.nbits {
+      let run = 1 << (self.nbits - len - 1);
       // Fill for each number of huffman codes of length i (=len+1)
       for _ in 0..self.bits[len as usize + 1] {
+        // The codes must fit into the table (Kraft inequality), and there
+        // is a value for each code
+        let (Some(entries), Some(value), Some(shift)) = (self.hufftable.get_mut(h..h + run), self.huffval.get(pos), self.shiftval.get(pos)) else {
+          return Err(format!("Huffman table: the code lengths {:?} don't fit into a table", &self.bits[1..]));
+        };
         // Fill for all possible extra bits, payload is always the same for fast lookup bases on peek_bits(self.nbits)
-        for _ in 0..(1 << (self.nbits - len - 1)) {
-          self.hufftable[h] = (len as u8 + 1, self.huffval[pos] as u8, self.shiftval[pos] as u8);
-          h += 1;
-        }
+        entries.fill((len as u8 + 1, *value as u8, *shift as u8));
+        h += run;
         pos += 1;
       }
     }
 
-    // Create the decode cache by running the slow code over all the possible
-    // values DECODE_CACHE_BITS wide
     if !self.disable_cache {
-      let mut pump = MockPump::empty();
-      let mut i = 0;
-      loop {
-        pump.set(i, DECODE_CACHE_BITS);
-        let (bits, decode) = self.huff_decode_slow(&mut pump);
-        if pump.validbits() >= 0 {
-          // Special case: for -32768 no SSSS bits are stored.
-          let consume = match (decode, self.dng_bug) {
-            (-32768, false) => bits as u32 - 16,
-            _ => bits as u32,
-          };
-          // A code that reads no bits is left to the slow path, which reads
-          // it the same way.
-          if consume > 0 {
-            self.decodecache[i as usize] = (consume << 16) | (decode as i16 as u16 as u32);
-          }
-        }
-        if self.decodecache[i as usize] == 0 {
-          // The code alone, when it ends within these bits: its entry in
-          // `hufftable` is the same whatever follows it.
-          let code = if self.nbits >= DECODE_CACHE_BITS {
-            (i as usize) << (self.nbits - DECODE_CACHE_BITS)
-          } else {
-            (i as usize) >> (DECODE_CACHE_BITS - self.nbits)
-          };
-          let (bits, len, shift) = self.hufftable[code];
-          if bits > 0 && bits as u32 <= DECODE_CACHE_BITS {
-            self.decodecache[i as usize] = CODE_ONLY | ((bits as u32) << 16) | ((shift as u32) << 8) | len as u32;
-          }
-        }
-        i += 1;
-        if i >= 1 << DECODE_CACHE_BITS {
-          break;
-        }
-      }
+      self.fill_decodecache();
     }
 
     self.initialized = true;
     Ok(())
   }
 
+  /// Create the decode cache with the result of [`Self::huff_decode_slow`]
+  /// for all possible bit sequences DECODE_CACHE_BITS wide.
+  ///
+  /// All sequences that start with the same Huffman code and difference bits
+  /// share the same cache entry, so the cache is filled in runs.
+  fn fill_decodecache(&mut self) {
+    let mut i: u32 = 0;
+    while i < (1 << DECODE_CACHE_BITS) {
+      let (entry, prefix_bits) = self.decodecache_entry(i);
+      let run = 1 << (DECODE_CACHE_BITS - prefix_bits);
+      let word = self.decodecache_word(i, entry);
+      self.decodecache[i as usize..(i + run) as usize].fill(word);
+      i += run;
+    }
+  }
+
+  /// Numa (PERF-021, PERF-062): the entry of [`Self::decodecache_entry`] as
+  /// one word for [`Self::huff_decode`].
+  fn decodecache_word(&self, seq: u32, entry: Option<(u8, i16)>) -> u32 {
+    match entry {
+      // Not a valid code: nothing is consumed and the difference is 0
+      Some((0, _)) => CODE_ONLY,
+      Some((bits, decode)) => {
+        // Special case: for -32768 no SSSS bits are stored
+        let consume = if decode == -32768 && !self.dng_bug { bits - 16 } else { bits };
+        ((consume as u32) << 16) | (decode as u16 as u32)
+      }
+      None => {
+        // The code alone, when it ends within these bits: its entry in
+        // `hufftable` is the same whatever follows it.
+        let code = if self.nbits <= DECODE_CACHE_BITS {
+          seq >> (DECODE_CACHE_BITS - self.nbits)
+        } else {
+          seq << (self.nbits - DECODE_CACHE_BITS)
+        };
+        let (bits, len, shift) = self.hufftable[code as usize];
+        if bits as u32 <= DECODE_CACHE_BITS {
+          CODE_ONLY | ((bits as u32) << 16) | ((shift as u32) << 8) | len as u32
+        } else {
+          0
+        }
+      }
+    }
+  }
+
+  /// Calculate the decode cache entry for the bit sequence `seq`, like
+  /// [`Self::huff_decode_slow`] would decode it. A sequence gets an entry
+  /// if the Huffman code and the following difference bits fit into
+  /// DECODE_CACHE_BITS.
+  ///
+  /// Also returns the count of leading bits of `seq` the entry depends on.
+  fn decodecache_entry(&self, seq: u32) -> (Option<(u8, i16)>, u32) {
+    // peek_bits(nbits) on the sequence, padded with zero bits
+    let code = if self.nbits <= DECODE_CACHE_BITS {
+      seq >> (DECODE_CACHE_BITS - self.nbits)
+    } else {
+      seq << (self.nbits - DECODE_CACHE_BITS)
+    };
+    let (bits, len, shift) = self.hufftable[code as usize];
+    if bits == 0 {
+      // Not a valid code, the table entry is empty and nothing is consumed
+      return (Some((0, 0)), self.nbits.min(DECODE_CACHE_BITS));
+    }
+    // Remaining bits of the sequence after the code
+    let Some(rest) = DECODE_CACHE_BITS.checked_sub(bits as u32) else {
+      return (None, DECODE_CACHE_BITS);
+    };
+    match len {
+      0 => (Some((bits, 0)), bits as u32),
+      // With dng_bug, 16 extra bits are consumed (and don't fit)
+      16 => (if self.dng_bug { None } else { Some((bits + 16, -32768)) }, bits as u32),
+      len if len as u32 > rest => (None, bits as u32),
+      // Differences above 16 bits are an error of the slow decoder
+      len if len as u32 + shift as u32 > 16 => (None, bits as u32),
+      len => {
+        let fulllen: i32 = len as i32 + shift as i32;
+        let shift: i32 = shift as i32;
+        let diffbits = ((seq >> (rest - len as u32)) & ((1 << len) - 1)) as i32;
+        let mut diff: i32 = ((diffbits << 1) + 1) << shift >> 1;
+        if (diff & (1 << (fulllen - 1))) == 0 {
+          diff -= (1 << fulllen) - ((shift == 0) as i32);
+        }
+        (Some((bits + len, diff as i16)), bits as u32 + len as u32)
+      }
+    }
+  }
+
+  /// Numa (PERF-022): whether `other` reads every code as this table does.
+  pub fn same_code(&self, other: &HuffTable) -> bool {
+    self.bits == other.bits
+      && self.huffval == other.huffval
+      && self.shiftval == other.shiftval
+      && self.dng_bug == other.dng_bug
+      && self.disable_cache == other.disable_cache
+  }
+
+  /// True if the table was initialized from code lengths and values
+  pub fn is_initialized(&self) -> bool {
+    self.initialized
+  }
+
   #[inline(always)]
-  pub fn huff_decode<P: BitPump + ?Sized>(&self, pump: &mut P) -> Result<i32, String> {
-    let code = pump.peek_bits(DECODE_CACHE_BITS) as usize;
+  pub fn huff_decode<P: BitPump + ?Sized>(&self, pump: &mut P) -> Result<i32, BitPumpError> {
+    let code = pump.peek_bits(DECODE_CACHE_BITS)? as usize;
     let cached = self.decodecache[code];
     if (cached as i32) > 0 {
       pump.consume_bits(cached >> 16);
       Ok(cached as u16 as i16 as i32)
     } else if cached != 0 {
       pump.consume_bits((cached >> 16) & 0xff);
-      Ok(self.huff_diff(pump, (0, cached as u8, (cached >> 8) as u8)))
+      self.huff_diff(pump, (0, cached as u8, (cached >> 8) as u8))
     } else {
-      let decode = self.huff_decode_slow(pump);
+      let decode = self.huff_decode_slow(pump)?;
       Ok(decode.1)
     }
   }
 
   #[inline(always)]
-  pub fn huff_decode_slow<P: BitPump + ?Sized>(&self, pump: &mut P) -> (u8, i32) {
-    let len = self.huff_len(pump);
-    (len.0 + len.1, self.huff_diff(pump, len))
+  pub fn huff_decode_slow<P: BitPump + ?Sized>(&self, pump: &mut P) -> Result<(u8, i32), BitPumpError> {
+    let len = self.huff_len(pump)?;
+    Ok((len.0 + len.1, self.huff_diff(pump, len)?))
   }
 
   #[inline(always)]
-  pub fn huff_len<P: BitPump + ?Sized>(&self, pump: &mut P) -> (u8, u8, u8) {
-    let code = pump.peek_bits(self.nbits) as usize;
+  pub fn huff_len<P: BitPump + ?Sized>(&self, pump: &mut P) -> Result<(u8, u8, u8), BitPumpError> {
+    let code = pump.peek_bits(self.nbits)? as usize;
     let (bits, len, shift) = self.hufftable[code];
     pump.consume_bits(bits as u32);
-    (bits, len, shift)
+    Ok((bits, len, shift))
   }
 
   #[inline(always)]
-  pub fn huff_get_bits<P: BitPump + ?Sized>(&self, pump: &mut P) -> u32 {
-    let code = pump.peek_bits(self.nbits) as usize;
+  pub fn huff_get_bits<P: BitPump + ?Sized>(&self, pump: &mut P) -> Result<u32, BitPumpError> {
+    let code = pump.peek_bits(self.nbits)? as usize;
     let (bits, len, _) = self.hufftable[code];
     pump.consume_bits(bits as u32);
-    len as u32
+    Ok(len as u32)
   }
 
   #[inline(always)]
-  pub fn huff_diff<P: BitPump + ?Sized>(&self, pump: &mut P, input: (u8, u8, u8)) -> i32 {
+  pub fn huff_diff<P: BitPump + ?Sized>(&self, pump: &mut P, input: (u8, u8, u8)) -> Result<i32, BitPumpError> {
     let (_, len, shift) = input;
 
-    match len {
+    Ok(match len {
       0 => 0,
       16 => {
         if self.dng_bug {
-          pump.get_bits(16); // consume can fail because we haven't peeked yet
+          let v = pump.get_bits(16)? as i32;
+          return Ok(if v >= 32768 { v } else { v - 65535 });
         }
         -32768
       }
       len => {
         // decode the difference and extend sign bit
         let fulllen: i32 = len as i32 + shift as i32;
+        // Differences have up to 16 bits
+        if fulllen > 16 {
+          return Err(BitPumpError::ExcessiveBits { num: fulllen as u32, max: 16 });
+        }
         let shift: i32 = shift as i32;
-        let bits = pump.get_bits(len as u32) as i32;
+        let bits = pump.get_bits(len as u32)? as i32;
         let mut diff: i32 = ((bits << 1) + 1) << shift >> 1;
         if (diff & (1 << (fulllen - 1))) == 0 {
           diff -= (1 << fulllen) - ((shift == 0) as i32);
         }
         diff
       }
-    }
+    })
   }
 }
 
@@ -285,5 +319,192 @@ impl fmt::Debug for HuffTable {
     } else {
       write!(f, "HuffTable {{ uninitialized }}")
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::pumps::BitPumpJPEG;
+
+  struct MockPump {
+    bits: u64,
+    nbits: u32,
+  }
+
+  impl MockPump {
+    pub fn empty() -> Self {
+      MockPump { bits: 0, nbits: 0 }
+    }
+
+    pub fn set(&mut self, bits: u32, nbits: u32) {
+      self.bits = (bits as u64) << 32;
+      self.nbits = nbits + 32;
+    }
+
+    pub fn validbits(&self) -> i32 {
+      self.nbits as i32 - 32
+    }
+  }
+
+  impl BitPump for MockPump {
+    fn peek_bits(&mut self, num: u32) -> Result<u32, BitPumpError> {
+      Ok((self.bits >> (self.nbits - num)) as u32)
+    }
+
+    fn consume_bits(&mut self, num: u32) {
+      self.nbits -= num;
+      self.bits &= (1 << self.nbits) - 1;
+    }
+  }
+
+  /// Reference implementation: run the slow decoder over all possible
+  /// bit sequences DECODE_CACHE_BITS wide. Sequences that are an error
+  /// get no entry.
+  fn slow_decodecache(tbl: &HuffTable) -> Vec<Option<(u8, i16)>> {
+    let mut cache = vec![None; 1 << DECODE_CACHE_BITS];
+    let mut pump = MockPump::empty();
+    for i in 0..(1 << DECODE_CACHE_BITS) {
+      pump.set(i, DECODE_CACHE_BITS);
+      let Ok((bits, decode)) = tbl.huff_decode_slow(&mut pump) else {
+        continue;
+      };
+      if pump.validbits() >= 0 {
+        cache[i as usize] = Some((bits, decode as i16));
+      }
+    }
+    cache
+  }
+
+  /// Minimal xorshift PRNG to generate test tables without dependencies
+  struct Rng(u64);
+
+  impl Rng {
+    fn next(&mut self, max: u32) -> u32 {
+      self.0 ^= self.0 << 13;
+      self.0 ^= self.0 >> 7;
+      self.0 ^= self.0 << 17;
+      (self.0 % max as u64) as u32
+    }
+  }
+
+  /// Generate a valid Huffman table (Kraft inequality holds) with
+  /// codes up to `maxlen` bits.
+  fn random_table(rng: &mut Rng, maxlen: usize, with_shift: bool) -> ([u32; 17], [u32; 256], [u32; 256]) {
+    let mut bits = [0_u32; 17];
+    let mut huffval = [0_u32; 256];
+    let mut shiftval = [0_u32; 256];
+    // Free code space at the current length
+    let mut free: u32 = 2;
+    let mut count = 0;
+    for len in 1..=maxlen {
+      // Keep at least one code for the next length, except for the last one
+      let max_codes = if len == maxlen { free } else { free - 1 };
+      let n = rng.next(max_codes.min(17 - count as u32).max(1) + 1).min(max_codes);
+      bits[len] = n;
+      for _ in 0..n {
+        huffval[count] = rng.next(17);
+        if with_shift {
+          shiftval[count] = rng.next(6);
+        }
+        count += 1;
+      }
+      free = (free - n) * 2;
+      if count >= 17 {
+        break;
+      }
+    }
+    (bits, huffval, shiftval)
+  }
+
+  #[test]
+  fn decodecache_matches_slow_decoder() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for round in 0..2000 {
+      let maxlen = 1 + (round % 16);
+      let (bits, huffval, shiftval) = random_table(&mut rng, maxlen, round % 3 == 0);
+      let dng_bug = round % 2 == 0;
+      let mut tbl = HuffTable::empty();
+      tbl.bits = bits;
+      tbl.huffval = huffval;
+      tbl.shiftval = shiftval;
+      tbl.dng_bug = dng_bug;
+      tbl.initialize().expect("initialize");
+      // Numa: the cache holds words, not entries; what it decodes must be what
+      // the slow decoder decodes, from every start, with whatever follows.
+      let slow = slow_decodecache(&tbl);
+      let mut pump = MockPump::empty();
+      for i in 0..(1u32 << DECODE_CACHE_BITS) {
+        let tail = rng.next(1 << 20);
+        let seq = (i << 20) | tail;
+        pump.set(seq, 32);
+        // Like upstream, the cache keeps a difference in 16 bits.
+        let reference = tbl.huff_decode_slow(&mut pump).map(|(_, d)| (d as i16, pump.validbits()));
+        pump.set(seq, 32);
+        let cached = tbl.huff_decode(&mut pump).map(|d| (d as i16, pump.validbits()));
+        if reference.as_ref().is_ok_and(|(_, left)| *left < 0) {
+          continue;
+        }
+        assert_eq!(cached, reference, "round {round}: seq {seq:032b}, bits {bits:?}, dng_bug {dng_bug}");
+        if let Some((bits, decode)) = slow[i as usize] {
+          let word = tbl.decodecache[i as usize];
+          assert!(word & CODE_ONLY != 0 || word as u16 as i16 == decode, "round {round}: seq {i}, {bits} bits");
+        }
+      }
+    }
+  }
+
+  fn table_with_category_16(dng_bug: bool) -> HuffTable {
+    let mut bits = [0; 17];
+    bits[1] = 1;
+    let mut huffval = [0; 256];
+    huffval[0] = 16;
+    HuffTable::new(bits, huffval, dng_bug).unwrap()
+  }
+
+  #[test]
+  fn category_16_has_no_extra_bits() {
+    let mut pump = BitPumpJPEG::new(&[0x00, 0x00, 0x00, 0x00]);
+    assert_eq!(table_with_category_16(false).huff_decode(&mut pump).unwrap(), -32768);
+  }
+
+  #[test]
+  fn codes_that_dont_fit_are_an_error() {
+    // 3 codes of 1 bit, and 15 like a PEF table from the file
+    for count in [3, 15] {
+      let mut bits = [0; 17];
+      bits[1] = count;
+      assert!(HuffTable::new(bits, [0; 256], false).is_err(), "{count} codes of 1 bit");
+    }
+    // 257 codes of 9 bits fit into the table, but there are only 256 values
+    let mut bits = [0; 17];
+    bits[9] = 257;
+    assert!(HuffTable::new(bits, [0; 256], false).is_err());
+    bits[9] = 256;
+    assert!(HuffTable::new(bits, [0; 256], false).is_ok());
+  }
+
+  #[test]
+  fn categories_above_16_are_an_error() -> Result<(), String> {
+    for category in [17, 32] {
+      let mut bits = [0; 17];
+      bits[1] = 1;
+      let mut huffval = [0; 256];
+      huffval[0] = category;
+      let tbl = HuffTable::new(bits, huffval, false)?;
+      let mut pump = BitPumpJPEG::new(&[0x00; 8]);
+      assert_eq!(tbl.huff_decode(&mut pump), Err(BitPumpError::ExcessiveBits { num: category, max: 16 }));
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn category_16_old_dng_reads_extra_bits() {
+    // code '0' followed by the 16 bits 0x0001
+    let mut pump = BitPumpJPEG::new(&[0x00, 0x00, 0x80, 0x00, 0x00]);
+    assert_eq!(table_with_category_16(true).huff_decode(&mut pump).unwrap(), 1 - 65535);
+    // code '0' followed by the 16 bits 0x8000
+    let mut pump = BitPumpJPEG::new(&[0x40, 0x00, 0x00, 0x00, 0x00]);
+    assert_eq!(table_with_category_16(true).huff_decode(&mut pump).unwrap(), 32768);
   }
 }

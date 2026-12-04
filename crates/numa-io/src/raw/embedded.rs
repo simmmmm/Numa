@@ -14,7 +14,7 @@ pub(super) fn at_least(path: &Path, edge: u32) -> Option<DynamicImage> {
             .raw_metadata(&source, &Default::default())
             .ok()
             .and_then(|meta| meta.exif.orientation)
-            .map_or(rawler::Orientation::Normal, rawler::Orientation::from_u16);
+            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal);
         Some(super::orient_image(image, orientation))
     })
     .ok()

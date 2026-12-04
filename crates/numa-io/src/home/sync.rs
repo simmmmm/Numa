@@ -8,14 +8,18 @@ pub const LINK: &str = "numa-home";
 
 pub const TRASHED: &str = "numa-home-trashed";
 
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
 
 pub const ALBUMS: u32 = 1;
 
+pub const CAPTIONS: u32 = 2;
+
 pub fn rules_after(link: &Link, remote: &[Remote]) -> u32 {
-    match remote.iter().any(|photo| photo.deleted.is_none() && photo.caption.is_some()) {
-        true => RULES,
-        false => link.rules.max(ALBUMS),
+    let said = |what: fn(&Remote) -> bool| remote.iter().any(|photo| photo.deleted.is_none() && what(photo));
+    match () {
+        _ if said(|photo| photo.info.is_some()) => RULES,
+        _ if said(|photo| photo.caption.is_some()) => link.rules.max(CAPTIONS),
+        _ => link.rules.max(ALBUMS),
     }
 }
 
@@ -92,6 +96,12 @@ pub struct Kept {
 
     #[serde(default)]
     pub caption: Option<String>,
+
+    #[serde(default)]
+    pub label: Option<String>,
+
+    #[serde(default)]
+    pub info: Option<crate::catalog::Info>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,6 +117,11 @@ pub struct Local {
 
     pub caption: String,
     pub caption_changed: i64,
+
+    pub label: String,
+
+    pub info: crate::catalog::Info,
+    pub info_changed: i64,
 }
 
 impl Local {
@@ -121,7 +136,15 @@ impl Local {
     }
 
     fn marks_agree(&self, kept: &Kept) -> bool {
-        self.rating == kept.rating && self.flag == kept.flag
+        self.rating == kept.rating && self.flag == kept.flag && kept.label.as_deref().is_none_or(|agreed| agreed == self.label())
+    }
+
+    pub fn label(&self) -> &'static str {
+        crate::catalog::Label::from_name(&self.label).name()
+    }
+
+    fn info_agrees(&self, kept: &Kept) -> bool {
+        kept.info.as_ref().is_none_or(|agreed| *agreed == self.info)
     }
 
     fn caption_agrees(&self, kept: &Kept) -> bool {
@@ -129,7 +152,7 @@ impl Local {
     }
 
     fn untouched(&self) -> bool {
-        self.edits.is_none() && self.rating == 0 && self.flag == "none"
+        self.edits.is_none() && self.rating == 0 && self.flag == "none" && self.label() == "none"
     }
 
     pub fn kept(&self, id: &str, updated: i64) -> Kept {
@@ -142,6 +165,8 @@ impl Local {
             canon: Some(canon(self.edits.as_deref())),
             albums: None,
             caption: None,
+            label: None,
+            info: None,
         }
     }
 }
@@ -174,6 +199,12 @@ pub struct Remote {
     pub caption: Option<String>,
 
     #[serde(default)]
+    pub label: Option<String>,
+
+    #[serde(default)]
+    pub info: Option<crate::catalog::Info>,
+
+    #[serde(default)]
     pub deleted: Option<i64>,
 }
 
@@ -189,6 +220,8 @@ impl Remote {
             rating: self.rating,
             flag: flag(&self.flag),
             caption: self.caption.clone().unwrap_or_default(),
+            label: crate::catalog::Label::from_name(self.label.as_deref().unwrap_or_default()),
+            info: self.info.as_ref().map(crate::catalog::Info::tidy).unwrap_or_default(),
         }
     }
 
@@ -203,6 +236,8 @@ impl Remote {
             canon: (!self.edited).then(String::new),
             albums: self.albums.clone(),
             caption: self.caption.as_deref().map(crate::catalog::tidy_caption),
+            label: self.label.as_deref().map(|label| crate::catalog::Label::from_name(label).name().to_string()),
+            info: self.info.as_ref().map(crate::catalog::Info::tidy),
         }
     }
 }
@@ -254,13 +289,15 @@ pub struct Parts {
     pub albums: bool,
 
     pub caption: bool,
+
+    pub info: bool,
 }
 
 impl Parts {
-    pub const ALL: Parts = Parts { edits: true, marks: true, albums: false, caption: false };
+    pub const ALL: Parts = Parts { edits: true, marks: true, albums: false, caption: false, info: false };
 
     pub fn any(self) -> bool {
-        self.edits || self.marks || self.albums || self.caption
+        self.edits || self.marks || self.albums || self.caption || self.info
     }
 }
 
@@ -269,7 +306,16 @@ pub enum Step {
 
     Arrive(Remote),
 
-    Both { path: String, id: String, theirs: Option<Remote>, down: Parts, up: Parts, albums: Option<Vec<String>>, caption: Option<String> },
+    Both {
+        path: String,
+        id: String,
+        theirs: Option<Remote>,
+        down: Parts,
+        up: Parts,
+        albums: Option<Vec<String>>,
+        caption: Option<String>,
+        info: Option<crate::catalog::Info>,
+    },
 
     Send(String),
 
@@ -325,6 +371,56 @@ pub fn keep_both(agreed: Option<&str>, ours: &str, theirs: &str, theirs_later: b
     }
 }
 
+pub fn info(agreed: Option<&crate::catalog::Info>, ours: &crate::catalog::Info, theirs: &crate::catalog::Info, theirs_later: bool) -> crate::catalog::Info {
+    let (later, earlier) = match theirs_later {
+        true => (theirs, ours),
+        false => (ours, theirs),
+    };
+    let word = |later: &str, earlier: &str| if later.is_empty() { earlier } else { later }.to_string();
+    match agreed {
+        _ if ours == theirs => ours.clone(),
+        Some(agreed) if agreed == ours => theirs.clone(),
+        Some(agreed) if agreed == theirs => ours.clone(),
+        _ if ours.is_empty() => theirs.clone(),
+        _ if theirs.is_empty() => ours.clone(),
+        _ => crate::catalog::Info {
+            title: word(&later.title, &earlier.title),
+            copyright: word(&later.copyright, &earlier.copyright),
+            location: word(&later.location, &earlier.location),
+            keywords: later.keywords.clone(),
+        }
+        .with_keywords(&earlier.keywords),
+    }
+}
+
+fn infos(kept: Option<&Kept>, ours: &Local, theirs: Option<&Remote>) -> Option<(crate::catalog::Info, crate::catalog::Info)> {
+    let agreed = kept.and_then(|kept| kept.info.as_ref());
+    let home = theirs.and_then(|theirs| theirs.info.as_ref()).map(crate::catalog::Info::tidy).or_else(|| agreed.cloned())?;
+    let theirs_later = theirs.is_some_and(|theirs| ours.info_changed > 0 && theirs.updated > ours.info_changed);
+    Some((info(agreed, &ours.info, &home, theirs_later), home))
+}
+
+fn first_label(kept: &Kept, ours: &Local, theirs: Option<&Remote>) -> (bool, bool) {
+    match (kept.label.as_deref(), theirs.and_then(|theirs| theirs.label.as_deref())) {
+        (None, Some(home)) if home != ours.label() => (ours.label() == "none", ours.label() != "none"),
+        _ => (false, false),
+    }
+}
+
+pub fn label_up(kept: Option<&Kept>, ours: &Local, theirs: Option<&Remote>) -> String {
+    let unagreed = kept.is_none_or(|kept| kept.label.is_none());
+    match theirs.and_then(|theirs| theirs.label.as_deref()) {
+        Some(home) if unagreed && ours.label() == "none" => crate::catalog::Label::from_name(home).name().to_string(),
+        _ => ours.label().to_string(),
+    }
+}
+
+pub fn label_down(kept: Option<&Kept>, ours: &Local, theirs: &Remote) -> Option<crate::catalog::Label> {
+    let unagreed = kept.is_none_or(|kept| kept.label.is_none());
+    let home = crate::catalog::Label::from_name(theirs.label.as_deref()?);
+    (!(unagreed && home == crate::catalog::Label::None && ours.label() != "none")).then_some(home)
+}
+
 fn captions(kept: Option<&Kept>, ours: &Local, theirs: Option<&Remote>) -> Option<(String, String)> {
     let agreed = kept.and_then(|kept| kept.caption.as_deref());
     let home = theirs.and_then(|theirs| theirs.caption.as_deref()).map(crate::catalog::tidy_caption).or_else(|| agreed.map(str::to_string))?;
@@ -351,7 +447,9 @@ pub fn plan(link: &Link, remote: &[Remote], local: &[Local], trashed: &BTreeMap<
                 seen.insert(path);
                 match here.get(path) {
 
-                    Some(ours) if !ours.edits_agree(kept) || !ours.marks_agree(kept) || !ours.caption_agrees(kept) => Some(Step::Restore(path.to_string())),
+                    Some(ours) if !ours.edits_agree(kept) || !ours.marks_agree(kept) || !ours.caption_agrees(kept) || !ours.info_agrees(kept) => {
+                        Some(Step::Restore(path.to_string()))
+                    }
                     _ => Some(Step::Trash { path: path.to_string(), id: kept.id.clone() }),
                 }
             }
@@ -400,36 +498,43 @@ pub fn plan(link: &Link, remote: &[Remote], local: &[Local], trashed: &BTreeMap<
 
 fn both(path: &str, kept: &Kept, ours: &Local, theirs: Option<&Remote>) -> Option<Step> {
     let changed = theirs.filter(|theirs| theirs.updated > kept.updated);
-    let marked = changed.is_some_and(|theirs| theirs.rating != kept.rating || theirs.flag != kept.flag);
+    let relabelled = changed.and_then(|theirs| theirs.label.as_deref()).is_some_and(|label| kept.label.as_deref().is_some_and(|agreed| agreed != label));
+    let marked = changed.is_some_and(|theirs| theirs.rating != kept.rating || theirs.flag != kept.flag) || relabelled;
     let marks_here = !ours.marks_agree(kept);
 
     let theirs_later = changed.is_some_and(|theirs| ours.changed > 0 && theirs.updated > ours.changed);
     let (down_marks, up_marks) = match (marked, marks_here) {
         (true, true) if theirs_later => (true, false),
         (true, true) => (false, true),
+        (false, false) => first_label(kept, ours, theirs),
         (marked, here) => (marked, here),
     };
     let theirs_albums = theirs.and_then(|theirs| theirs.albums.as_deref()).or(kept.albums.as_deref());
     let albums = theirs_albums.map(|theirs_albums| (self::albums(kept.albums.as_deref(), &ours.albums, theirs_albums), theirs_albums));
     let caption = captions(Some(kept), ours, theirs);
+    let info = infos(Some(kept), ours, theirs);
     let down = Parts {
 
         edits: changed.is_some(),
         marks: down_marks,
         albums: albums.as_ref().is_some_and(|(merged, _)| !same_albums(merged, &ours.albums)),
         caption: caption.as_ref().is_some_and(|(merged, _)| *merged != ours.caption),
+        info: info.as_ref().is_some_and(|(merged, _)| *merged != ours.info),
     };
     let up = Parts {
         edits: !ours.edits_agree(kept),
         marks: up_marks,
         albums: albums.as_ref().is_some_and(|(merged, theirs)| !same_albums(merged, theirs)),
         caption: caption.as_ref().is_some_and(|(merged, theirs)| merged != theirs),
+        info: info.as_ref().is_some_and(|(merged, theirs)| merged != theirs),
     };
     let albums = albums.map(|(merged, _)| merged);
     let caption = caption.map(|(merged, _)| merged);
+    let info = info.map(|(merged, _)| merged);
 
-    let first = (kept.albums.is_none() && albums.is_some()) || (kept.caption.is_none() && caption.is_some());
-    (down.any() || up.any() || first).then(|| Step::Both { path: path.to_string(), id: kept.id.clone(), theirs: theirs.cloned(), down, up, albums, caption })
+    let said_label = kept.label.is_none() && theirs.is_some_and(|theirs| theirs.label.is_some());
+    let first = (kept.albums.is_none() && albums.is_some()) || (kept.caption.is_none() && caption.is_some()) || (kept.info.is_none() && info.is_some()) || said_label;
+    (down.any() || up.any() || first).then(|| Step::Both { path: path.to_string(), id: kept.id.clone(), theirs: theirs.cloned(), down, up, albums, caption, info })
 }
 
 fn fresh(ours: &Local, theirs: &Remote) -> Option<Step> {
@@ -446,8 +551,11 @@ fn fresh(ours: &Local, theirs: &Remote) -> Option<Step> {
     let caption = captions(None, ours, Some(theirs));
     down.caption = caption.as_ref().is_some_and(|(merged, _)| *merged != ours.caption);
     up.caption = caption.as_ref().is_some_and(|(merged, theirs)| merged != theirs);
-    let (albums, caption) = (albums.map(|(merged, _)| merged), caption.map(|(merged, _)| merged));
-    Some(Step::Both { path: ours.path.clone(), id: theirs.id.clone(), theirs: Some(theirs.clone()), down, up, albums, caption })
+    let info = infos(None, ours, Some(theirs));
+    down.info = info.as_ref().is_some_and(|(merged, _)| *merged != ours.info);
+    up.info = info.as_ref().is_some_and(|(merged, theirs)| merged != theirs);
+    let (albums, caption, info) = (albums.map(|(merged, _)| merged), caption.map(|(merged, _)| merged), info.map(|(merged, _)| merged));
+    Some(Step::Both { path: ours.path.clone(), id: theirs.id.clone(), theirs: Some(theirs.clone()), down, up, albums, caption, info })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -804,8 +912,8 @@ pub fn edits(out: &str) -> Result<(Option<String>, i64), Failure> {
     Ok((stack, answer.updated))
 }
 
-pub fn put_marks(address: &str, id: &str, rating: u8, flag: &str) -> Vec<OsString> {
-    let body = serde_json::json!({ "rating": rating, "flag": flag }).to_string();
+pub fn put_marks(address: &str, id: &str, rating: u8, flag: &str, label: &str) -> Vec<OsString> {
+    let body = serde_json::json!({ "rating": rating, "flag": flag, "label": label }).to_string();
     let rest = ["--request", "PUT", "--header", "@-", "--header", "Content-Type: application/json", "--data-binary", &body];
     curl(words(&rest), format!("{}/api/v1/photos/{}/marks", base(address), escaped(id)))
 }
@@ -814,6 +922,12 @@ pub fn put_caption(address: &str, id: &str, caption: &str) -> Vec<OsString> {
     let body = serde_json::json!({ "caption": caption }).to_string();
     let rest = ["--request", "PUT", "--header", "@-", "--header", "Content-Type: application/json", "--data-binary", &body];
     curl(words(&rest), format!("{}/api/v1/photos/{}/caption", base(address), escaped(id)))
+}
+
+pub fn put_info(address: &str, id: &str, info: &crate::catalog::Info) -> Vec<OsString> {
+    let body = serde_json::to_string(info).unwrap_or_default();
+    let rest = ["--request", "PUT", "--header", "@-", "--header", "Content-Type: application/json", "--data-binary", &body];
+    curl(words(&rest), format!("{}/api/v1/photos/{}/info", base(address), escaped(id)))
 }
 
 pub fn caption_put(out: &str) -> Result<Option<i64>, Failure> {

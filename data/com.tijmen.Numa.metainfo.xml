@@ -51,6 +51,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <releases>
+    <release version="0.54.0" date="2026-12-03">
+      <description>
+        <p>Choose a shoot moment by moment: one key keeps Numa's pick and moves on. The loupe shows one photo at a time, and Compare lays a burst side by side with linked zoom.</p>
+        <p>Merge a burst for less noise or into a long exposure, and export the merge as a DNG.</p>
+        <p>Hide a face or a number plate: a mask's Pixelate ↔ Blur makes that part unrecognisable.</p>
+        <p>Give a photo a red, yellow, green or blue label with 6 to 9, and keywords, a title and a place on the Info page.</p>
+        <p>Bring in your Lightroom edits: Numa offers to read the stars, labels, keywords and edits from the .xmp files beside your raws.</p>
+        <p>Make a trip from your photos in one step: Numa proposes the places and days. Give a chapter its dates or times, drag chapters into order, and add or remove days.</p>
+        <p>Raws develop more faithfully: a DNG's own corrections are applied, strong colours are no longer clipped and hot pixels are repaired.</p>
+      </description>
+    </release>
     <release version="0.53.0" date="2026-11-23">
       <description>
         <p>Numa Home holds up better against requests from outside that are slow or made up.</p>

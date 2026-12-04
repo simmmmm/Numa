@@ -15,6 +15,7 @@
 @define-color numa_rule_sheet rgba(255, 255, 255, 0.08);
 @define-color numa_track rgba(255, 255, 255, 0.11);
 @define-color numa_track_hover rgba(255, 255, 255, 0.18);
+@define-color numa_chosen_quiet rgba(255, 255, 255, 0.16);
 @define-color numa_thumb_rest rgba(255, 255, 255, 0.36);
 @define-color numa_rest_tick rgba(255, 255, 255, 0.35);
 @define-color numa_accent #ffffff;
@@ -31,6 +32,10 @@
 @define-color numa_star #f2c35b;
 @define-color numa_edited #b9a2ff;
 @define-color numa_info #8ab8ff;
+@define-color numa_colour_label_red #d4587a;
+@define-color numa_colour_label_yellow #cdb54f;
+@define-color numa_colour_label_green #7db86c;
+@define-color numa_colour_label_blue #6e9fdb;
 @define-color numa_ground_bar rgba(20, 20, 20, 0.92);
 @define-color numa_surround_black #000000;
 @define-color numa_surround_dark #0e0e0e;
@@ -64,6 +69,7 @@
 @define-color numa_photo_rule_sheet rgba(255, 255, 255, 0.08);
 @define-color numa_photo_track rgba(255, 255, 255, 0.11);
 @define-color numa_photo_track_hover rgba(255, 255, 255, 0.18);
+@define-color numa_photo_chosen_quiet rgba(255, 255, 255, 0.16);
 @define-color numa_photo_thumb_rest rgba(255, 255, 255, 0.36);
 @define-color numa_photo_rest_tick rgba(255, 255, 255, 0.35);
 @define-color numa_photo_accent #ffffff;
@@ -75,6 +81,10 @@
 @define-color numa_photo_star #f2c35b;
 @define-color numa_photo_edited #b9a2ff;
 @define-color numa_photo_info #8ab8ff;
+@define-color numa_photo_colour_label_red #d4587a;
+@define-color numa_photo_colour_label_yellow #cdb54f;
+@define-color numa_photo_colour_label_green #7db86c;
+@define-color numa_photo_colour_label_blue #6e9fdb;
 /* light */
 @define-color numa_ground_window #ffffff;
 @define-color numa_ground_view #ffffff;
@@ -89,6 +99,7 @@
 @define-color numa_rule_sheet rgba(0, 0, 6, 0.08);
 @define-color numa_track rgba(0, 0, 6, 0.11);
 @define-color numa_track_hover rgba(0, 0, 6, 0.18);
+@define-color numa_chosen_quiet rgba(0, 0, 6, 0.1);
 @define-color numa_thumb_rest rgba(0, 0, 6, 0.36);
 @define-color numa_rest_tick rgba(0, 0, 6, 0.35);
 @define-color numa_accent #141414;
@@ -100,6 +111,10 @@
 @define-color numa_star #865f0b;
 @define-color numa_edited #6a39ff;
 @define-color numa_info #005be8;
+@define-color numa_colour_label_red #a83a5c;
+@define-color numa_colour_label_yellow #8a7416;
+@define-color numa_colour_label_green #3f7a34;
+@define-color numa_colour_label_blue #3a6cb0;
 /* contrast */
 @define-color numa_label #b4b4b4;
 @define-color numa_photo_label #b4b4b4;

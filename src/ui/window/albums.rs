@@ -12,6 +12,10 @@ pub(super) fn fill_albums_menu(state: &App, albums: &[(String, String)]) {
     }
     add.append_section(None, &existing);
     add.append(Some("New Album…"), Some("win.photo-album-new"));
+
+    let trip = gio::Menu::new();
+    trip.append(Some("Make a Trip from These…"), Some("win.photo-make-trip"));
+    add.append_section(None, &trip);
     menu.append_submenu(Some("Add to Album"), &add);
     if state.libraries.filter.borrow().album.is_some() {
         menu.append(Some("Remove from Album"), Some("win.photo-album-remove"));
@@ -66,6 +70,16 @@ pub(super) fn install_album_actions(state: &App, window: &adw::ApplicationWindow
         }
     ));
     window.add_action(&new);
+
+    let trip = gio::SimpleAction::new("photo-make-trip", None);
+    trip.connect_activate(glib::clone!(
+        #[strong] state,
+        move |_, _| match state.catalog.photos_with_ids(&selected_ids(&state)) {
+            Ok(photos) => trip_make::ask(&state, photos),
+            Err(err) => state.toast(&err),
+        }
+    ));
+    window.add_action(&trip);
 
     let remove = gio::SimpleAction::new("photo-album-remove", None);
     remove.connect_activate(glib::clone!(

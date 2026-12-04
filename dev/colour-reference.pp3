@@ -1,0 +1,49 @@
+[Version]
+AppVersion=5.13
+
+[Exposure]
+Auto=false
+Compensation=0
+Brightness=0
+Contrast=0
+Saturation=0
+Black=0
+HighlightCompr=0
+CurveMode=Standard
+Curve=0;
+Curve2=0;
+ClampOOG=false
+
+[HLRecovery]
+Enabled=false
+
+[White Balance]
+Enabled=true
+Setting=Camera
+
+[Color Management]
+InputProfile=(camera)
+ToneCurve=false
+ApplyLookTable=false
+ApplyBaselineExposureOffset=false
+ApplyHueSatMap=false
+WorkingProfile=ProPhoto
+OutputProfile=RTv4_Large
+OutputProfileIntent=Relative
+OutputBPC=false
+
+[LensProfile]
+LcMode=none
+
+[Vignetting Correction]
+Amount=0
+
+[Sharpening]
+Enabled=false
+
+[Directional Pyramid Denoising]
+Enabled=false
+
+[RAW]
+FlatFieldFromMetaData=true
+CA=false
