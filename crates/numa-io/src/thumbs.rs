@@ -29,7 +29,7 @@ fn key(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> String {
 
     if let Some(edits) = edits {
         text.push('\0');
-        text.push_str(edits);
+        text.push_str(&unstamped(edits));
 
         text.push_str(&format!("\0{:?}", crate::dcp::automatic()));
 
@@ -39,6 +39,17 @@ fn key(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> String {
     }
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
     format!("{hash:016x}.jpg")
+}
+
+fn unstamped(edits: &str) -> std::borrow::Cow<'_, str> {
+    const STAMP: &str = r#","schema":"#;
+    let Some(at) = edits.rfind(STAMP) else { return edits.into() };
+    let digits = edits[at + STAMP.len()..].bytes().take_while(u8::is_ascii_digit).count();
+
+    match digits > 0 && &edits[at + STAMP.len() + digits..] == "}" {
+        true => format!("{}}}", &edits[..at]).into(),
+        false => edits.into(),
+    }
 }
 
 pub const LIBRARY_EDGE: u32 = 320;
@@ -141,11 +152,22 @@ pub fn load_cached(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) 
 }
 
 pub fn load(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> Result<RgbImage, String> {
+    make(path, mtime, max_edge, edits, false)
+}
+
+pub fn load_card(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> Result<RgbImage, String> {
+    make(path, mtime, max_edge, edits, true)
+}
+
+fn make(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>, card: bool) -> Result<RgbImage, String> {
     if let Some(image) = load_cached(path, mtime, max_edge, edits) {
         return Ok(image);
     }
-
+    if card && edits.is_some() && cfg!(target_vendor = "apple") && numa_core::power::frugal() {
+        return make(path, mtime, max_edge, None, card);
+    }
     let image = match edits {
+        Some(edits) if card => numa_core::power::cards(|| edited::render(path, max_edge, edits))?,
         Some(edits) => edited::render(path, max_edge, edits)?,
         None => raw::load_thumbnail(path, max_edge)?,
     };
@@ -325,6 +347,23 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"whole");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_schema_stamp_does_not_rename_an_edited_thumbnail() {
+        let before = r#"{"source":{"path":"a/b.RAF"},"operations":[],"moment":7}"#;
+        assert_eq!(key(Path::new("a/b.RAF"), 1, 320, Some(before)), "fd0348f10de28b8e.jpg", "the name it was made under");
+        for stamp in [1, numa_core::document::SCHEMA, 12] {
+            let stamped = format!("{},\"schema\":{stamp}}}", &before[..before.len() - 1]);
+            assert_eq!(key(Path::new("a/b.RAF"), 1, 320, Some(&stamped)), "fd0348f10de28b8e.jpg", "{stamped}");
+        }
+
+        let document: numa_core::document::Document = serde_json::from_str(before).unwrap();
+        let written = serde_json::to_string(&document).unwrap();
+        assert!(written.ends_with(&format!(",\"schema\":{}}}", numa_core::document::SCHEMA)), "{written}");
+        assert_eq!(unstamped(&written), written.rsplit_once(",\"schema\"").unwrap().0.to_string() + "}");
+        assert_eq!(unstamped(r#"{"caption":"x,\"schema\":2"}"#), r#"{"caption":"x,\"schema\":2"}"#);
+        assert_ne!(key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":8}"#)), key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":7}"#)));
     }
 
     #[test]

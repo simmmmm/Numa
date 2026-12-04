@@ -51,6 +51,11 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <releases>
+    <release version="0.54.1" date="2026-12-04">
+      <description>
+        <p>Thumbnails made by earlier versions are kept after an update, and new ones are made in the background without slowing the computer.</p>
+      </description>
+    </release>
     <release version="0.54.0" date="2026-12-03">
       <description>
         <p>Choose a shoot moment by moment: one key keeps Numa's pick and moves on. The loupe shows one photo at a time, and Compare lays a burst side by side with linked zoom.</p>

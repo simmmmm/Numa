@@ -329,7 +329,7 @@ fn ahead(server: &Arc<Server>, plan: Thumbnails, failed: &mut HashSet<i64>) -> b
                     let (path, edits) = (&photo.path, edits.as_deref());
                     let loaded = match numa_io::video::is_video(path) {
                         true => crate::video::poster(path, photo.mtime, thumbs::STEPS[0]),
-                        false => thumbs::load(path, photo.mtime, thumbs::STEPS[0], edits),
+                        false => thumbs::load_card(path, photo.mtime, thumbs::STEPS[0], edits),
                     };
                     let large = loaded.map_err(|err| log::info!("{}: {err}", path.display())).map_err(|()| photo.id)?;
                     if !thumbs::is_cached(path, photo.mtime, thumbs::LIBRARY_EDGE, edits) {

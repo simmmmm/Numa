@@ -77,6 +77,19 @@ pub fn quietly<R: Send>(work: impl FnOnce() -> R + Send) -> R {
     result
 }
 
+pub fn cards<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(QUIET_THREADS)
+            .thread_name(|k| format!("numa-cards-{k}"))
+            .start_handler(|_| lowest_priority())
+            .build()
+            .ok()
+    });
+    run_on(pool, work)
+}
+
 pub fn start_threads() {
     let _ = rayon::ThreadPoolBuilder::new()
         .start_handler(|_| waited_for())
@@ -115,6 +128,8 @@ fn lowest_priority() {
 
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        libc::sched_setscheduler(0, libc::SCHED_IDLE, &libc::sched_param { sched_priority: 0 });
+        libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
     }
 }
 

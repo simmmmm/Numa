@@ -21,6 +21,8 @@ struct Job {
     apply: Box<dyn Fn(gdk::Texture)>,
 
     still_wanted: Box<dyn Fn() -> bool>,
+
+    card: bool,
 }
 
 thread_local! {
@@ -83,7 +85,7 @@ fn enqueue(
     apply: Box<dyn Fn(gdk::Texture)>,
     first: bool,
 ) {
-    let job = Job { path: path.to_path_buf(), mtime, max_edge, edits, fit, apply, still_wanted };
+    let job = Job { path: path.to_path_buf(), mtime, max_edge, edits, fit, apply, still_wanted, card: !first };
     QUEUE.with(|queue| match first {
         true => queue.borrow_mut().push_front(job),
         false => queue.borrow_mut().push_back(job),
@@ -108,11 +110,14 @@ fn pump() {
         RENDERING.set(RENDERING.get() || rendering);
         IN_FLIGHT.set(IN_FLIGHT.get() + 1);
         glib::spawn_future_local(async move {
-            let (path, mtime, max_edge, edits, fit) = (job.path, job.mtime, job.max_edge, job.edits, job.fit);
+            let (path, mtime, max_edge, edits, fit, card) = (job.path, job.mtime, job.max_edge, job.edits, job.fit, job.card);
             let loaded = gtk::gio::spawn_blocking(move || {
                 let edits = edits.as_deref();
                 let decoded = !thumbs::is_cached(&path, mtime, max_edge, edits);
-                let loaded = thumbs::load(&path, mtime, max_edge, edits);
+                let loaded = match card {
+                    true => thumbs::load_card(&path, mtime, max_edge, edits),
+                    false => thumbs::load(&path, mtime, max_edge, edits),
+                };
                 (decoded, loaded.map(|image| fitted(image, fit)))
             })
             .await
