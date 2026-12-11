@@ -12,5 +12,7 @@ path = "junit.xml"
 # them, as under cargo test: side by side they passed 10 GB. The speed gate
 # (PERF-082, 1.2 GB) too: it counts processor-seconds and one wall time.
 [[profile.default.overrides]]
-filter = 'binary(/^(corpus|corpus_fingerprint|gpu_corpus|export_formats|speed_gate)$/) | package(numa-gpu) | test(a_frame_comes_back_twice_the_size)'
+# By test name, not binary: nextest refuses a binary name that matches
+# nothing, and the public copy has none of these tests.
+filter = 'test(=a_cr3_without_its_gps_box_still_decodes) | test(=every_camera_in_the_corpus_develops) | test(=the_fujifilm_af_point_is_where_exiftool_says) | test(=the_corpus_renders_as_it_did) | test(=every_format_is_written_and_reads_back) | test(=the_card_decodes_the_corpus) | test(=the_recorded_paths_are_not_slower) | package(numa-gpu) | test(a_frame_comes_back_twice_the_size)'
 threads-required = 'num-cpus'
