@@ -12,5 +12,5 @@ path = "junit.xml"
 # them, as under cargo test: side by side they passed 10 GB. The speed gate
 # (PERF-082, 1.2 GB) too: it counts processor-seconds and one wall time.
 [[profile.default.overrides]]
-filter = 'binary(corpus) | binary(corpus_fingerprint) | binary(gpu_corpus) | binary(export_formats) | binary(speed_gate) | package(numa-gpu) | test(a_frame_comes_back_twice_the_size)'
+filter = 'binary(/^(corpus|corpus_fingerprint|gpu_corpus|export_formats|speed_gate)$/) | package(numa-gpu) | test(a_frame_comes_back_twice_the_size)'
 threads-required = 'num-cpus'
