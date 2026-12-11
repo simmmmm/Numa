@@ -395,13 +395,13 @@ fn feedback_is_prefilled_and_escaped() {
 
 #[test]
 fn a_crash_report_fills_the_problem_form() {
-    let (url, cut) = crash_url("Numa 0.36.0\nStopped by SIGSEGV & more");
+    let (url, cut) = crash_url("Numa 0.36.0\nStopped by SIGSEGV & more", false);
     assert_eq!(
         url,
         "https://github.com/simmmmm/Numa/issues/new?template=problem.yml&title=Numa%20closed%20unexpectedly\
          &debug=Numa%200.36.0%0AStopped%20by%20SIGSEGV%20%26%20more"
     );
     assert!(!cut);
-    let (long, cut) = crash_url(&"x".repeat(9000));
+    let (long, cut) = crash_url(&"x".repeat(9000), false);
     assert!(cut && long.len() < 8000, "{}", long.len());
 }

@@ -6,6 +6,7 @@ pub mod camera_look;
 pub mod capture;
 pub mod error;
 pub mod catalog;
+pub mod catalogues;
 pub mod chapters;
 pub mod clocks;
 pub mod copy;

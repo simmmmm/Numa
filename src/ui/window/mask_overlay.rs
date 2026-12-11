@@ -542,10 +542,9 @@ pub(super) fn gradient_alpha(state: &App, mask: &Mask) -> Option<std::sync::Arc<
     if mask.map.0.is_some() || !matches!(mask.shape, Shape::Linear { .. } | Shape::Radial { .. }) {
         return None;
     }
-    let (width, height) = mask_raster_size(state);
-    if width == 0 || height == 0 {
-        return None;
-    }
+
+    let edge = if feel::before("PERF-084") { render::MASK_RASTER } else { render::MASK_RASTER / 4 };
+    let (width, height) = displayed_size(state).map(|(width, height)| render::raster_size(width, height, edge))?;
 
     use rayon::prelude::*;
     let data = (0..width * height)

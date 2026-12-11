@@ -136,21 +136,43 @@ fn start_render(state: &App) {
         return;
     }
     state.render.in_flight.set(true);
+
+    let lasting = (!job.drafting).then(|| state.zooming.waiting.hold());
     let state = state.clone();
 
-    let working = gio::spawn_blocking(move || work(job));
-    glib::spawn_future_local(async move {
-        let done = working.await;
+    let wait = job.drafting && state.render.draft_took.get().is_some_and(|took| took < QUICK_DRAFT) && !feel::before("PERF-083");
+    let (drafting, started) = (job.drafting, std::time::Instant::now());
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+
+    let working = gio::spawn_blocking(move || {
+        let _ = sender.send(work(job));
+    });
+    let landed = move |state: &App, done: Option<Done>| {
         state.render.in_flight.set(false);
+        drop(lasting);
         match done {
-            Ok(done) => finish(&state, done),
-            Err(_) => log::warn!("a render stopped before it finished"),
+            Some(done) => {
+                state.render.draft_took.set(drafting.then(|| done.worked.duration_since(started)));
+                finish(state, done)
+            }
+            None => log::warn!("a render stopped before it finished"),
         }
         if state.render.again.replace(false) {
-            schedule_render(&state);
+            schedule_render(state);
         }
+    };
+    if let Some(done) = wait.then(|| receiver.recv_timeout(IN_FRAME).ok()).flatten() {
+        return landed(&state, Some(done));
+    }
+    glib::spawn_future_local(async move {
+        let _ = working.await;
+        landed(&state, receiver.try_recv().ok());
     });
 }
+
+const QUICK_DRAFT: std::time::Duration = std::time::Duration::from_millis(4);
+
+const IN_FRAME: std::time::Duration = std::time::Duration::from_millis(6);
 
 pub(super) fn render_current(state: &App) {
     if let Some(job) = plan(state) {
@@ -467,6 +489,7 @@ fn finish(state: &App, done: Done) {
         state.render.coming.take();
     }
     first_frames(state, done.drafting);
+    feel::presented(state, done.serial, done.drafting);
     prefetch::on_screen(state, done.generation);
 }
 

@@ -7,6 +7,10 @@ enum Target {
     NewAlbum,
     AddFolder,
     Import,
+
+    Fold(PathBuf),
+
+    Sub(Library, PathBuf),
 }
 
 const FOLDS: &str = "side-open";
@@ -256,6 +260,9 @@ fn fill_now(state: &App) {
         ("People", "people", "person"),
         ("Albums", "albums", "album"),
     ] {
+        if key == "person" && people::hidden(state) {
+            continue;
+        }
         let is_open = open.iter().any(|one| one == key);
 
         let foldable = key != "home" || at_home;
@@ -263,14 +270,33 @@ fn fill_now(state: &App) {
         if !is_open || !foldable {
             continue;
         }
-        let mut tint = 0;
         let kinds = if key == "album" { state.catalog.album_kinds().unwrap_or_default() } else { HashMap::new() };
+        let tints = tints(state);
+        let libraries: Vec<Library> =
+            places.iter().filter_map(|place| if let Place::Library(library) = place { Some(library.clone()) } else { None }).collect();
+        let folded = if key == "library" { rule_groups(state, &libraries) } else { HashMap::new() };
+        let mut shown_roots: Vec<PathBuf> = Vec::new();
         for place in &places {
+            let mut nested = false;
+            if let (Place::Library(library), Some(root)) = (place, folded.get(&library_id(place))) {
+                let fold_key = format!("fold:{}", root.display());
+                let open_here = open.contains(&fold_key);
+                if !shown_roots.contains(root) {
+                    shown_roots.push(root.clone());
+                    let members: Vec<&Library> = libraries.iter().filter(|one| folded.get(&one.id) == Some(root)).collect();
+                    let count: i64 = members.iter().map(|one| places::row(state, &Place::Library((*one).clone())).count).sum();
+                    let tint = tints.get(&library.id).copied().unwrap_or(0);
+                    add(rule_row(root, tint, count, open_here), Target::Fold(root.clone()));
+                }
+                if !open_here {
+                    continue;
+                }
+                nested = true;
+            }
             let look = match (place, key) {
                 (Place::Library(library), "home") if home_sync::is_linked(state, library.id) => Look::House,
                 (Place::Library(library), "library") if !home_sync::home_only(state, library.id) => {
-                    tint += 1;
-                    Look::Tint((tint - 1) % TINTS, home_sync::is_linked(state, library.id))
+                    Look::Tint(tints.get(&library.id).copied().unwrap_or(0), home_sync::is_linked(state, library.id))
                 }
                 (Place::Person(_), "person") => Look::Face,
                 (Place::Album(album), "album") if kinds.get(album) == Some(&numa::io::catalog::AlbumKind::Trip) => Look::Route,
@@ -278,11 +304,24 @@ fn fill_now(state: &App) {
                 _ => continue,
             };
             let row = entry_row(state, place, look);
+            if nested {
+
+                if let Some(line) = row.child() {
+                    line.set_margin_start(line.margin_start() + 16);
+                }
+            }
             peek_on(state, &row, place, key == "home");
             if let Place::Album(album) = place {
                 album_menu(state, &row, album);
             }
+            let inside = match (place, key) {
+                (Place::Library(library), "library") => subfolders(state, &row, library, &open, nested),
+                _ => Vec::new(),
+            };
             add(row, Target::Place(place.clone()));
+            for (row, target) in inside {
+                add(row, target);
+            }
         }
         if key == "album" {
             add(new_album_row(), Target::NewAlbum);
@@ -295,21 +334,52 @@ fn fill_now(state: &App) {
     mark(state);
 }
 
+const ENTRY_INDENT: i32 = 28;
+
 pub(super) const TINTS: usize = 8;
 
 pub(super) fn tints(state: &App) -> HashMap<i64, usize> {
-    state
+    let libraries: Vec<Library> = state
         .libraries
         .places
         .borrow()
         .iter()
         .filter_map(|place| match place {
-            Place::Library(library) if !home_sync::home_only(state, library.id) => Some(library.id),
+            Place::Library(library) if !home_sync::home_only(state, library.id) => Some(library.clone()),
             _ => None,
         })
-        .enumerate()
-        .map(|(at, id)| (id, at % TINTS))
-        .collect()
+        .collect();
+    let folded = rule_groups(state, &libraries);
+    let mut tints = HashMap::new();
+    let mut given: HashMap<PathBuf, usize> = HashMap::new();
+    let mut next = 0;
+    for library in &libraries {
+
+        let tint = match folded.get(&library.id) {
+            Some(root) => *given.entry(root.clone()).or_insert_with(|| {
+                next += 1;
+                next - 1
+            }),
+            None => {
+                next += 1;
+                next - 1
+            }
+        };
+        tints.insert(library.id, tint % TINTS);
+    }
+    tints
+}
+
+fn rule_groups(state: &App, libraries: &[Library]) -> HashMap<i64, PathBuf> {
+    let mut groups = HashMap::new();
+    for root in folder_offers::roots(state) {
+        let under: Vec<i64> =
+            libraries.iter().filter(|library| library.path != root && library.path.starts_with(&root)).map(|library| library.id).collect();
+        if under.len() >= 2 {
+            groups.extend(under.into_iter().map(|id| (id, root.clone())));
+        }
+    }
+    groups
 }
 
 fn folds(state: &App) -> Vec<String> {
@@ -344,6 +414,93 @@ fn counted_row(symbol: &str, label: &str, count: Option<usize>) -> gtk::ListBoxR
     let row = gtk::ListBoxRow::new();
     row.set_child(Some(&line));
     row
+}
+
+fn library_id(place: &Place) -> i64 {
+    match place {
+        Place::Library(library) => library.id,
+        _ => -1,
+    }
+}
+
+fn rule_row(root: &Path, tint: usize, count: i64, open: bool) -> gtk::ListBoxRow {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+
+    line.set_margin_start(ENTRY_INDENT);
+    let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    dot.add_css_class("library-tint");
+    dot.add_css_class(&format!("tint-{tint}"));
+    dot.set_valign(gtk::Align::Center);
+    line.append(&dot);
+    let name = gtk::Label::new(Some(&root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    whole_on_hover(&name);
+    line.append(&name);
+    let total = gtk::Label::new(Some(&places::grouped(count)));
+    total.add_css_class("caption");
+    total.add_css_class("dim-label");
+    total.add_css_class("numeric");
+    line.append(&total);
+    let fold = gtk::Image::from_icon_name(if open { "pan-down-symbolic" } else { "pan-end-symbolic" });
+    fold.add_css_class("dim-label");
+    line.append(&fold);
+    let row = gtk::ListBoxRow::new();
+    row.set_child(Some(&line));
+    row.set_tooltip_text(Some(&root.display().to_string()));
+    row
+}
+
+fn subfolders(state: &App, row: &gtk::ListBoxRow, library: &Library, open: &[String], nested: bool) -> Vec<(gtk::ListBoxRow, Target)> {
+    let mut folders: std::collections::BTreeSet<PathBuf> = Default::default();
+    for path in state.catalog.paths(library.id).unwrap_or_default() {
+        let Ok(inside) = path.strip_prefix(&library.path) else { continue };
+        folders.extend(inside.ancestors().skip(1).filter(|folder| !folder.as_os_str().is_empty()).map(Path::to_path_buf));
+    }
+    if folders.is_empty() {
+        return Vec::new();
+    }
+    let key = format!("sub:{}", library.id);
+    let is_open = open.contains(&key);
+    let fold = gtk::Button::from_icon_name(if is_open { "pan-down-symbolic" } else { "pan-end-symbolic" });
+    fold.add_css_class("flat");
+    fold.add_css_class("circular");
+    fold.add_css_class("side-fold");
+    fold.set_valign(gtk::Align::Center);
+    fold.set_tooltip_text(Some("Its folders"));
+    fold.connect_clicked(glib::clone!(
+        #[strong] state,
+        move |_| {
+            let mut open = folds(&state);
+            match open.iter().position(|one| *one == key) {
+                Some(at) => {
+                    open.remove(at);
+                }
+                None => open.push(key.clone()),
+            }
+            state.catalog.remember(FOLDS, &open);
+            fill_now(&state);
+        }
+    ));
+    if let Some(line) = row.child().and_downcast::<gtk::Box>() {
+        line.append(&fold);
+    }
+    if !is_open {
+        return Vec::new();
+    }
+    let base = ENTRY_INDENT + if nested { 32 } else { 16 };
+    folders
+        .into_iter()
+        .map(|folder| {
+            let depth = folder.components().count() as i32 - 1;
+            let line = named("folder-symbolic", &folder.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()));
+            line.set_margin_start(base + depth * 16);
+            let row = gtk::ListBoxRow::new();
+            row.set_child(Some(&line));
+            (row, Target::Sub(library.clone(), folder))
+        })
+        .collect()
 }
 
 fn group_row(state: &App, label: &str, key: &'static str, open: bool, foldable: bool) -> gtk::ListBoxRow {
@@ -390,7 +547,7 @@ fn entry_row(state: &App, place: &Place, look: Look) -> gtk::ListBoxRow {
     let read = places::row(state, place);
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
 
-    line.set_margin_start(28);
+    line.set_margin_start(ENTRY_INDENT);
     match look {
         Look::Tint(..) | Look::Dot => {
             let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -483,7 +640,7 @@ fn new_album_row() -> gtk::ListBoxRow {
     name.set_xalign(0.0);
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
 
-    line.set_margin_start(28);
+    line.set_margin_start(ENTRY_INDENT);
     line.append(&plus);
     line.append(&name);
     let row = gtk::ListBoxRow::new();
@@ -495,6 +652,8 @@ fn key_of(target: &Target) -> String {
     match target {
         Target::Page(page) => format!("page:{page}"),
         Target::Place(place) => places::key(place),
+        Target::Fold(root) => format!("fold:{}", root.display()),
+        Target::Sub(library, folder) => format!("sub:{}:{}", library.id, folder.display()),
         Target::NewAlbum | Target::AddFolder | Target::Import => String::new(),
     }
 }
@@ -611,6 +770,24 @@ fn go(state: &App, window: &adw::ApplicationWindow, target: Target) {
         Target::Page("places") => places_page::show(state),
         Target::Page(_) => {}
         Target::Place(place) => show_place(state, place),
+        Target::Sub(library, folder) => {
+            show_place(state, Place::Library(library));
+            state.libraries.folder.replace(Some(folder));
+            reload_grid(state);
+        }
+        Target::Fold(root) => {
+            let key = format!("fold:{}", root.display());
+            let mut open = folds(state);
+            match open.iter().position(|one| *one == key) {
+                Some(at) => {
+                    open.remove(at);
+                }
+                None => open.push(key),
+            }
+            state.catalog.remember(FOLDS, &open);
+            fill_now(state);
+            return;
+        }
         Target::NewAlbum => {
             mark(state);
             new_album(state, window);

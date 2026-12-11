@@ -285,6 +285,12 @@ fn on_reset(scale: &gtk::Scale, value: Option<&gtk::Label>, reset: impl Fn() + C
     value.set_tooltip_text(Some("Right-click to reset"));
 }
 
+fn keys_to_the_window(scale: &gtk::Scale) {
+    if let Some(root) = scale.root() {
+        root.set_focus(gtk::Widget::NONE);
+    }
+}
+
 fn typed_value(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout: Readout) {
     value.set_tooltip_text(Some("Click to type · right-click to reset"));
     value.set_cursor_from_name(Some("text"));
@@ -368,7 +374,7 @@ fn type_into(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout:
         #[weak] scale,
         move |_| {
             answer(true);
-            scale.grab_focus();
+            keys_to_the_window(&scale);
         }
     ));
     let keys = gtk::EventControllerKey::new();
@@ -383,7 +389,7 @@ fn type_into(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout:
                 return glib::Propagation::Proceed;
             }
             answer(false);
-            scale.grab_focus();
+            keys_to_the_window(&scale);
             glib::Propagation::Stop
         }
     ));

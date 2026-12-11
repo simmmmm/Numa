@@ -1,4 +1,5 @@
 mod crash;
+mod hang;
 mod ui;
 
 use adw::prelude::*;
@@ -36,6 +37,10 @@ fn main() -> glib::ExitCode {
     });
 
     let args: Vec<_> = std::env::args_os().collect();
+
+    if args.get(1).is_some_and(|arg| arg == "--fit-profile") {
+        return fit_profile(&args[2..]);
+    }
     let self_test = args.get(1).is_some_and(|arg| arg == "--self-test");
     if self_test {
         if args.len() < 4 {
@@ -118,4 +123,40 @@ fn setup_actions(app: &adw::Application) {
 
 fn show_about(parent: Option<&gtk::Window>) {
     ui::window::show_app_about(parent);
+}
+
+fn fit_profile(args: &[std::ffi::OsString]) -> glib::ExitCode {
+    let (out, raws) = match args.first() {
+        Some(flag) if flag == "--out" && args.len() > 2 => (std::path::PathBuf::from(&args[1]), &args[2..]),
+        Some(flag) if flag != "--out" => (std::path::PathBuf::from("."), args),
+        _ => {
+            eprintln!("usage: numa --fit-profile [--out <folder>] <raw>…");
+            return glib::ExitCode::from(2);
+        }
+    };
+
+    numa::io::dcp::set_automatic(numa::io::dcp::Automatic::Standard);
+    let raws: Vec<std::path::PathBuf> = raws.iter().map(Into::into).collect();
+    let fitted = match numa::io::fit::body_profile(&raws, &out) {
+        Ok(fitted) => fitted,
+        Err(why) => {
+            eprintln!("No profile: {why}");
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    for (name, why) in &fitted.skipped {
+        println!("{name}: not fitted from, {why}");
+    }
+    println!("{}: wrote {}", fitted.body, fitted.file.display());
+    println!("Fitted on {} frame(s), tested on {} ({}).", fitted.fitted_on, fitted.held_out, fitted.scene);
+    println!("Colour error against the camera's JPEG, lower is nearer: matrix {:.4}, this profile {:.4}{}.", fitted.matrix, fitted.fitted, match &fitted.reference {
+        Some((name, error)) => format!(", {name} {error:.4}"),
+        None => String::new(),
+    });
+    if fitted.scene != "own scene" {
+        println!("The test shows a scene the fit also saw. For a test on a new scene, add a raw taken more than half an hour apart.");
+    }
+    let (reference, reference_name) = fitted.reference.as_ref().map_or(("-".to_string(), "-"), |(name, error)| (format!("{error:.4}"), name.as_str()));
+    println!("RESULT\t{}\t{}\t{}\t{:.4}\t{:.4}\t{reference}\t{reference_name}\t{}\t{}", fitted.body, fitted.fitted_on, fitted.held_out, fitted.matrix, fitted.fitted, fitted.scene, fitted.file.display());
+    glib::ExitCode::SUCCESS
 }

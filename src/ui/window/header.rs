@@ -34,7 +34,7 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
     editor_menu.append_section(None, &main_menu);
     install_shortcuts(state, window, &main_menu, &library_menu, &editor_menu);
     header.insert_action_group("editor", Some(&state.editor_page.actions));
-    header.pack_end(&menu_button);
+    pack_menu(&header, &menu_button);
     let end = gtk::Stack::new();
 
     end.set_transition_type(gtk::StackTransitionType::None);
@@ -45,19 +45,7 @@ pub(super) fn build_header(state: &App, window: &adw::ApplicationWindow) -> adw:
 
     library_end.append(&camera_pill());
     library_end.append(&state.grid.header_end);
-
-    let search = words::search_button(state);
-
-    let shown = glib::clone!(
-        #[weak] search,
-        #[weak(rename_to = loupe)] state.loupe.reveal,
-        #[weak(rename_to = bar)] state.libraries.words.bar,
-        move || search.set_visible(!loupe.reveals_child() && !bar.reveals_child())
-    );
-    shown();
-    let again = shown.clone();
-    state.loupe.reveal.connect_reveal_child_notify(move |_| again());
-    state.libraries.words.bar.connect_reveal_child_notify(move |_| shown());
+    let search = search_in_bar(state);
     library_end.append(&state.libraries.words.bar);
     library_end.append(&search);
     end.add_named(&library_end, Some("library"));
@@ -160,6 +148,11 @@ fn install_shortcuts(state: &App, window: &adw::ApplicationWindow, main: &gio::M
 
         app.set_accels_for_action("win.shortcuts", &["<primary>question", "<primary>slash"]);
     }
+}
+
+fn pack_menu(header: &adw::HeaderBar, menu_button: &gtk::MenuButton) {
+    header.pack_end(menu_button);
+    header.pack_end(&activity::button());
 }
 
 fn build_header_start(state: &App) -> gtk::Stack {
@@ -410,6 +403,7 @@ fn library_menu(main_menu: &gio::Menu) -> gio::Menu {
         ("Make a Trip…", "place-trip"),
         ("Tidy Up", "place-tidy"),
         ("Read Lightroom Edits…", "place-lightroom"),
+        (from_apps::menu_entry(), "place-catalogue"),
         ("Rename…", "place-rename"),
         ("Show in Files", "place-files"),
     ] {
@@ -579,9 +573,13 @@ pub(super) fn feedback_url(github: bool, written: &str, debug: Option<&str>) -> 
     }
 }
 
+fn crash_title(hung: bool) -> &'static str {
+    if hung { "Numa stopped responding" } else { "Numa closed unexpectedly" }
+}
+
 pub(super) fn offer_crash_report(state: &App, window: &adw::ApplicationWindow) {
     let Some(report) = crate::crash::last_time() else { return };
-    let toast = adw::Toast::new("Numa closed unexpectedly");
+    let toast = adw::Toast::new(crash_title(report.hung));
     toast.set_button_label(Some("Send Report…"));
     toast.set_timeout(0);
     let (state, window) = (state.clone(), window.clone());
@@ -592,7 +590,8 @@ pub(super) fn offer_crash_report(state: &App, window: &adw::ApplicationWindow) {
     state.toasts.add_toast(toast);
 }
 
-fn crash_dialog(state: &App, window: &adw::ApplicationWindow, report: &str) {
+fn crash_dialog(state: &App, window: &adw::ApplicationWindow, left: &crate::crash::Left) {
+    let (report, hung) = (&left.text, left.hung);
 
     #[cfg(feature = "gpu")]
     let card = numa::gpu::describe(numa::io::raw::card_frugal());
@@ -620,7 +619,7 @@ fn crash_dialog(state: &App, window: &adw::ApplicationWindow, report: &str) {
     bar.add_top_bar(&note);
     bar.set_content(Some(&text_scroll(&report)));
     let dialog = adw::Dialog::new();
-    dialog.set_title("Numa Closed Unexpectedly");
+    dialog.set_title(if hung { "Numa Stopped Responding" } else { "Numa Closed Unexpectedly" });
     dialog.set_content_width(720);
     dialog.set_content_height(560);
     dialog.set_child(Some(&bar));
@@ -634,7 +633,7 @@ fn crash_dialog(state: &App, window: &adw::ApplicationWindow, report: &str) {
     github.connect_clicked(glib::clone!(
         #[weak] dialog,
         move |_| {
-            let (url, cut) = crash_url(&report);
+            let (url, cut) = crash_url(&report, hung);
             if cut {
                 parent.clipboard().set_text(&report);
             }
@@ -645,7 +644,7 @@ fn crash_dialog(state: &App, window: &adw::ApplicationWindow, report: &str) {
     dialog.present(Some(window));
 }
 
-pub(super) fn crash_url(report: &str) -> (String, bool) {
+pub(super) fn crash_url(report: &str, hung: bool) -> (String, bool) {
     let escape = |text: &str| glib::Uri::escape_string(text, None, false).to_string();
     let cut = report.chars().count() > 2500;
     let debug = match cut {
@@ -654,7 +653,7 @@ pub(super) fn crash_url(report: &str) -> (String, bool) {
     };
     let url = format!(
         "https://github.com/simmmmm/Numa/issues/new?template=problem.yml&title={}&debug={}",
-        escape("Numa closed unexpectedly"),
+        escape(crash_title(hung)),
         escape(&debug)
     );
     (url, cut)
@@ -819,4 +818,24 @@ pub(super) fn debug_info(state: Option<&App>) -> String {
     lines.push("Logs go to the terminal Numa was started from. For more, start it with".to_string());
     lines.push("RUST_LOG=numa=debug and include that output.".to_string());
     lines.join("\n")
+}
+
+fn search_in_bar(state: &App) -> gtk::ToggleButton {
+    let search = words::search_button(state);
+
+    let shown = glib::clone!(
+        #[weak] search,
+        #[weak(rename_to = loupe)] state.loupe.reveal,
+        #[weak(rename_to = bar)] state.libraries.words.bar,
+        #[weak(rename_to = welcome)] state.grid.welcome,
+
+        move || search.set_visible(!loupe.reveals_child() && !bar.reveals_child() && !welcome.get_visible())
+    );
+    shown();
+    let again = shown.clone();
+    state.loupe.reveal.connect_reveal_child_notify(move |_| again());
+    let again = shown.clone();
+    state.grid.welcome.connect_visible_notify(move |_| again());
+    state.libraries.words.bar.connect_reveal_child_notify(move |_| shown());
+    search
 }

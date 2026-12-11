@@ -34,9 +34,16 @@ mod at_home;
 mod tidy;
 
 mod walk;
-pub use walk::{moved, scan, scan_with_videos, Changes, Known, Scan};
+
+pub mod rules;
+
+mod cameras;
+pub use cameras::{cameras_in, cameras_of, cameras_under, Cameras, CAMERA_SAMPLE};
+pub use walk::{moved, photo_folders, scan, scan_counted, scan_with_videos, skipped, Changes, Known, Scan, Walk};
 
 mod sidecars;
+mod from_apps;
+pub use from_apps::Took as CatalogueTook;
 pub use sidecars::{Report as SidecarReport, SNAPSHOT as SIDECAR_SNAPSHOT};
 
 mod albums;

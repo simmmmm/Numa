@@ -3,17 +3,22 @@ use numa::io::home::same;
 
 const TILE: f32 = 132.0;
 
+const SMALL_TILE: f32 = 56.0;
+
 pub(super) fn build_page(column: &gtk::Box) -> gtk::ScrolledWindow {
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
     scroller.set_vexpand(true);
+    page_margins(column);
+    scroller.set_child(Some(column));
+    scroller
+}
 
+pub(super) fn page_margins(column: &gtk::Box) {
     column.set_margin_top(4);
     column.set_margin_bottom(32);
     column.set_margin_start(24);
     column.set_margin_end(24);
-    scroller.set_child(Some(column));
-    scroller
 }
 
 pub(super) fn clear(column: &gtk::Box) {
@@ -34,12 +39,11 @@ pub(super) fn show_folders(state: &App) {
     places::shelves_in_order(state, &mut grouped);
 
     if libraries.is_empty() {
-        let empty = adw::StatusPage::new();
-        no_libraries_yet(state, &empty);
-        column.append(&empty);
+        show_no_libraries(state, column);
         state.stack.set_visible_child_name("libraries");
         return;
     }
+    page_margins(column);
 
     same_photos::banners(state, column, true);
     let row = commands(&[("Add Folder…", "win.add-folder")]);
@@ -177,6 +181,11 @@ pub(super) fn libraries_crumb(state: &App) -> gtk::Button {
 }
 
 pub(super) fn shelf(state: &App, heading: Option<&str>, places: &[Place], home: bool) -> gtk::Box {
+    let folders: Vec<gtk::Widget> = places.iter().map(|place| folder(state, place, home).upcast()).collect();
+    shelf_of(heading, &folders)
+}
+
+fn shelf_of(heading: Option<&str>, folders: &[gtk::Widget]) -> gtk::Box {
     let shelf = gtk::Box::new(gtk::Orientation::Vertical, 12);
     shelf.set_margin_bottom(24);
 
@@ -193,11 +202,74 @@ pub(super) fn shelf(state: &App, heading: Option<&str>, places: &[Place], home: 
     flow.set_row_spacing(12);
     flow.set_min_children_per_line(1);
     flow.set_max_children_per_line(12);
-    for place in places {
-        flow.append(&folder(state, place, home));
+    for folder in folders {
+        flow.append(folder);
     }
     shelf.append(&flow);
     shelf
+}
+
+pub(super) fn dry_run(libraries: &[(PathBuf, usize)], left_out: &Rc<RefCell<Vec<PathBuf>>>, changed: &Rc<dyn Fn()>) -> gtk::Box {
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let made: Vec<Library> = libraries.iter().map(|(path, _)| Library { id: 0, path: path.clone(), name: None }).collect();
+    let count = |library: &Library| libraries.iter().find(|(path, _)| *path == library.path).map_or(0, |(_, count)| *count);
+    let card = |library: &&Library| -> gtk::Widget {
+        let inside = card(&[], &library.label(), &places::subtitle(count(library) as i64, None, None), SMALL_TILE);
+        let tick = gtk::CheckButton::new();
+        tick.set_active(!left_out.borrow().contains(&library.path));
+        tick.set_halign(gtk::Align::Start);
+        tick.set_valign(gtk::Align::Start);
+        tick.set_tooltip_text(Some("Add this library"));
+        let (path, left_out, changed) = (library.path.clone(), left_out.clone(), changed.clone());
+        tick.connect_toggled(move |tick| {
+            left_out.borrow_mut().retain(|one| *one != path);
+            if !tick.is_active() {
+                left_out.borrow_mut().push(path.clone());
+            }
+            changed();
+        });
+        if let Some(stack) = inside.first_child().and_downcast::<gtk::Overlay>() {
+            stack.add_overlay(&tick);
+        }
+        inside.upcast()
+    };
+    let (loose, grouped) = shelve_libraries(&made);
+    if !loose.is_empty() {
+        column.append(&shelf_of(None, &loose.iter().map(card).collect::<Vec<_>>()));
+    }
+    for (parent, run) in grouped {
+        column.append(&shelf_of(Some(&parent), &run.iter().map(card).collect::<Vec<_>>()));
+    }
+    column.set_margin_top(12);
+    column.set_margin_start(12);
+    column.set_margin_end(12);
+    column
+}
+
+fn card(covers: &[(PathBuf, i64, Option<String>)], name: &str, caption: &str, tile: f32) -> gtk::Box {
+    let fan = places::fan(tile);
+    places::show_covers(&fan, covers, tile);
+    let stack = gtk::Overlay::new();
+    stack.set_halign(gtk::Align::Center);
+    stack.set_child(Some(&fan));
+    let title = gtk::Label::new(Some(name));
+    title.add_css_class("heading");
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_max_width_chars(22);
+    let under = gtk::Label::new(Some(caption));
+    under.add_css_class("caption");
+    under.add_css_class("dim-label");
+    under.set_wrap(true);
+    under.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    under.set_justify(gtk::Justification::Center);
+    under.set_max_width_chars(30);
+    let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    inside.set_margin_top(12);
+    inside.set_margin_bottom(12);
+    inside.append(&stack);
+    inside.append(&title);
+    inside.append(&under);
+    inside
 }
 
 fn two_lines(caption: &str) -> String {
@@ -222,15 +294,20 @@ pub(super) fn home_page_caption(state: &App, library: &Library, subtitle: &str) 
 
 pub(super) const ON_THIS_COMPUTER: &str = "On This Computer";
 
+fn folder_caption(state: &App, place: &Place, subtitle: &str, at_home: bool, on_home_page: bool, said: Option<&str>) -> String {
+    let prefix = format!("{} \u{b7} ", home::NUMA_HOME);
+    let mut caption = subtitle.strip_prefix(prefix.as_str()).filter(|_| at_home).unwrap_or(subtitle).to_string();
+    if let (true, Place::Library(library)) = (on_home_page, place) {
+        caption = home_page_caption(state, library, subtitle);
+    }
+    match said {
+        Some(said) => format!("{caption}\n{said}"),
+        None => two_lines(&caption),
+    }
+}
+
 fn folder(state: &App, place: &Place, on_home_page: bool) -> gtk::Button {
     let read = places::row(state, place);
-    let fan = places::fan(TILE);
-    places::show_covers(&fan, &read.covers, TILE);
-
-    let name = gtk::Label::new(Some(&places::name_of(state, place)));
-    name.add_css_class("heading");
-    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    name.set_max_width_chars(22);
 
     let library_id = match place {
         Place::Library(library) => Some(library.id),
@@ -239,9 +316,10 @@ fn folder(state: &App, place: &Place, on_home_page: bool) -> gtk::Button {
     let at_home = library_id.is_some_and(|id| home_sync::is_home(state, id));
     let linked = library_id.is_some_and(|id| home_sync::way_of(state, id).is_some());
     let said = library_id.and_then(|id| home_sync::sync_said(state, id));
-    let stack = gtk::Overlay::new();
-    stack.set_halign(gtk::Align::Center);
-    stack.set_child(Some(&fan));
+    let caption = folder_caption(state, place, &read.subtitle, at_home, on_home_page, said.as_deref());
+    let inside = card(&read.covers, &places::name_of(state, place), &caption, TILE);
+    let stack = inside.first_child().and_downcast::<gtk::Overlay>().expect("a card starts with its stack");
+    let under = inside.last_child().and_downcast::<gtk::Label>().expect("a card ends with its caption");
     if linked {
 
         let marks = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -264,32 +342,9 @@ fn folder(state: &App, place: &Place, on_home_page: bool) -> gtk::Button {
         }
         stack.add_overlay(&marks);
     }
-    let prefix = format!("{} \u{b7} ", home::NUMA_HOME);
-    let mut caption = read.subtitle.strip_prefix(prefix.as_str()).filter(|_| at_home).unwrap_or(&read.subtitle).to_string();
-    if let (true, Place::Library(library)) = (on_home_page, place) {
-        caption = home_page_caption(state, library, &read.subtitle);
-    }
-
-    let under = gtk::Label::new(Some(&match &said {
-        Some(said) => format!("{caption}\n{said}"),
-        None => two_lines(&caption),
-    }));
     if let (Some(id), Some(_)) = (library_id, &said) {
-        home_sync::follow_caption(id, &under, &format!("{caption}\n"));
+        home_sync::follow_caption(id, &under, &format!("{}\n", caption.split('\n').next().unwrap_or_default()));
     }
-    under.add_css_class("caption");
-    under.add_css_class("dim-label");
-    under.set_wrap(true);
-    under.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    under.set_justify(gtk::Justification::Center);
-    under.set_max_width_chars(30);
-
-    let inside = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    inside.set_margin_top(12);
-    inside.set_margin_bottom(12);
-    inside.append(&stack);
-    inside.append(&name);
-    inside.append(&under);
 
     let button = gtk::Button::new();
     button.add_css_class("flat");

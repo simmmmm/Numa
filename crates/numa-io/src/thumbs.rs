@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use image::RgbImage;
+use image::{DynamicImage, RgbImage};
 
 use crate::catalog::LIBRARY_DIR;
 use crate::raw;
@@ -144,7 +144,7 @@ pub fn load_cached(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) 
     })?;
     Some(
         match found.width().max(found.height()) > max_edge {
-            true => found.thumbnail(max_edge, max_edge),
+            true => shrunk(found, max_edge),
             false => found,
         }
         .into_rgb8(),
@@ -163,18 +163,20 @@ fn make(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>, card: bool)
     if let Some(image) = load_cached(path, mtime, max_edge, edits) {
         return Ok(image);
     }
-    if card && edits.is_some() && cfg!(target_vendor = "apple") && numa_core::power::frugal() {
+    let smaller = from_larger(path, mtime, max_edge, edits);
+    if smaller.is_none() && card && edits.is_some() && cfg!(target_vendor = "apple") && numa_core::power::frugal() {
         return make(path, mtime, max_edge, None, card);
     }
-    let image = match edits {
-        Some(edits) if card => numa_core::power::cards(|| edited::render(path, max_edge, edits))?,
-        Some(edits) => edited::render(path, max_edge, edits)?,
-        None => raw::load_thumbnail(path, max_edge)?,
+    let image = match (smaller, edits) {
+        (Some(image), _) => image,
+        (None, Some(edits)) if card => numa_core::power::cards(|| edited::render(path, max_edge, edits))?,
+        (None, Some(edits)) => edited::render(path, max_edge, edits)?,
+        (None, None) => raw::load_thumbnail(path, max_edge)?,
     };
 
     let _ = candidates(path, mtime, max_edge, edits).find(|cached| {
         cached.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
-            && save_atomic(cached, |out| image.write_to(out, image::ImageFormat::Jpeg).map_err(std::io::Error::other)).is_ok()
+            && save_atomic(cached, |out| write_jpeg(&image, out)).is_ok()
     });
 
     if edits.is_some() {
@@ -182,6 +184,49 @@ fn make(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>, card: bool)
     }
 
     Ok(image)
+}
+
+pub fn shrunk(image: DynamicImage, edge: u32) -> DynamicImage {
+    let (width, height) = (image.width(), image.height());
+    if width.max(height) <= edge || width.min(height) == 0 {
+        return image;
+    }
+    let ratio = f64::min(f64::from(edge) / f64::from(width), f64::from(edge) / f64::from(height));
+    let fit = |side: u32| ((f64::from(side) * ratio).round() as u32).max(1);
+    shrunk_to(image, fit(width), fit(height))
+}
+
+pub fn shrunk_to(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    shrunk_from(&image, width, height)
+}
+
+pub fn shrunk_from(image: &DynamicImage, width: u32, height: u32) -> DynamicImage {
+    use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+    let mut small = DynamicImage::new(width, height, image.color());
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Box));
+    match Resizer::new().resize(image, &mut small, &options) {
+        Ok(()) => small,
+
+        Err(_) => image.thumbnail_exact(width, height),
+    }
+}
+
+fn from_larger(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> Option<RgbImage> {
+    if max_edge != LIBRARY_EDGE {
+        return None;
+    }
+    let larger = STEPS.into_iter().find_map(|step| candidates(path, mtime, step, edits).find_map(|cached| image::open(&cached).ok()))?;
+    Some(shrunk(larger, max_edge).into_rgb8())
+}
+
+fn write_jpeg(image: &RgbImage, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    let size = (u16::try_from(image.width()), u16::try_from(image.height()));
+    let (Ok(width), Ok(height)) = size else { return Err(std::io::Error::other("too large for a JPEG")) };
+    let mut bytes = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 75);
+    encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+    encoder.encode(image.as_raw(), width, height, jpeg_encoder::ColorType::Rgb).map_err(std::io::Error::other)?;
+    out.write_all(&bytes)
 }
 
 fn save_atomic(
@@ -262,7 +307,7 @@ fn prune_dir(dir: &Path, budget: u64) -> u64 {
 pub fn store(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>, image: &RgbImage) {
     let _ = candidates(path, mtime, max_edge, edits).find(|cached| {
         cached.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
-            && save_atomic(cached, |out| image.write_to(out, image::ImageFormat::Jpeg).map_err(std::io::Error::other)).is_ok()
+            && save_atomic(cached, |out| write_jpeg(image, out)).is_ok()
     });
     if edits.is_some() {
         forget(path, mtime, max_edge, None);
@@ -414,6 +459,24 @@ mod tests {
 
         std::fs::remove_file(&cached).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_librarys_size_is_made_from_a_bigger_one_kept() {
+        const MTIME: i64 = 1_700_000_000;
+        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        let gone = std::env::temp_dir().join(format!("numa-thumbs-larger-{}", std::process::id())).join("photo.raf");
+        for edits in [None, Some("{\"an\":\"edit\"}")] {
+            assert!(load(&gone, MTIME, LIBRARY_EDGE, edits).is_err(), "nothing kept, nothing to decode");
+            store(&gone, MTIME, 1280, edits, &RgbImage::from_fn(1280, 853, |x, y| image::Rgb([x as u8, y as u8, 9])));
+            let small = load(&gone, MTIME, LIBRARY_EDGE, edits).unwrap();
+            assert_eq!((small.width(), small.height()), (320, 213));
+            let kept = cache_path(&gone, MTIME, LIBRARY_EDGE, edits);
+            assert!(kept.exists(), "and it is kept");
+            for edge in [LIBRARY_EDGE, 1280] {
+                std::fs::remove_file(cache_path(&gone, MTIME, edge, edits)).unwrap();
+            }
+        }
     }
 
     #[test]

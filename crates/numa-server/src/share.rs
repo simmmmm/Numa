@@ -515,7 +515,17 @@ pub(crate) mod tests {
             static FIXTURE: OnceLock<Fixture> = OnceLock::new();
             FIXTURE.get_or_init(|| {
 
-                let dir = std::env::current_exe().unwrap().with_file_name("share-http");
+                let exe = std::env::current_exe().unwrap();
+                let gone = |name: &str| {
+                    let pid = name.strip_prefix("share-http").map(|rest| rest.trim_start_matches('-'));
+                    pid.is_some_and(|pid| std::path::Path::new("/proc/self").exists() && !std::path::Path::new("/proc").join(pid).exists())
+                };
+                for left in std::fs::read_dir(exe.parent().unwrap()).into_iter().flatten().flatten() {
+                    if gone(&left.file_name().to_string_lossy()) {
+                        let _ = std::fs::remove_dir_all(left.path());
+                    }
+                }
+                let dir = exe.with_file_name(format!("share-http-{}", std::process::id()));
                 let _ = std::fs::remove_dir_all(&dir);
                 let (photos, sent, data) = (dir.join("photos"), dir.join("sent"), dir.join("data"));
                 for folder in [photos.join(FOLDER), sent.clone(), data.clone()] {

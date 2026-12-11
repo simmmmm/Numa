@@ -597,6 +597,7 @@ pub(super) fn show_loupe(state: &App, at: usize) {
 
     let centre = loupe_zoom::centre(state);
     state.loupe.at.set(Some(at));
+    feel::loupe_asked();
 
     home_fetch::paint_loupe(state);
     if !state.loupe.reveal.reveals_child() {
@@ -716,6 +717,9 @@ pub(super) fn paint(state: &App) {
         let now = picture.paintable().and_then(|paintable| paintable.downcast::<gtk::gdk::Texture>().ok());
         if now != wanted {
             picture.set_paintable(wanted.as_ref());
+        }
+        if let (Some(texture), true) = (&wanted, index == Some(at)) {
+            feel::loupe_has(picture, texture.width().max(texture.height()));
         }
     }
     loupe_group::paint(state);

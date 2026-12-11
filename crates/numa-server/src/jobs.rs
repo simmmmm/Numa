@@ -333,7 +333,7 @@ fn ahead(server: &Arc<Server>, plan: Thumbnails, failed: &mut HashSet<i64>) -> b
                     };
                     let large = loaded.map_err(|err| log::info!("{}: {err}", path.display())).map_err(|()| photo.id)?;
                     if !thumbs::is_cached(path, photo.mtime, thumbs::LIBRARY_EDGE, edits) {
-                        let small = image::DynamicImage::ImageRgb8(large.clone()).thumbnail(thumbs::LIBRARY_EDGE, thumbs::LIBRARY_EDGE).into_rgb8();
+                        let small = thumbs::shrunk(image::DynamicImage::ImageRgb8(large.clone()), thumbs::LIBRARY_EDGE).into_rgb8();
                         thumbs::store(path, photo.mtime, thumbs::LIBRARY_EDGE, edits, &small);
                     }
                     let shape = large.width() as f32 / large.height().max(1) as f32;

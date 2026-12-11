@@ -4,7 +4,16 @@ pub(super) fn add_library_dialog(state: &App, window: &adw::ApplicationWindow) {
     add_library_then(state, window, None);
 }
 
-pub(super) fn add_library_then(state: &App, window: &adw::ApplicationWindow, then: Option<Rc<dyn Fn(&Path)>>) {
+pub(super) struct Told {
+
+    pub(super) chosen: Box<dyn Fn(&Path, Arc<numa::io::catalog::Walk>)>,
+
+    pub(super) done: Box<dyn Fn(Option<Vec<(i64, usize)>>)>,
+
+    pub(super) page: Rc<dyn Fn(Option<&gtk::Widget>)>,
+}
+
+pub(super) fn add_library_then(state: &App, window: &adw::ApplicationWindow, told: Option<Rc<Told>>) {
     let dialog = gtk::FileDialog::new();
     dialog.set_title("Add Folder to Library");
 
@@ -24,39 +33,89 @@ pub(super) fn add_library_then(state: &App, window: &adw::ApplicationWindow, the
         let Ok(file) = dialog.select_folder_future(Some(&window)).await else { return };
         let Some(path) = file.path() else { return };
 
-        let added = match state.catalog.add_library(&path) {
-            Ok(library) => sync_library_beside(&state, &library, "Reading the folder…").await.map(|count| (count, library)),
+        let read = Arc::<numa::io::catalog::Walk>::default();
+        if let Some(told) = &told {
+            (told.chosen)(&path, read.clone());
+        }
+
+        let chosen = path.clone();
+        let asking = state.clone();
+        folder_rules::ask(&asking, &path, read.clone(), told.clone(), move |folders| {
+            let (state, window, chosen, read, told) = (state.clone(), window.clone(), chosen.clone(), read.clone(), told.clone());
+            glib::spawn_future_local(async move {
+                match folders {
+                    Some((rule, folders, left_out)) => {
+                        folder_offers::keep(&state, &chosen, rule, &folders, &left_out);
+                        let added = add_libraries(&state, &window, &chosen, folders, read, told).await;
+
+                        from_apps::offer(&state, added, true);
+                    }
+                    None => {
+                        if let Some(told) = &told {
+                            (told.done)(None);
+                        }
+                    }
+                }
+            });
+        });
+    });
+}
+
+pub(super) async fn add_libraries(
+    state: &App,
+    window: &adw::ApplicationWindow,
+    chosen: &Path,
+    folders: Vec<PathBuf>,
+    read: Arc<numa::io::catalog::Walk>,
+    told: Option<Rc<Told>>,
+) -> Vec<i64> {
+
+    let walk = if read.read.load(std::sync::atomic::Ordering::Relaxed) == 0 { read } else { Default::default() };
+    let mut added: Vec<(Library, usize)> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for folder in &folders {
+        let done = match state.catalog.add_library(folder) {
+            Ok(library) => sync_library_counted(state, &library, "Reading the folder…", walk.clone()).await.map(|count| (library, count)),
             Err(err) => Err(err),
         };
-
-        match added {
-            Ok((count, library)) => {
-
-                state.libraries.filter.borrow_mut().in_one_library();
-                reload_libraries(&state);
-                select_library(&state, library.id);
-
-                if state.stack.visible_child_name().as_deref() == Some("today") {
-                    super::today::show(&state);
-                }
-                state.toast(&match count {
-                    0 => format!("No photos found in {}", path.display()),
-                    n => format!("Added {n} photo(s) from {}", path.display()),
-                });
-                if let Some(then) = &then {
-                    then(&path);
-                } else if count > 0 {
-                    describe_new_library(&state, &window, library.id, count);
-                }
-            }
-
-            Err(err) => {
-                let alert = adw::AlertDialog::new(Some("Could Not Add This Folder"), Some(&err));
-                alert.add_response("ok", "OK");
-                alert.present(Some(&window));
-            }
+        match done {
+            Ok(done) => added.push(done),
+            Err(err) => failed.push(if folders.len() > 1 { format!("{}: {err}", folder.display()) } else { err }),
         }
-    });
+    }
+
+    if !added.is_empty() {
+
+        state.libraries.filter.borrow_mut().in_one_library();
+        reload_libraries(state);
+        select_library(state, added[0].0.id);
+
+        if state.stack.visible_child_name().as_deref() == Some("today") {
+            super::today::show(state);
+        }
+        let photos: usize = added.iter().map(|(_, count)| count).sum();
+        state.toast(&match (added.len(), photos) {
+            (1, 0) => format!("No photos found in {}", added[0].0.path.display()),
+            (1, n) => format!("Added {n} photo(s) from {}", added[0].0.path.display()),
+            (libraries, _) => format!("Added {libraries} libraries from {}", chosen.display()),
+        });
+    } else if failed.is_empty() {
+        state.toast(&format!("No photos found in {}", chosen.display()));
+    }
+    if let Some(told) = &told {
+        (told.done)((!added.is_empty()).then(|| added.iter().map(|(library, count)| (library.id, *count)).collect()));
+    } else if let [(library, count)] = added.as_slice() {
+        if *count > 0 {
+            describe_new_library(state, window, library.id, *count);
+        }
+    }
+
+    if !failed.is_empty() {
+        let alert = adw::AlertDialog::new(Some("Could Not Add This Folder"), Some(&failed.join("\n")));
+        alert.add_response("ok", "OK");
+        alert.present(Some(window));
+    }
+    added.iter().map(|(library, _)| library.id).collect()
 }
 
 pub(super) fn remember_recent(path: &Path) {

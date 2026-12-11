@@ -132,11 +132,31 @@ pub(super) fn key_toast(state: &App, key: &'static str, text: &str) {
 
 pub(super) fn banners(state: &App) -> gtk::Revealer {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    folder_offers::install(state);
 
-    column.append(&tether_banner());
-    for banner in [&state.grid.card_banner, &state.grid.extras_banner, &state.grid.update_banner] {
+    let all: Rc<Vec<adw::Banner>> = Rc::new(vec![
+        tether_banner(),
+        state.grid.card_banner.clone(),
+        state.grid.folders_banner.clone(),
+        state.grid.extras_banner.clone(),
+        state.grid.update_banner.clone(),
+    ]);
+    let one = Rc::new(glib::clone!(
+        #[strong] all,
+        move || {
+            let mut shown = false;
+            for banner in all.iter() {
+                banner.set_visible(!shown);
+                shown |= banner.is_revealed();
+            }
+        }
+    ));
+    for banner in all.iter() {
         column.append(banner);
+        let one = one.clone();
+        banner.connect_revealed_notify(move |_| one());
     }
+    one();
 
     let slide = gtk::Revealer::new();
     slide.set_transition_type(gtk::RevealerTransitionType::SlideUp);

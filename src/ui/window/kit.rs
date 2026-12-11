@@ -309,6 +309,8 @@ pub(super) fn pin_foot(scroller: &gtk::ScrolledWindow, foot: &gtk::Box) {
 
 pub(super) const GROUP_GAP: u32 = 12;
 
+pub(super) const DIALOG_LEAST: (i32, i32) = (360, 294);
+
 pub(super) fn empty_line(label: &gtk::Label) {
     label.set_xalign(0.0);
     label.remove_css_class("note");

@@ -52,6 +52,7 @@ mod slider;
 mod kit;
 mod icons;
 mod measure;
+mod feel;
 mod audit;
 mod presets;
 mod pipeline;
@@ -67,6 +68,7 @@ mod same_photos;
 mod home_fetch;
 mod startup;
 mod wizard;
+mod wizard_list;
 mod whats_new;
 mod self_test;
 mod places;
@@ -79,6 +81,10 @@ mod people;
 mod desktop;
 mod preferences;
 mod add_library;
+mod folder_rules;
+mod folder_offers;
+mod from_apps;
+mod activity;
 mod updates;
 mod libraries;
 mod library_page;
@@ -548,12 +554,7 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
                 Some("editor") => view.add_css_class("ruled"),
                 _ => view.remove_css_class("ruled"),
             }
-            let today = page.as_deref() == Some("today");
-            view.set_extend_content_to_top_edge(today);
-            match today {
-                true => view.add_css_class("see-through"),
-                false => view.remove_css_class("see-through"),
-            }
+            today::under_bar(&view, page.as_deref() == Some("today"));
         }
     ));
 
@@ -587,6 +588,8 @@ fn install_window_lifecycle(state: &App, window: &adw::ApplicationWindow) {
         move |window| {
             if window.is_active() {
                 rescan_in_background(&state, false);
+
+                folder_offers::look(&state);
             }
         }
     ));

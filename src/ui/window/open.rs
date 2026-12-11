@@ -179,6 +179,8 @@ pub(super) fn open_photo(state: &App, id: i64) {
     let Some(photo) = state.grid.cards.borrow().get(&id).cloned() else { return };
     let mut laps = raw::Laps::start();
     let asked = timing().then(std::time::Instant::now);
+    feel::input(state, "photo", true);
+    feel::ui(&state.stack, "photo");
 
     save_open_edits(state);
     laps.lap("save");

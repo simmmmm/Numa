@@ -37,6 +37,7 @@ ndarray.workspace = true
 rav1e = { version = "0.8", default-features = false, features = ["threading"] }
 avif-serialize = "0.8"
 jpeg-encoder = { version = "0.6", features = ["simd"] }
+fast_image_resize = { version = "6", features = ["image"] }
 twox-hash = { version = "2.1", default-features = false, features = ["xxhash3_128", "std"] }
 
 qrcode = { version = "0.14", default-features = false }

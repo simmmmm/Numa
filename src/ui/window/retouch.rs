@@ -181,14 +181,15 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     people.set_tooltip_text(Some("Take out everyone but the subject — the passers-by behind"));
     people.connect_clicked(glib::clone!(
         #[strong] state,
-        move |_| remove_people(&state)
+
+        move |_| busy_sync(&state, "Looking for people…", remove_people)
     ));
     let dust = gtk::Button::with_label("Find");
     dust.set_tooltip_text(Some("Heal the specks a dirty sensor leaves in skies and walls"));
     dust.update_property(&[gtk::accessible::Property::Label("Find Dust")]);
     dust.connect_clicked(glib::clone!(
         #[strong] state,
-        move |_| find_dust(&state)
+        move |_| busy_sync(&state, "Looking for dust…", find_dust)
     ));
     for (name, button, width) in [("People", &people, 116), ("Sensor Dust", &dust, 88)] {
         button.add_css_class("panel-action");

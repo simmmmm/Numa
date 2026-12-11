@@ -303,6 +303,8 @@ pub(super) struct State {
     pub(super) header_end: gtk::Box,
 
     pub(super) card_banner: adw::Banner,
+
+    pub(super) folders_banner: adw::Banner,
     pub(super) extras_banner: adw::Banner,
     pub(super) update_banner: adw::Banner,
 
@@ -329,6 +331,7 @@ impl State {
             scrubber: scrubber::Scrubber::new(),
             header_end: gtk::Box::new(gtk::Orientation::Horizontal, 6),
             card_banner: adw::Banner::new(""),
+            folders_banner: adw::Banner::new(""),
             extras_banner: adw::Banner::new(""),
             update_banner: adw::Banner::new(""),
             clock_offer: gtk::Revealer::new(),

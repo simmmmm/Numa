@@ -29,10 +29,18 @@ pub(super) fn watch_the_button(state: &App, window: &impl IsA<gtk::Widget>) {
     events.set_propagation_phase(gtk::PropagationPhase::Capture);
     events.connect_event(glib::clone!(
         #[strong] state,
-        move |_, event| {
+        move |controller, event| {
             match event.event_type() {
                 gtk::gdk::EventType::ButtonPress => state.render.hand_down.set(true),
                 gtk::gdk::EventType::ButtonRelease => {
+
+                    if state.stack.visible_child_name().as_deref() == Some("editor") {
+                        if let Some(root) = controller.widget().and_then(|widget| widget.root()) {
+                            if root.focus().is_some_and(|focus| focus.is::<gtk::Scale>()) {
+                                root.set_focus(gtk::Widget::NONE);
+                            }
+                        }
+                    }
                     if state.render.hand_down.replace(false) {
 
                         settle_render(&state);

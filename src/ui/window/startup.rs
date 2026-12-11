@@ -53,6 +53,7 @@ pub(super) fn fill_the_window(state: &App, window: &adw::ApplicationWindow) {
     offer_crash_report(state, window);
 
     report_panel(state);
+    super::feel::drive(state);
     open_requested(state);
 
     super::start_self_test(state, window);
@@ -71,6 +72,10 @@ fn after_first_frame(window: &adw::ApplicationWindow, then: impl FnOnce() + 'sta
                     clock.disconnect(id);
                 }
                 log::info!("first frame: {} ms after the window was filled", started.elapsed().as_millis());
+                if super::timing() {
+                    super::feel::watch_frames(clock);
+                    eprintln!("FEEL start window {:.1} ms, cpu {:.0} ms", super::since_start_ms(), numa::io::raw::cpu_ms());
+                }
                 if let Some(then) = then.take() {
                     glib::idle_add_local_once(then);
                 }

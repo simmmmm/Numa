@@ -21,6 +21,8 @@ thread_local! {
 
     static OPENED_HERE: Cell<bool> = const { Cell::new(false) };
 
+    static BARE: Cell<bool> = const { Cell::new(false) };
+
     static HERO_TURN: Cell<(u64, u32)> = const { Cell::new((0, 0)) };
 }
 
@@ -132,17 +134,30 @@ struct Waits {
 
 const MOST_WAITING: usize = 3;
 
+pub(super) fn under_bar(view: &adw::ToolbarView, today: bool) {
+    let under = today && !BARE.get();
+    view.set_extend_content_to_top_edge(under);
+    match under {
+        true => view.add_css_class("see-through"),
+        false => view.remove_css_class("see-through"),
+    }
+}
+
 fn fill(state: &App) {
     let column = &state.libraries.today;
     clear(column);
     let filled = FILLED.get() + 1;
     FILLED.set(filled);
-    if state.libraries.all.borrow().is_empty() {
-        let empty = adw::StatusPage::new();
-        no_libraries_yet(state, &empty);
-        column.append(&empty);
+    let bare = state.libraries.all.borrow().is_empty();
+    BARE.set(bare);
+    if let Some(view) = column.ancestor(adw::ToolbarView::static_type()).and_downcast::<adw::ToolbarView>() {
+        under_bar(&view, state.stack.visible_child_name().as_deref() == Some("today"));
+    }
+    if bare {
+        show_no_libraries(state, column);
         return;
     }
+    column.set_margin_bottom(32);
     let Some(date) = day() else { return };
 
     let seed = numa::io::import::day_seed(&date);

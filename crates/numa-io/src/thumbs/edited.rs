@@ -23,7 +23,7 @@ pub(super) fn render(path: &Path, max_edge: u32, edits: &str) -> Result<RgbImage
     let rendered = DynamicImage::ImageRgb8(numa_render::develop(&document, proxy, &inputs));
 
     Ok(match rendered.width().max(rendered.height()) > max_edge {
-        true => rendered.thumbnail(max_edge, max_edge),
+        true => super::shrunk(rendered, max_edge),
         false => rendered,
     }
     .into_rgb8())

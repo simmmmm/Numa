@@ -222,7 +222,7 @@ fn assemble(glances: &[Glance]) -> Row {
     Row { subtitle: subtitle(photos, first, last), count: photos, first, last, covers }
 }
 
-fn subtitle(photos: i64, first: Option<i64>, last: Option<i64>) -> String {
+pub(super) fn subtitle(photos: i64, first: Option<i64>, last: Option<i64>) -> String {
     let count = match photos {
         0 => "No photos".to_string(),
         1 => "1 photo".to_string(),

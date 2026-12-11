@@ -51,6 +51,20 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <releases>
+    <release version="0.55.0" date="2026-12-11">
+      <description>
+        <p>The first start asks where your photographs are and shows the libraries a folder will make before anything is added.</p>
+        <p>Fujifilm raws open about four times faster, thumbnails are made in half the time, a new library is found faster and an AVIF export takes less than half the time.</p>
+        <p>A slider answers at once, and a spinner on the photo shows when a render takes longer.</p>
+        <p>A slider takes the arrow keys only after Tab; after a click or a drag the arrows go to the previous and next photo.</p>
+        <p>When the window stopped responding, the next start offers a report, as after a crash.</p>
+        <p>A folder of folders becomes libraries without a question, and Numa offers new folders that fit when they appear.</p>
+        <p>Numa reads the folders, stars, labels and keywords of a Lightroom catalogue or a darktable library, and leaves their files as they are.</p>
+        <p>Hide People if you don't use it; the people you already named stay.</p>
+        <p>Pages without a library look the same everywhere and say what to do next.</p>
+        <p>Folder names with an &amp; show as written.</p>
+      </description>
+    </release>
     <release version="0.54.1" date="2026-12-04">
       <description>
         <p>Thumbnails made by earlier versions are kept after an update, and new ones are made in the background without slowing the computer.</p>

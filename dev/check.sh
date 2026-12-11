@@ -12,7 +12,16 @@ if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ ! -e /.dockerenv ] && [ "
     fi
 fi
 
-CAP=10G dev/capped.sh cargo test --workspace --release
+if cargo nextest --version >/dev/null 2>&1; then
+    CAP=10G dev/capped.sh cargo nextest run --workspace --release
+    python3 dev/test-times.py
+elif [ -n "${CI:-}" ]; then
+    echo "cargo-nextest is not installed on this runner" >&2
+    exit 1
+else
+    echo "cargo-nextest is not installed: cargo test, and no test times" >&2
+    CAP=10G dev/capped.sh cargo test --workspace --release
+fi
 python3 dev/shape.py
 python3 dev/style.py
 python3 dev/style_web.py

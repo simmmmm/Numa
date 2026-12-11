@@ -35,15 +35,29 @@ thread_local! {
 
     static RENDERING: Cell<bool> = const { Cell::new(false) };
 
-    static WATCHER: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    static WATCHERS: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+
+    static PAUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn watch(watcher: impl Fn() + 'static) {
-    WATCHER.set(Some(Rc::new(watcher)));
+    WATCHERS.with_borrow_mut(|watchers| watchers.push(Rc::new(watcher)));
+}
+
+pub fn set_paused(paused: bool) {
+    PAUSED.set(paused);
+    if !paused {
+        pump();
+    }
+    moved();
+}
+
+pub fn paused() -> bool {
+    PAUSED.get()
 }
 
 fn moved() {
-    if let Some(watcher) = WATCHER.with_borrow(|watcher| watcher.clone()) {
+    for watcher in WATCHERS.with_borrow(|watchers| watchers.clone()) {
         watcher();
     }
 }
@@ -103,7 +117,7 @@ pub fn cancel_pending() {
 }
 
 fn pump() {
-    while IN_FLIGHT.get() < max_concurrent() {
+    while !PAUSED.get() && IN_FLIGHT.get() < max_concurrent() {
         let Some(job) = next_job() else { return };
 
         let rendering = job.edits.is_some() && !thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref());
@@ -148,7 +162,7 @@ fn fitted(image: image::RgbImage, fit: Option<u32>) -> image::RgbImage {
     match fit {
         Some(fit) if fit > 0 && image.height() > fit => {
             let width = (image.width() as u64 * fit as u64 / image.height() as u64).max(1) as u32;
-            image::imageops::thumbnail(&image, width, fit)
+            thumbs::shrunk_to(image::DynamicImage::ImageRgb8(image), width, fit).into_rgb8()
         }
         _ => image,
     }

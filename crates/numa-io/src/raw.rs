@@ -62,6 +62,17 @@ pub fn preview(path: &Path) -> Result<DynamicImage, String> {
 }
 
 pub fn embedded_preview(path: &Path) -> Result<Option<DynamicImage>, String> {
+    embedded_within(path, None)
+}
+
+fn within_edge(image: DynamicImage, within: Option<u32>) -> DynamicImage {
+    match within {
+        Some(edge) => crate::thumbs::shrunk(image, edge),
+        None => image,
+    }
+}
+
+fn embedded_within(path: &Path, within: Option<u32>) -> Result<Option<DynamicImage>, String> {
     let fail = |err: String| format!("{}: {}", path.display(), err);
     let params = RawDecodeParams::default();
 
@@ -79,6 +90,7 @@ pub fn embedded_preview(path: &Path) -> Result<Option<DynamicImage>, String> {
 
     let image = image.or_else(|| orf::maker_note_jpeg(path).and_then(|jpeg| decode_bounded(&jpeg).ok()));
     let Some(image) = image else { return Ok(None) };
+    let image = within_edge(image, within);
 
     let orientation = decoder
         .raw_metadata(&source, &params)
@@ -356,6 +368,10 @@ pub(crate) fn decode_bounded(bytes: &[u8]) -> Result<DynamicImage, String> {
 }
 
 fn open_upright(path: &Path) -> Result<(image::DynamicImage, ColourSpace), String> {
+    open_within(path, None)
+}
+
+fn open_within(path: &Path, within: Option<u32>) -> Result<(image::DynamicImage, ColourSpace), String> {
     use image::ImageDecoder;
 
     let fail = |err: String| format!("{}: {}", path.display(), err);
@@ -377,30 +393,37 @@ fn open_upright(path: &Path) -> Result<(image::DynamicImage, ColourSpace), Strin
 
     let orientation = decoder.orientation().map_err(|err| fail(err.to_string()))?;
     let space = decoder.icc_profile().ok().flatten().map_or(ColourSpace::Srgb, |icc| icc_space(&icc));
-    let mut image =
-        image::DynamicImage::from_decoder(decoder).map_err(|err| fail(err.to_string()))?;
+    let mut image = within_edge(image::DynamicImage::from_decoder(decoder).map_err(|err| fail(err.to_string()))?, within);
     image.apply_orientation(orientation);
     Ok((image, space))
 }
 
 pub fn load_thumbnail(path: &Path, max_edge: u32) -> Result<RgbImage, String> {
     match is_raw(path).then(|| embedded::at_least(path, max_edge)).flatten() {
-        Some(image) => Ok(image.thumbnail(max_edge, max_edge).into_rgb8()),
-        None => load_scaled(path, max_edge),
+        Some(image) => Ok(crate::thumbs::shrunk(image, max_edge).into_rgb8()),
+
+        None => scaled(path, max_edge, Some(max_edge)),
     }
 }
 
 pub fn load_scaled(path: &Path, max_edge: u32) -> Result<RgbImage, String> {
+    scaled(path, max_edge, None)
+}
+
+fn scaled(path: &Path, max_edge: u32, early: Option<u32>) -> Result<RgbImage, String> {
     let (image, space) = if is_raw(path) {
-        (preview(path)?, ColourSpace::Srgb)
+        match embedded_within(path, early)? {
+            Some(image) => (image, ColourSpace::Srgb),
+            None => (developed_preview(path).map_err(|err| format!("{}: {err}", path.display()))?, ColourSpace::Srgb),
+        }
     } else {
-        open_upright(path)?
+        open_within(path, early)?
     };
 
-    let image = if image.width().max(image.height()) > max_edge {
-        image.thumbnail(max_edge, max_edge)
-    } else {
-        image
+    let image = match early {
+        Some(edge) => crate::thumbs::shrunk(image, edge),
+        None if image.width().max(image.height()) > max_edge => image.thumbnail(max_edge, max_edge),
+        None => image,
     };
 
     let rgb = image.into_rgb8();
@@ -419,6 +442,28 @@ mod tests {
     const PIXEL_BOMB: [u8; 47] = [
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0xea, 0x60, 0x00, 0x00, 0xea, 0x60, 0x01, 0x00, 0x00, 0x00, 0x00, 0xa8, 0xa9, 0x48, 0xef, 0x00, 0x00, 0x00, 0x02, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x62, 0xa4, 0x91, 0x2b,
     ];
+
+    #[test]
+    fn a_large_black_pattern_of_one_level_is_read() {
+        let frame = |levels: [u32; 36]| {
+            let camera = rawler::decoders::Camera::new();
+            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(rawler::rawimage::CFAConfig::new_from_camera(&camera));
+            rawler::RawImage::new(
+                camera,
+                rawler::pixarray::PixU16::new_with(vec![2000; 12 * 12], 12, 12),
+                1,
+                [1.0, 1.0, 1.0, f32::NAN],
+                photometric,
+                Some(rawler::rawimage::BlackLevel::new(&levels, 6, 6, 1)),
+                Some(rawler::rawimage::WhiteLevel::new(vec![16383])),
+                false,
+            )
+        };
+        assert_eq!(mosaic_levels(&frame([1022; 36])), Some(([1022.0; 4], [16383.0; 4])));
+        let mut uneven = [1022; 36];
+        uneven[7] = 1030;
+        assert_eq!(mosaic_levels(&frame(uneven)), None);
+    }
 
     #[test]
     fn a_dngs_gain_map_is_applied_once() {
@@ -970,6 +1015,12 @@ pub fn editor_proxy(path: &Path, edge: u32) -> Result<(LinearImage, (u32, u32)),
     proxy_by(path, edge, card_makes_proxies())
 }
 
+static WHOLE_PROXIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn whole_proxies() -> usize {
+    WHOLE_PROXIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn proxy_from_mosaic(path: &Path, edge: u32) -> Result<(LinearImage, (u32, u32)), String> {
     proxy_by(path, edge, false)
 }
@@ -1213,6 +1264,9 @@ fn decode_beside(
         let (developed, markesteijn_ran, small) = match proxy::develop(raw, path, demosaic, &mut laps) {
             Ok((pixels, full, samples)) => (pixels, false, Some((full, samples))),
             Err(raw) => {
+                if matches!(demosaic, Demosaic::Proxy(_)) {
+                    WHOLE_PROXIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 let (developed, markesteijn_ran) = demosaic_on_processor(raw, path, demosaic, balance(profile.as_ref()))?;
                 laps.lap("demosaic");
                 (developed, markesteijn_ran, None)
@@ -1414,7 +1468,9 @@ pub(crate) fn dng_baseline(format: rawler::decoders::FormatHint, raw: &rawler::R
 pub(crate) fn mosaic_levels(raw: &rawler::RawImage) -> Option<([f32; 4], [f32; 4])> {
     let black = &raw.blacklevel;
 
-    if raw.linearization_table.is_some() || has_opcodes(raw) || !black.delta_h.is_empty() || !black.delta_v.is_empty() || black.width > 2 || black.height > 2 || black.cpp != 1 {
+    let one_level = black.levels.windows(2).all(|pair| pair[0].as_f32() == pair[1].as_f32());
+
+    if raw.linearization_table.is_some() || has_opcodes(raw) || !black.delta_h.is_empty() || !black.delta_v.is_empty() || ((black.width > 2 || black.height > 2) && !one_level) || black.cpp != 1 {
         return None;
     }
     let whole = rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));

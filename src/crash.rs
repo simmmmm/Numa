@@ -5,6 +5,7 @@ use std::sync::{Mutex, OnceLock};
 
 const CRASH: &str = "crash.txt";
 const PANIC: &str = "last-panic.txt";
+pub(crate) const HANG: &str = "hang.txt";
 const FATAL: [c_int; 5] = [libc::SIGSEGV, libc::SIGABRT, libc::SIGBUS, libc::SIGILL, libc::SIGFPE];
 
 struct Mark {
@@ -17,7 +18,13 @@ static MARK: OnceLock<Mark> = OnceLock::new();
 static HEADER_WRITTEN: AtomicBool = AtomicBool::new(false);
 
 static ENDED: AtomicBool = AtomicBool::new(false);
-static LAST_TIME: Mutex<Option<String>> = Mutex::new(None);
+static LAST_TIME: Mutex<Option<Left>> = Mutex::new(None);
+
+#[derive(Debug, PartialEq)]
+pub struct Left {
+    pub text: String,
+    pub hung: bool,
+}
 
 pub fn install() {
     let dir = numa::core::paths::data_dir();
@@ -60,9 +67,14 @@ pub fn install() {
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
     }
+    crate::hang::watch(&dir);
 }
 
-pub fn last_time() -> Option<String> {
+pub(crate) fn ended() -> bool {
+    ENDED.load(Ordering::SeqCst)
+}
+
+pub fn last_time() -> Option<Left> {
     LAST_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
 }
 
@@ -71,18 +83,22 @@ pub fn clean_exit() {
     let dir = numa::core::paths::data_dir();
     let _ = std::fs::remove_file(dir.join(CRASH));
     let _ = std::fs::remove_file(dir.join(PANIC));
+    let _ = std::fs::remove_file(dir.join(HANG));
 }
 
-fn take(dir: &Path) -> Option<String> {
-    let crash = std::fs::read_to_string(dir.join(CRASH)).ok();
-    let panic = std::fs::read_to_string(dir.join(PANIC)).ok();
-    let _ = std::fs::remove_file(dir.join(CRASH));
-    let _ = std::fs::remove_file(dir.join(PANIC));
-    let crash = crash?;
-    Some(match panic {
-        Some(panic) => format!("{}\n\n{}", crash.trim_end(), panic.trim_end()),
-        None => crash.trim_end().to_string(),
-    })
+fn take(dir: &Path) -> Option<Left> {
+    let [crash, panic, hang] = [CRASH, PANIC, HANG].map(|name| {
+        let text = std::fs::read_to_string(dir.join(name)).ok();
+        let _ = std::fs::remove_file(dir.join(name));
+        text
+    });
+
+    let parts: Vec<String> = match crash {
+        Some(crash) => [Some(crash), panic, hang].into_iter().flatten().collect(),
+        None => hang.into_iter().collect(),
+    };
+    let hung = parts.len() == 1 && parts[0].contains("\nStopped responding");
+    (!parts.is_empty()).then(|| Left { text: parts.iter().map(|part| part.trim_end()).collect::<Vec<_>>().join("\n\n"), hung })
 }
 
 extern "C" fn on_fatal(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
@@ -133,7 +149,7 @@ fn stopped_by(signal: c_int) -> &'static str {
     }
 }
 
-fn header() -> String {
+pub(crate) fn header() -> String {
     let how = if std::env::var_os("FLATPAK_ID").is_some() {
         "Flatpak"
     } else if std::env::var_os("APPIMAGE").is_some() {
@@ -192,7 +208,7 @@ fn short(trace: &str) -> String {
     lines[from..to.unwrap_or(lines.len())].iter().map(|line| unhashed(line)).collect::<Vec<_>>().join("\n")
 }
 
-fn unhashed(line: &str) -> String {
+pub(crate) fn unhashed(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(at) = rest.find('[') {
@@ -204,7 +220,7 @@ fn unhashed(line: &str) -> String {
     out + rest
 }
 
-fn tilde(text: &str) -> String {
+pub(crate) fn tilde(text: &str) -> String {
     match dirs::home_dir() {
         Some(home) if home.as_os_str().len() > 1 => text.replace(home.to_string_lossy().as_ref(), "~"),
         _ => text.to_string(),
@@ -302,8 +318,15 @@ mod tests {
 
         std::fs::write(dir.join(CRASH), "Numa 0.36.0\nStopped by SIGABRT\n").unwrap();
         std::fs::write(dir.join(PANIC), "Panicked on thread 'main'\n").unwrap();
-        assert_eq!(take(&dir).as_deref(), Some("Numa 0.36.0\nStopped by SIGABRT\n\nPanicked on thread 'main'"));
+        let left = take(&dir).unwrap();
+        assert_eq!(left.text, "Numa 0.36.0\nStopped by SIGABRT\n\nPanicked on thread 'main'");
+        assert!(!left.hung);
         assert!(!dir.join(CRASH).exists() && !dir.join(PANIC).exists());
+
+        std::fs::write(dir.join(HANG), "Numa 0.55.0\nStopped responding: 6 s.\n\nThread 'main':\n").unwrap();
+        let left = take(&dir).unwrap();
+        assert_eq!(left.text, "Numa 0.55.0\nStopped responding: 6 s.\n\nThread 'main':");
+        assert!(left.hung && !dir.join(HANG).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

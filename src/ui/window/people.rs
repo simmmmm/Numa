@@ -58,6 +58,11 @@ pub(super) fn fill_people(state: &App, fetch: bool) {
         }
     }
     groups.sort_by_key(|(_, photos)| std::cmp::Reverse(*photos));
+
+    if names.is_empty() && groups.is_empty() && !face_model_here() {
+        column.append(&no_face_model(state));
+        return;
+    }
     if names.is_empty() && groups.is_empty() {
         let empty = adw::StatusPage::new();
         empty.set_title("No People Yet");
@@ -376,4 +381,55 @@ fn fetch_portraits(state: &App, wanted: Vec<StoredFace>) {
             fill_people(&state, false);
         }
     });
+}
+
+const FACE_MODEL: [&str; 2] = ["YuNet", "SFace"];
+
+pub(super) const PEOPLE_HIDDEN: &str = "people-hidden";
+
+fn face_model_here() -> bool {
+    numa::cull::faces::is_installed() && numa::cull::people::is_installed()
+}
+
+pub(super) fn hidden(state: &App) -> bool {
+    state.catalog.recall::<bool>(PEOPLE_HIDDEN).unwrap_or(false)
+}
+
+pub(super) fn set_hidden(state: &App, hide: bool) {
+    state.catalog.remember(PEOPLE_HIDDEN, &hide);
+    sidebar::fill(state);
+}
+
+fn no_face_model(state: &App) -> adw::StatusPage {
+    let files = downloads::not_yet_here(numa::io::models::files_of(&FACE_MODEL));
+    let page = adw::StatusPage::new();
+    page.set_icon_name(Some("system-users-symbolic"));
+    page.set_title("People Needs the Face Model");
+    page.set_description(Some("Numa finds and recognises faces on this computer, with a model that is not part of the download."));
+    let get = primary_button(&format!("Download Face Model ({} MB)", downloads::megabytes(&files).max(1)));
+    get.add_css_class("pill");
+    get.connect_clicked(glib::clone!(
+        #[strong] state,
+        move |button| {
+            button.set_sensitive(false);
+            downloads::download_additional(&state, files.clone());
+        }
+    ));
+    let hide = gtk::Button::with_label("Hide People");
+    hide.add_css_class("flat");
+    hide.set_tooltip_text(Some("Preferences shows it again"));
+    hide.connect_clicked(glib::clone!(
+        #[strong] state,
+        move |_| {
+            set_hidden(&state, true);
+            today::show(&state);
+        }
+    ));
+    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    buttons.set_halign(gtk::Align::Center);
+    buttons.append(&get);
+    buttons.append(&hide);
+    page.set_child(Some(&buttons));
+    page.set_vexpand(true);
+    page
 }

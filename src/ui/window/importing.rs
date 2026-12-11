@@ -59,6 +59,8 @@ fn offer(state: &App, name: &str, root: PathBuf) {
             return;
         }
         let photos = if new == 1 { "photo" } else { "photos" };
+
+        state.grid.card_banner.set_use_markup(false);
         state.grid.card_banner.set_title(&format!("{name} · {} new {photos}", places::grouped(new as i64)));
         OFFERED.with(|offered| *offered.borrow_mut() = Some(root));
         state.grid.card_banner.set_revealed(true);
@@ -640,13 +642,14 @@ fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: 
             Place::Library(library) => {
                 let row = adw::ActionRow::new();
                 row.set_title(&title);
-                row.set_subtitle(&format!("Into {}, which has photographs from these days", library.label()));
+
+                libraries::set_row_subtitle(&row, &format!("Into {}, which has photographs from these days", library.label()));
                 row.upcast()
             }
             Place::New(path) => {
                 let row = adw::EntryRow::new();
                 let parent = path.parent().map(|parent| parent.display().to_string()).unwrap_or_default();
-                row.set_title(&format!("{title} — a new library in {parent}"));
+                libraries::set_row_title(&row, &format!("{title} — a new library in {parent}"));
                 row.set_text(&path.file_name().unwrap_or_default().to_string_lossy());
                 row.connect_changed(glib::clone!(
                     #[strong] places,

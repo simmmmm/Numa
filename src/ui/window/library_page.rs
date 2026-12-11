@@ -29,11 +29,7 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     words::build_search_bar(state);
     words::install_search_action(state, window);
     install_place_back(state, window);
-
-    let head = build_head(state, window);
-    state.grid.welcome.bind_property("visible", &head, "visible").invert_boolean().sync_create().build();
-
-    state.libraries.head_slot.append(&head);
+    let head = head_in_bar(state, window);
     let bar = build_filter_bar(state, window);
 
     state.grid.welcome.bind_property("visible", &bar, "visible").invert_boolean().sync_create().build();
@@ -123,6 +119,8 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     bar.set_margin_bottom(16);
     over.add_overlay(&bar);
     compare::clear_of(state, &bar);
+
+    state.grid.welcome.bind_property("visible", &over, "visible").invert_boolean().sync_create().build();
     page.append(&over);
 
     let loupe_keys = gtk::EventControllerKey::new();
@@ -374,6 +372,8 @@ fn place_entries(state: &App, window: &adw::ApplicationWindow) {
         }) as Box<dyn Fn()>
     };
     entry("place-lightroom", head.tidy.upcast_ref(), to("win.read-lightroom"));
+
+    entry("place-catalogue", head.tidy.upcast_ref(), to("win.read-catalogue"));
     for (name, action) in [("place-add-chapter", "album.add-chapter"), ("place-make-trip", "album.make-trip"), ("place-make-wedding", "album.make-wedding"), ("place-export", "album.export")] {
         entry(name, head.kinds.upcast_ref(), to(action));
     }
@@ -485,6 +485,29 @@ pub(super) fn mark_texture() -> Option<gtk::gdk::Texture> {
         false => include_bytes!("../../../data/branding/icon-light@2x.png"),
     };
     gtk::gdk::Texture::from_bytes(&glib::Bytes::from_static(image)).ok()
+}
+
+fn head_in_bar(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
+    let head = build_head(state, window);
+    state.grid.welcome.bind_property("visible", &head, "visible").invert_boolean().sync_create().build();
+    state.libraries.head_slot.append(&head);
+
+    let named = adw::WindowTitle::new("Photos", "");
+    named.set_halign(gtk::Align::Start);
+    state.grid.welcome.bind_property("visible", &named, "visible").sync_create().build();
+    state.libraries.head_slot.append(&named);
+    head
+}
+
+pub(super) fn show_no_libraries(state: &App, column: &gtk::Box) {
+    column.set_margin_top(0);
+    column.set_margin_bottom(0);
+    column.set_margin_start(0);
+    column.set_margin_end(0);
+    let empty = adw::StatusPage::new();
+    empty.set_vexpand(true);
+    no_libraries_yet(state, &empty);
+    column.append(&empty);
 }
 
 pub(super) fn no_libraries_yet(state: &App, page: &adw::StatusPage) {
@@ -639,6 +662,7 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
     install_preset_actions(state, window);
     install_client_actions(state, window);
     install_sidecar_action(state, window);
+    from_apps::install(state, window);
     install_copy_action(state, window);
 
     debug_assert_missing_actions(&menu, window);

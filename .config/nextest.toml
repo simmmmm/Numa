@@ -1,0 +1,16 @@
+# dev/check.sh runs the tests with cargo-nextest: each test in a process of
+# its own, timed. The times go to target/nextest/default/junit.xml, which
+# dev/test-times.py holds against dev/test-times-baseline.tsv.
+[profile.default]
+fail-fast = false
+
+[profile.default.junit]
+path = "junit.xml"
+
+# The tests that hold gigabytes (the corpus develops, 3.5 to 4.8 GB each;
+# every export format, 4.1; Super Resolution, 1.8) run with nothing beside
+# them, as under cargo test: side by side they passed 10 GB. The speed gate
+# (PERF-082, 1.2 GB) too: it counts processor-seconds and one wall time.
+[[profile.default.overrides]]
+filter = 'binary(corpus) | binary(corpus_fingerprint) | binary(gpu_corpus) | binary(export_formats) | binary(speed_gate) | package(numa-gpu) | test(a_frame_comes_back_twice_the_size)'
+threads-required = 'num-cpus'

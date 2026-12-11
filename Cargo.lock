@@ -868,6 +868,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "bytemuck",
+ "cfg-if",
+ "document-features",
+ "image",
+ "num-traits",
+ "thiserror",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2414,8 +2428,9 @@ dependencies = [
 
 [[package]]
 name = "numa"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
+ "backtrace",
  "byteorder",
  "dirs 7.0.0",
  "env_logger",
@@ -2447,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "numa-core"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "dirs 7.0.0",
  "image",
@@ -2459,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "numa-cull"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "image",
  "log",
@@ -2473,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "numa-gpu"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "bytemuck",
  "env_logger",
@@ -2489,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "numa-infer"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "image",
  "log",
@@ -2502,12 +2517,13 @@ dependencies = [
 
 [[package]]
 name = "numa-io"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "avif-serialize",
  "byteorder",
  "dirs 7.0.0",
  "env_logger",
+ "fast_image_resize",
  "flate2",
  "half",
  "heic-rs",
@@ -2539,7 +2555,7 @@ dependencies = [
 
 [[package]]
 name = "numa-render"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "image",
  "log",
@@ -2556,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "numa-server"
-version = "0.54.1"
+version = "0.55.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3467,9 +3483,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

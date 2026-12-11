@@ -35,7 +35,8 @@ pub fn encode(pixels: &[u16], width: u32, height: u32, space: ColourSpace, quali
             tune: Tune::Psychovisual,
 
             tiles: rayon::current_num_threads().min(width * height / (128 * 128)).max(1),
-            speed_settings: SpeedSettings::from_preset(6),
+
+            speed_settings: SpeedSettings::from_preset(10),
             ..Default::default()
         })
         .with_threads(rayon::current_num_threads());

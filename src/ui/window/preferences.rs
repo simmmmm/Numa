@@ -12,7 +12,9 @@ pub(super) fn preferences_dialog_at(state: &App, window: &adw::ApplicationWindow
     let folder_row = |title: &str, dir: PathBuf| folder_row(window, title, dir);
     dialog.add(&general_page(state, &dialog));
     dialog.add(&home_page(state, &dialog));
-    dialog.add(&page_of("Models", "application-x-addon-symbolic", &downloads::models_group(&dialog, &folder_row)));
+    let models = page_of("Models", "application-x-addon-symbolic", &downloads::models_group(&dialog, &folder_row));
+    models.add(&people_group(state));
+    dialog.add(&models);
     dialog.add(&profiles_page(state, &dialog, &folder_row));
     dialog.add(&storage_page(state, &folder_row));
     if let Some(tab) = tab {
@@ -120,6 +122,21 @@ fn page_of(title: &str, icon: &str, group: &adw::PreferencesGroup) -> adw::Prefe
     page.set_icon_name(Some(icon));
     page.add(group);
     page
+}
+
+fn people_group(state: &App) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title("People");
+    let show = adw::SwitchRow::new();
+    show.set_title("Show People");
+    show.set_subtitle("In the side list");
+    show.set_active(!people::hidden(state));
+    show.connect_active_notify(glib::clone!(
+        #[strong] state,
+        move |row| people::set_hidden(&state, !row.is_active())
+    ));
+    group.add(&show);
+    group
 }
 
 fn home_page(state: &App, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {

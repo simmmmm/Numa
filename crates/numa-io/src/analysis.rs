@@ -15,14 +15,18 @@ pub fn measure_photo(path: &Path) -> Result<Measured, String> {
 
     raw::load_scaled(path, EYE_EDGE).map(|full| {
         let shrink = FACE_EDGE as f32 / full.width().max(full.height()) as f32;
+
+        let full = image::DynamicImage::ImageRgb8(full);
         let image = match shrink < 1.0 {
-            true => image::imageops::thumbnail(
+            true => crate::thumbs::shrunk_from(
                 &full,
                 ((full.width() as f32 * shrink).round() as u32).max(1),
                 ((full.height() as f32 * shrink).round() as u32).max(1),
-            ),
-            false => full.clone(),
+            )
+            .into_rgb8(),
+            false => full.to_rgb8(),
         };
+        let full = full.into_rgb8();
         let mut frame = cull::measure::of(&image);
 
         frame.clock = crate::clocks::read(&image);

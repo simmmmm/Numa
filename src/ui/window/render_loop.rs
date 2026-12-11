@@ -436,6 +436,8 @@ pub(super) struct State {
     pub(super) again: Rc<Cell<bool>>,
 
     pub(super) planned: Rc<Cell<u64>>,
+
+    pub(super) draft_took: Rc<Cell<Option<std::time::Duration>>>,
     pub(super) presented: Rc<Cell<u64>>,
 
     pub(super) opened_at: Rc<Cell<Option<(std::time::Instant, bool, f32)>>>,
@@ -472,6 +474,7 @@ impl State {
             in_flight: Rc::default(),
             again: Rc::default(),
             planned: Rc::default(),
+            draft_took: Rc::default(),
             presented: Rc::default(),
             opened_at: Rc::default(),
             prefetch: Default::default(),

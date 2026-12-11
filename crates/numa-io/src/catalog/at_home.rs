@@ -69,7 +69,7 @@ pub(super) fn found_here(open: &OpenLibrary, tx: &rusqlite::Transaction, paths: 
         crate::thumbs::forget_stand_in(&file);
         let edge = crate::thumbs::LIBRARY_EDGE;
         if let Ok(thumb) = image::open(home_thumb(&open.root, &id)) {
-            crate::thumbs::store(&file, mtime, edge, edits.as_deref(), &thumb.thumbnail(edge, edge).to_rgb8());
+            crate::thumbs::store(&file, mtime, edge, edits.as_deref(), &crate::thumbs::shrunk(thumb, edge).into_rgb8());
         }
         let _ = std::fs::remove_file(home_thumb(&open.root, &id));
         let _ = std::fs::remove_file(home_preview(&open.root, &id));

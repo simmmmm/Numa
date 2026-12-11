@@ -56,12 +56,11 @@ pub fn load(path: &Path) -> Result<Frame, String> {
     let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
 
     let sidecar = path.with_file_name(format!("{name}.jpg"));
-    let preview = match image::open(&sidecar) {
-        Ok(image) => image,
-        Err(_) => match raw::embedded_preview(path) {
-            Ok(Some(image)) => image,
-            _ => return Err("no camera JPEG".into()),
-        },
+
+    let embedded = raw::embedded_preview(path).ok().flatten();
+    let preview = match embedded {
+        Some(image) if image.width().max(image.height()) >= 1000 => image,
+        small => image::open(&sidecar).ok().or(small).ok_or("no camera JPEG")?,
     };
     let linear = raw::decode_linear(path).map_err(|_| "no decode".to_string())?;
     let proxy = linear.downscaled(900).ok_or("no decode")?;
@@ -427,4 +426,109 @@ pub fn own_profile(paths: &[PathBuf], progress: &dyn Fn(usize, usize) -> bool) -
         None
     };
     Ok(Made { name, file, fitted_on: fitting.len(), held_out: held.len(), before, fitted })
+}
+
+pub struct Fitted {
+    pub body: String,
+    pub file: PathBuf,
+    pub fitted_on: usize,
+    pub held_out: usize,
+
+    pub scene: &'static str,
+
+    pub matrix: f64,
+    pub fitted: f64,
+    pub reference: Option<(String, f64)>,
+
+    pub skipped: Vec<(String, String)>,
+}
+
+fn columns(frame: &Frame, from: u32, to: u32) -> Frame {
+    let (width, height) = (to - from, frame.proxy.height);
+    let row = frame.proxy.width as usize * 3;
+    let data = frame.proxy.data.chunks_exact(row).flat_map(|line| line[from as usize * 3..to as usize * 3].iter().copied()).collect();
+    let proxy = LinearImage { width, data, ..frame.proxy.clone() };
+    let camera = image::imageops::crop_imm(&frame.camera, from, 0, width, height).to_image();
+    let samples = samples(&proxy, &camera);
+    Frame { name: frame.name.clone(), proxy, camera, samples, taken: frame.taken }
+}
+
+pub fn body_profile(paths: &[PathBuf], out: &Path) -> Result<Fitted, String> {
+    let summary = paths.iter().find_map(|path| raw::summary(path)).ok_or("no raw the reader knows")?;
+    let model = tidy(&summary.model);
+    let body = format!("{} {model}", tidy(&summary.make));
+    let name = format!("Numa {model}");
+
+    let (mut frames, mut skipped) = (Vec::new(), Vec::new());
+    for path in paths {
+        let label = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        let loaded = match style::of(path) {
+            Style::Other(style) => Err(format!("taken in {style}, not the camera's standard colour")),
+            _ => load(path),
+        };
+        match loaded {
+            Ok(frame) => frames.push(frame),
+            Err(why) => skipped.push((label, why)),
+        }
+    }
+    let (fitting, held, scene) = match frames.len() {
+        0 => {
+            let why = skipped.iter().map(|(name, why)| format!("{name}: {why}")).collect::<Vec<_>>().join("; ");
+            return Err(format!("no raw to fit from ({why})"));
+        }
+        1 => {
+            let cut = frames[0].proxy.width * 3 / 4;
+            (vec![columns(&frames[0], 0, cut)], vec![columns(&frames[0], cut, frames[0].proxy.width)], "same frame")
+        }
+        _ => {
+            let near = |a: Option<i64>, b: Option<i64>| a.zip(b).is_none_or(|(a, b)| (a - b).abs() <= 30);
+            let alone = |i: usize| frames.iter().enumerate().all(|(j, other)| j == i || !near(frames[i].taken, other.taken));
+            let chosen = (0..frames.len()).rev().find(|i| alone(*i));
+            let held = frames.remove(chosen.unwrap_or(frames.len() - 1));
+            (frames, vec![held], if chosen.is_some() { "own scene" } else { "scene also fitted" })
+        }
+    };
+    let (fitting, held): (Vec<&Frame>, Vec<&Frame>) = (fitting.iter().collect(), held.iter().collect());
+    if fitting.iter().all(|frame| frame.samples.is_empty()) {
+        return Err("too little of the frame is usable to fit from".into());
+    }
+
+    let base = |frame: &Frame| forward_profile(frame.proxy.profile.as_ref().expect("load keeps only frames with a matrix"), &name, &body);
+    let pooled = |set: &[&Frame]| set.iter().flat_map(|frame| frame.samples.iter().copied()).collect::<Vec<_>>();
+
+    let mut best = (f64::MAX, [18, 6, 3], 30.0f32);
+    if fitting.len() >= 2 {
+        for divisions in [[36, 8, 4], [18, 6, 3]] {
+            for smoothness in [3.0f32, 10.0, 30.0] {
+                let mut error = 0.0;
+                for (i, left) in fitting.iter().enumerate() {
+                    let rest: Vec<&Frame> = fitting.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, frame)| *frame).collect();
+                    let table = fit_hue_sat_map(&pooled(&rest), divisions, smoothness);
+                    error += chroma_error(&[left], |frame| Some(Arc::new(DngProfile { hue_sat_map: Some(table.clone()), ..base(frame) })));
+                }
+                if error < best.0 {
+                    best = (error, divisions, smoothness);
+                }
+            }
+        }
+    }
+    let profile = DngProfile { hue_sat_map: Some(fit_hue_sat_map(&pooled(&fitting), best.1, best.2)), ..base(fitting[0]) };
+    std::fs::create_dir_all(out).map_err(|err| format!("{}: {err}", out.display()))?;
+    let file = out.join(format!("{name}.dcp"));
+    dcp::write(&file, &profile).map_err(|err| format!("{}: {err}", file.display()))?;
+
+    let read_back = Arc::new(dcp::read(&file)?);
+
+    let reference = held[0].proxy.rendering.as_ref().map(|profile| (profile.name.clone(), chroma_error(&held, |frame| frame.proxy.rendering.clone())));
+    Ok(Fitted {
+        body,
+        file,
+        fitted_on: fitting.len(),
+        held_out: held.len(),
+        scene,
+        matrix: chroma_error(&held, |_| None),
+        fitted: chroma_error(&held, |_| Some(read_back.clone())),
+        reference,
+        skipped,
+    })
 }

@@ -2,6 +2,25 @@
   "note": "What is new, in plain words, for people who just updated. One list per version, newest first, at most six lines, each one sentence. Every client shows the same lines (Linux, Mac, iPad, iPhone, Numa Home) and numa.photo shows them on its download and What's New pages.",
   "versions": [
     {
+      "version": "0.55.0",
+      "date": "2026-12-11",
+      "lines": [
+        "The first start asks where your photographs are and shows the libraries a folder will make before anything is added.",
+        "A slider and a retouch spot answer at once: a quick draft while you move, the sharp photo when you stop.",
+        "Fujifilm raws open about four times faster, and thumbnails are made in half the time.",
+        "A new library is found faster, and an AVIF export takes less than half the time.",
+        "Hide People if you don't use it; the people you already named stay.",
+        "Pages without a library look the same everywhere and say what to do next."
+      ]
+    },
+    {
+      "version": "0.54.1",
+      "date": "2026-12-04",
+      "lines": [
+        "Thumbnails made by earlier versions are kept after an update, and new ones are made in the background without slowing the device."
+      ]
+    },
+    {
       "version": "0.54.0",
       "date": "2026-12-03",
       "lines": [
@@ -43,8 +62,8 @@
       "lines": [
         "Click a photo in an album to see it on its own; Escape takes you back to the album.",
         "The album's name stays in the top bar when you scroll down.",
-        "New Album\u2026 makes the album at once, with a page that tells you how to add photos.",
-        "For a Book\u2026 is gone: Export does its job from the next version."
+        "New Album… makes the album at once, with a page that tells you how to add photos.",
+        "For a Book… is gone: Export does its job from the next version."
       ]
     },
     {

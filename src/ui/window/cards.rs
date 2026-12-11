@@ -63,6 +63,9 @@ fn thumbnails_moved(state: &App, watch: &ThumbnailWatch) {
     let Some((done, asked, decoding)) = thumbnail::progress() else {
         if watch.started.take().is_some() {
             state.grid.scroller.update_state(&[gtk::accessible::State::Busy(false)]);
+            if timing() {
+                eprintln!("timing: thumbnails in, {:.0} ms after start", since_start_ms());
+            }
         }
         if let Some((toast, _, _, up)) = watch.shown.take() {
             dismiss(toast, up);
@@ -377,7 +380,7 @@ pub(super) fn save_edits(state: &App, when: Saving) {
             let (state, path, mtime, edits) = (state.clone(), path.clone(), *mtime, edits.clone());
             glib::spawn_future_local(async move {
                 let _ = gio::spawn_blocking(move || {
-                    let small = image::DynamicImage::ImageRgb8(made()).thumbnail(edge, edge).into_rgb8();
+                    let small = numa::io::thumbs::shrunk(image::DynamicImage::ImageRgb8(made()), edge).into_rgb8();
                     numa::io::thumbs::store(&path, mtime, edge, Some(&edits), &small);
                 })
                 .await;

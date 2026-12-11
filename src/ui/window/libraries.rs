@@ -1,32 +1,11 @@
 use super::*;
 
 pub(super) fn describe_new_library(state: &App, window: &adw::ApplicationWindow, library: i64, count: usize) {
-
-    let photos = state.catalog.photos(library, &Filter::default()).unwrap_or_default();
-    let paths: Vec<PathBuf> = photos.into_iter().map(|photo| photo.path).take(300).collect();
+    let paths = sample(state, library);
     let (state, window) = (state.clone(), window.clone());
     glib::spawn_future_local(async move {
-        let found = gio::spawn_blocking(move || {
-            let mut cameras: std::collections::BTreeMap<String, (usize, bool)> = Default::default();
-            let mut unread = 0;
-            for path in &paths {
-                match numa::io::raw::summary(path) {
-                    Some(summary) if numa::io::raw::is_raw(path) => {
-                        let name = summary.camera.clone().unwrap_or_else(|| format!("{} {}", summary.make, summary.model));
-                        let entry = cameras.entry(name).or_insert_with(|| {
-                            (0, numa::io::dcp::find(&summary.make, &summary.model).is_some())
-                        });
-                        entry.0 += 1;
-                    }
-                    Some(_) => {}
-                    None if numa::io::raw::is_raw(path) => unread += 1,
-                    None => {}
-                }
-            }
-            (cameras, unread, paths.len())
-        })
-        .await;
-        let Ok((cameras, unread, sampled)) = found else { return };
+        let found = gio::spawn_blocking(move || numa::io::catalog::cameras_in(&paths)).await;
+        let Ok(numa::io::catalog::Cameras { cameras, unread, sampled }) = found else { return };
 
         let mut lines = Vec::new();
         for (profiled, answer) in [
@@ -65,6 +44,12 @@ pub(super) fn describe_new_library(state: &App, window: &adw::ApplicationWindow,
         });
         alert.present(Some(&window));
     });
+}
+
+pub(super) fn sample(state: &App, library: i64) -> Vec<PathBuf> {
+
+    let photos = state.catalog.photos(library, &Filter::default()).unwrap_or_default();
+    photos.into_iter().map(|photo| photo.path).take(numa::io::catalog::CAMERA_SAMPLE).collect()
 }
 
 pub(super) fn refresh_folders(state: &App, library: &Library, photos: &[Photo]) {
@@ -158,7 +143,7 @@ pub(super) fn rescan_in_background(state: &App, changed: bool) {
     });
 }
 
-fn far(root: &Path) -> bool {
+pub(super) fn far(root: &Path) -> bool {
     let remote = gio::File::for_path(root)
         .query_filesystem_info("filesystem::remote", gio::Cancellable::NONE)
         .map_or(true, |info| info.boolean("filesystem::remote"));
@@ -240,9 +225,19 @@ fn first_walk(mut found: numa::io::catalog::Scan, known: &numa::io::catalog::Kno
 }
 
 pub(super) async fn sync_library_beside(state: &App, library: &Library, label: &str) -> Result<usize, String> {
+    sync_library_counted(state, library, label, Default::default()).await
+}
+
+pub(super) async fn sync_library_counted(
+    state: &App,
+    library: &Library,
+    label: &str,
+    walk: Arc<numa::io::catalog::Walk>,
+) -> Result<usize, String> {
     let known = state.catalog.known_files(library).unwrap_or_default();
     let root = library.path.clone();
-    let found = busy(state, label, move || first_walk(numa::io::catalog::scan(&root, &known), &known))
+    let _shown = activity::walking(&library.label(), walk.clone());
+    let found = busy(state, label, move || first_walk(numa::io::catalog::scan_counted(&root, &known, &walk), &known))
         .await
         .map_err(|_| "the folder could not be read".to_string())?;
     let changes = state.catalog.apply_scan(library, &found)?;
