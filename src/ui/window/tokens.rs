@@ -1,6 +1,6 @@
 use super::*;
 
-const SECTIONS: [&str; 7] = ["Things", "Places", "People", "Keywords", "Cameras", "Dates", "Libraries"];
+const SECTIONS: [&str; 7] = ["Things", "Places", "People", "Keywords", "Cameras", "Dates", "Folders"];
 
 const ROWS: usize = 3;
 
@@ -83,22 +83,34 @@ pub(super) fn install(state: &App, entry: &gtk::SearchEntry) {
     let suggestions = &state.libraries.words.suggestions;
     suggestions.popover.set_parent(entry);
     suggestions.list.connect_row_activated(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, row| run(&state, row.upcast_ref())
     ));
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
-        #[weak] entry,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[strong]
+        state,
+        #[weak]
+        entry,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, key, _, _| pressed(&state, &entry, key)
     ));
     entry.add_controller(keys);
 }
 
 fn run(state: &App, row: &gtk::Widget) {
-    let deed = state.libraries.words.suggestions.rows.borrow().iter().find(|(known, _)| known.upcast_ref::<gtk::Widget>() == row).map(|(_, deed)| deed.clone());
+    let deed = state
+        .libraries
+        .words
+        .suggestions
+        .rows
+        .borrow()
+        .iter()
+        .find(|(known, _)| known.upcast_ref::<gtk::Widget>() == row)
+        .map(|(_, deed)| deed.clone());
     if let Some(deed) = deed {
         deed();
     }
@@ -109,7 +121,8 @@ pub(super) fn close_on_clicks(state: &App, window: &adw::ApplicationWindow) {
     click.set_button(0);
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
     click.connect_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |click, _, x, y| {
             let words = &state.libraries.words;
             let popover = &words.suggestions.popover;
@@ -126,7 +139,8 @@ pub(super) fn close_on_clicks(state: &App, window: &adw::ApplicationWindow) {
                 return;
             }
             let hit = click.widget().and_then(|window| window.pick(x, y, gtk::PickFlags::DEFAULT));
-            if !hit.is_some_and(|hit| hit == *words.entry.upcast_ref::<gtk::Widget>() || hit.is_ancestor(&words.entry)) {
+            if !hit.is_some_and(|hit| hit == *words.entry.upcast_ref::<gtk::Widget>() || hit.is_ancestor(&words.entry))
+            {
                 hide(&state);
             }
         }
@@ -141,12 +155,10 @@ fn pressed(state: &App, entry: &gtk::SearchEntry, key: gtk::gdk::Key) -> glib::P
     match key {
         Key::Down | Key::Up if open => step(suggestions, key == Key::Down),
         Key::Escape if open => hide(state),
-        Key::Return | Key::KP_Enter | Key::ISO_Enter if open => {
-            match suggestions.list.selected_row() {
-                Some(row) => run(state, row.upcast_ref()),
-                None => return glib::Propagation::Proceed,
-            }
-        }
+        Key::Return | Key::KP_Enter | Key::ISO_Enter if open => match suggestions.list.selected_row() {
+            Some(row) => run(state, row.upcast_ref()),
+            None => return glib::Propagation::Proceed,
+        },
         Key::BackSpace if entry.text().is_empty() => filter::drop_last_token(state),
         _ => return glib::Propagation::Proceed,
     }
@@ -167,7 +179,10 @@ fn step(suggestions: &Suggestions, down: bool) {
             suggestions.list.select_row(Some(row));
 
             if let Some(point) = row.compute_point(&suggestions.list, &gtk::graphene::Point::zero()) {
-                suggestions.scroller.vadjustment().clamp_page(f64::from(point.y()), f64::from(point.y()) + f64::from(row.height()));
+                suggestions
+                    .scroller
+                    .vadjustment()
+                    .clamp_page(f64::from(point.y()), f64::from(point.y()) + f64::from(row.height()));
             }
         }
         None => suggestions.list.unselect_all(),
@@ -224,29 +239,39 @@ pub(super) fn show(state: &App, typed: &str) {
         found.sort_by(|a, b| b.0.count.cmp(&a.0.count).then_with(|| a.0.name.cmp(&b.0.name)));
         list.append(&label_row(SECTIONS[at]));
         for (suggestion, spans) in found.into_iter().take(ROWS) {
-            let markup = format!("{}{}", emphasised(&suggestion.name, &spans), glib::markup_escape_text(&suggestion.aside));
+            let markup =
+                format!("{}{}", emphasised(&suggestion.name, &spans), glib::markup_escape_text(&suggestion.aside));
             let row = row(&markup, &places::grouped(suggestion.count as i64));
             if matches!(suggestion.token, Token::Thing(_)) {
                 row.add_css_class("saw-choice");
             }
             list.append(&row);
             let token = suggestion.token.clone();
-            rows.push((row, Rc::new(glib::clone!(
-                #[strong] state,
-                move || choose(&state, token.clone())
-            ))));
+            rows.push((
+                row,
+                Rc::new(glib::clone!(
+                    #[strong]
+                    state,
+                    move || choose(&state, token.clone())
+                )),
+            ));
         }
     }
     list.append(&label_row("Words"));
-    let looking = row(&format!("Photos that look like \u{201c}<b>{}</b>\u{201d}", glib::markup_escape_text(typed)), "Enter");
+    let looking =
+        row(&format!("Photos that look like \u{201c}<b>{}</b>\u{201d}", glib::markup_escape_text(typed)), "Enter");
     list.append(&looking);
-    rows.push((looking, Rc::new(glib::clone!(
-        #[strong] state,
-        move || {
-            hide(&state);
-            words::search_now(&state);
-        }
-    ))));
+    rows.push((
+        looking,
+        Rc::new(glib::clone!(
+            #[strong]
+            state,
+            move || {
+                hide(&state);
+                words::search_now(&state);
+            }
+        )),
+    ));
     suggestions.rows.replace(rows);
     list.set_size_request(words.entry.width(), -1);
     suggestions.popover.popup();
@@ -321,7 +346,9 @@ fn matched(suggestion: &Suggestion, typed: &str) -> Option<Vec<(usize, usize)>> 
 fn spans(name: &str, typed: &str) -> Option<Vec<(usize, usize)>> {
     let chars: Vec<char> = name.chars().collect();
     let plain: Vec<String> = chars.iter().map(|letter| numa::io::words::folded(&letter.to_string())).collect();
-    let starts: Vec<usize> = (0..chars.len()).filter(|&at| chars[at].is_alphanumeric() && (at == 0 || !chars[at - 1].is_alphanumeric())).collect();
+    let starts: Vec<usize> = (0..chars.len())
+        .filter(|&at| chars[at].is_alphanumeric() && (at == 0 || !chars[at - 1].is_alphanumeric()))
+        .collect();
     let mut spans = Vec::new();
     for word in typed.split_whitespace() {
         let want = numa::io::words::folded(word);
@@ -374,13 +401,18 @@ fn asked_date(typed: &str) -> Option<Asked> {
     let parts: Vec<&str> = typed.split('-').collect();
     match parts.as_slice() {
         [year] if year.len() <= 4 && number(year).is_some() => Some(Asked::Year(year.to_string())),
-        [year, month] if year.len() == 4 && number(year).is_some() => Some(Asked::Exactly(format!("{year}-{:02}", number(month)?))),
+        [year, month] if year.len() == 4 && number(year).is_some() => {
+            Some(Asked::Exactly(format!("{year}-{:02}", number(month)?)))
+        }
         [year, month, day] if year.len() == 4 && number(year).is_some() => {
             Some(Asked::Exactly(format!("{year}-{:02}-{:02}", number(month)?, number(day)?)))
         }
         _ => {
             let [name, year] = typed.split_whitespace().collect::<Vec<_>>()[..] else { return None };
-            let month = MONTH_NAMES.iter().position(|month| name.len() >= 3 && numa::io::words::folded(month).starts_with(name))? + 1;
+            let month = MONTH_NAMES
+                .iter()
+                .position(|month| name.len() >= 3 && numa::io::words::folded(month).starts_with(name))?
+                + 1;
             (year.len() == 4 && number(year).is_some()).then(|| Asked::Exactly(format!("{year}-{month:02}")))
         }
     }
@@ -389,7 +421,8 @@ fn asked_date(typed: &str) -> Option<Asked> {
 pub(super) fn date_label(key: &str) -> String {
     let mut parts = key.split('-');
     let year = parts.next().unwrap_or_default();
-    let month = parts.next().and_then(|month| month.parse::<usize>().ok()).map(|month| MONTH_NAMES[month.clamp(1, 12) - 1]);
+    let month =
+        parts.next().and_then(|month| month.parse::<usize>().ok()).map(|month| MONTH_NAMES[month.clamp(1, 12) - 1]);
     match (month, parts.next().and_then(|day| day.parse::<u32>().ok())) {
         (Some(month), Some(day)) => format!("{day} {month} {year}"),
         (Some(month), None) => format!("{month} {year}"),

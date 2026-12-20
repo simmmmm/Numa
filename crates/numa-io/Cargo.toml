@@ -9,6 +9,7 @@ publish = false
 [features]
 dump-switches = []
 gpu = ["dep:numa-gpu"]
+fixture = []
 
 [dependencies]
 numa-core = { path = "../numa-core" }
@@ -34,14 +35,14 @@ half = "2.7"
 ruzstd = "0.9.1"
 libc.workspace = true
 ndarray.workspace = true
-rav1e = { version = "0.8", default-features = false, features = ["threading"] }
-avif-serialize = "0.8"
+libavif-sys = { version = "0.18", default-features = false, features = ["codec-aom"] }
 jpeg-encoder = { version = "0.6", features = ["simd"] }
 fast_image_resize = { version = "6", features = ["image"] }
 twox-hash = { version = "2.1", default-features = false, features = ["xxhash3_128", "std"] }
 
 qrcode = { version = "0.14", default-features = false }
 rqrr = { version = "0.11", default-features = false }
+mozjpeg = "0.10"
 
 [dev-dependencies]
 lensfun = "=0.7.0"
@@ -50,3 +51,6 @@ env_logger.workspace = true
 [[example]]
 name = "mac_bench"
 required-features = ["gpu"]
+
+[lints]
+workspace = true

@@ -64,7 +64,8 @@ fn install_canvas_navigation(state: &App, scroller: &gtk::ScrolledWindow) {
 
     for adjustment in [scroller.hadjustment(), scroller.vadjustment()] {
         adjustment.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 let Some(tile) = state.render.tile.get() else { return };
                 let Some(visible) = visible_rect(&state) else { return };
@@ -81,7 +82,8 @@ fn install_canvas_navigation(state: &App, scroller: &gtk::ScrolledWindow) {
 
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     scroll.connect_scroll(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, dy| {
 
             let factor = ZOOM_PER_NOTCH.powf(-dy);
@@ -94,18 +96,19 @@ fn install_canvas_navigation(state: &App, scroller: &gtk::ScrolledWindow) {
     let drag = gtk::GestureDrag::new();
     let anchor = Rc::new(Cell::new((0.0f64, 0.0f64)));
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] anchor,
+        #[strong]
+        state,
+        #[strong]
+        anchor,
         move |_, _, _| {
-            anchor.set((
-                state.zooming.scroller.hadjustment().value(),
-                state.zooming.scroller.vadjustment().value(),
-            ));
+            anchor.set((state.zooming.scroller.hadjustment().value(), state.zooming.scroller.vadjustment().value()));
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] anchor,
+        #[strong]
+        state,
+        #[strong]
+        anchor,
         move |_, dx, dy| {
             let (x, y) = anchor.get();
 
@@ -117,7 +120,8 @@ fn install_canvas_navigation(state: &App, scroller: &gtk::ScrolledWindow) {
 
     for adjustment in [scroller.hadjustment(), scroller.vadjustment()] {
         adjustment.connect_page_size_notify(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if state.zooming.level.get() == FIT_ZOOM {
                     apply_zoom(&state);
@@ -158,7 +162,11 @@ fn append_panel_split(state: &App, body: &gtk::Box, scroller: &gtk::ScrolledWind
 
     bar.connect_visible_notify(|bar| {
         if let Some(root) = bar.root() {
-            if bar.is_visible() { root.add_css_class("masking") } else { root.remove_css_class("masking") }
+            if bar.is_visible() {
+                root.add_css_class("masking")
+            } else {
+                root.remove_css_class("masking")
+            }
         }
     });
     arriving.set_child(Some(&bar));
@@ -202,7 +210,8 @@ fn build_editor_filmstrip(state: &App) -> gtk::ScrolledWindow {
         gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
     );
     wheel.connect_scroll(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, dx, dy| {
             let adjustment = state.filmstrip.scroller.hadjustment();
 
@@ -216,16 +225,19 @@ fn build_editor_filmstrip(state: &App) -> gtk::ScrolledWindow {
 
     let adjustment = strip.hadjustment();
     adjustment.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
     adjustment.connect_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
 
     strip.connect_map(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
     time_scrolling(&strip, &adjustment, "filmstrip");
@@ -235,7 +247,7 @@ fn build_editor_filmstrip(state: &App) -> gtk::ScrolledWindow {
 pub(super) fn build_crumbs(state: &App) -> gtk::Box {
     let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     crumbs.add_css_class("breadcrumbs");
-    crumbs.set_halign(gtk::Align::Center);
+    crumbs.set_halign(gtk::Align::Start);
 
     for crumb in [&state.editor_page.library_crumb, &state.editor_page.photo_crumb] {
         crumb.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -243,27 +255,40 @@ pub(super) fn build_crumbs(state: &App) -> gtk::Box {
     }
     state.editor_page.library_crumb.add_css_class("crumb-quiet");
 
-    crumbs.append(&libraries_crumb(state));
-    crumbs.append(&crumb_arrow());
+    let route = &state.editor_page.route_crumb;
+    route.add_css_class("flat");
+    route.add_css_class("crumb-quiet");
+    route.set_valign(gtk::Align::Center);
+    route.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| {
+
+            let owner = state.editor_page.route_owner.get();
+            close_editor(&state);
+            go_back_to(&state, owner);
+        }
+    ));
+    crumbs.append(route);
+    crumbs.append(&state.editor_page.route_arrow);
     let library = gtk::Button::new();
     library.add_css_class("flat");
     library.add_css_class("crumb-quiet");
     library.set_valign(gtk::Align::Center);
     library.set_child(Some(&state.editor_page.library_crumb));
     library.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| close_editor(&state)
     ));
     crumbs.append(&library);
     crumbs.append(&crumb_arrow());
-    crumbs.append(&state.editor_page.photo_crumb);
 
     let info = &state.editor_page.info_button;
-    info.set_icon_name("help-about-symbolic");
+    info.set_child(Some(&state.editor_page.photo_crumb));
     info.set_tooltip_text(Some("Photo Info (I)"));
     info.add_css_class("flat");
-    info.add_css_class("dim-label");
-    name_icon_buttons(info.upcast_ref());
+    info.set_valign(gtk::Align::Center);
     crumbs.append(info);
     crumbs
 }
@@ -290,7 +315,8 @@ pub(super) fn build_mask_banner(state: &App) -> gtk::Box {
     let power = state.editor_page.banner_power.clone();
     power.add_css_class("flat");
     power.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if state.applying.get() {
                 return;
@@ -315,24 +341,26 @@ pub(super) fn crumb_arrow() -> gtk::Image {
 
 pub(super) fn refresh_crumbs(state: &App) {
 
-    let holding = match state.open.borrow().as_ref().map(|photo| &photo.source) {
-        Some(Source::Photo { id, .. }) => {
-            let library_id = numa::io::catalog::library_of(*id);
-            state.libraries.all.borrow().iter().find(|library| library.id == library_id).map(Library::label)
-        }
-
-        _ => None,
+    let (owner, back, place) = if today::opened_here() {
+        ("", "", "Today".to_string())
+    } else {
+        let place = current_place(state);
+        let (owner, back) = way_back(state, &place);
+        let name = places::name_of(state, &place);
+        let name = match filter::searched(state) {
+            Some(words) => format!("{name} \u{b7} {words}"),
+            None => name,
+        };
+        (owner, back, name)
     };
-    state.editor_page.library_crumb.set_label(
-        &holding
-            .or_else(|| state.libraries.current.borrow().as_ref().map(Library::label))
-            .unwrap_or_else(|| "Library".to_string()),
-    );
+    state.editor_page.route_owner.set(owner);
+    state.editor_page.route_crumb.set_label(back);
+    state.editor_page.route_crumb.set_visible(!back.is_empty());
+    state.editor_page.route_arrow.set_visible(!back.is_empty());
+    state.editor_page.library_crumb.set_label(&place);
 
     let name = match state.open.borrow().as_ref().map(|photo| &photo.source) {
-        Some(Source::Photo { path, .. }) => {
-            path.file_name().map(|name| name.to_string_lossy().into_owned())
-        }
+        Some(Source::Photo { path, .. }) => path.file_name().map(|name| name.to_string_lossy().into_owned()),
         Some(Source::Bracket { paths, .. }) => Some(format!("Merge of {} frames", paths.len())),
         None => None,
     };
@@ -355,7 +383,7 @@ pub(super) fn fill_header(state: &App) {
     end.append(&build_history_group(state));
     end.append(&build_before_group(state));
 
-    let (group, export) = export_buttons(state, |state| export_now(state));
+    let (group, export) = export_buttons(state, export_now);
     state.export.button.replace(Some(export));
     refresh_export_button(state);
     end.append(&group);
@@ -368,16 +396,16 @@ pub(super) fn fill_header(state: &App) {
 
 fn build_before_group(state: &App) -> gtk::Box {
     let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    group.add_css_class("linked");
-    group.add_css_class("raised-control");
 
     let before = &state.editor_page.before;
+    before.add_css_class("flat");
     before.set_label("Before");
 
     before.add_css_class("before-toggle");
     before.set_tooltip_text(Some("Show the frame as shot (hold Space)"));
     before.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if button.is_active() {
                 show_baseline(&state);
@@ -393,6 +421,7 @@ fn build_before_group(state: &App) -> gtk::Box {
     more.set_tooltip_text(Some("Compare beside it: a reference frame, or the camera's own rendering"));
     more.set_menu_model(Some(&beside_menu()));
     more.add_css_class("before-more");
+    more.add_css_class("flat");
     group.append(&more);
     group
 }
@@ -414,21 +443,24 @@ fn install_photo_actions(state: &App) {
 
     let copy = gio::SimpleAction::new("copy-settings", None);
     copy.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| copy_settings(&state)
     ));
     actions.add_action(&copy);
 
     let made = gio::SimpleAction::new("how-made", None);
     made.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| how_made::toggle(&state)
     ));
     actions.add_action(&made);
 
     let guides = gio::SimpleAction::new_stateful("guides", Some(glib::VariantTy::BYTE), &0u8.to_variant());
     guides.connect_change_state(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, value| {
             if let Some(next) = value.and_then(|value| value.get::<u8>()) {
                 set_guides(&state, next);
@@ -494,7 +526,8 @@ fn build_info_panel(state: &App) -> gtk::Revealer {
     let info = &state.editor_page.info_button;
     info.set_active(state.catalog.setting(INFO_SETTING).as_deref() == Some("open"));
     info.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |info| {
             let _ = state.catalog.set_setting(INFO_SETTING, if info.is_active() { "open" } else { "shut" });
         }
@@ -534,18 +567,30 @@ pub(super) fn zoom_badge(state: &App) -> gtk::Box {
     badge.append(&proof);
 
     let fit = glib::clone!(
-        #[weak] badge,
-        #[weak] label,
-        #[weak] spinner,
-        #[weak] proof,
+        #[weak]
+        badge,
+        #[weak]
+        label,
+        #[weak]
+        spinner,
+        #[weak]
+        proof,
         move || {
             badge.set_visible(label.get_visible() || spinner.get_visible() || proof.get_visible());
             badge.set_can_target(proof.get_visible());
         }
     );
     fit();
-    label.connect_visible_notify(glib::clone!(#[strong] fit, move |_| fit()));
-    spinner.connect_visible_notify(glib::clone!(#[strong] fit, move |_| fit()));
+    label.connect_visible_notify(glib::clone!(
+        #[strong]
+        fit,
+        move |_| fit()
+    ));
+    spinner.connect_visible_notify(glib::clone!(
+        #[strong]
+        fit,
+        move |_| fit()
+    ));
     proof.connect_visible_notify(move |_| fit());
     badge
 }
@@ -553,16 +598,16 @@ pub(super) fn zoom_badge(state: &App) -> gtk::Box {
 fn build_history_group(state: &App) -> gtk::Box {
 
     let history_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    history_group.add_css_class("linked");
-    history_group.add_css_class("raised-control");
-    for (icon, tooltip, redo) in [
-        ("edit-undo-symbolic", "Undo (Ctrl+Z)", false),
-        ("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", true),
-    ] {
+
+    for (icon, tooltip, redo) in
+        [("edit-undo-symbolic", "Undo (Ctrl+Z)", false), ("edit-redo-symbolic", "Redo (Ctrl+Shift+Z)", true)]
+    {
         let button = gtk::Button::from_icon_name(icon);
+        button.add_css_class("flat");
         button.set_tooltip_text(Some(tooltip));
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| step_history(&state, redo)
         ));
         history_group.append(&button);
@@ -571,6 +616,7 @@ fn build_history_group(state: &App) -> gtk::Box {
     let history = gtk::MenuButton::new();
     history.set_icon_name("document-open-recent-symbolic");
     history.set_tooltip_text(Some("History"));
+    history.add_css_class("flat");
     history.set_popover(Some(&build_history(state)));
     history_group.append(&history);
     history_group
@@ -592,6 +638,9 @@ pub(super) struct State {
 
     pub(super) banner_power: gtk::ToggleButton,
 
+    pub(super) route_crumb: gtk::Button,
+    pub(super) route_arrow: gtk::Image,
+    pub(super) route_owner: Cell<&'static str>,
     pub(super) library_crumb: gtk::Label,
     pub(super) photo_crumb: gtk::Label,
 
@@ -622,6 +671,9 @@ impl State {
             viewport: gtk::Overlay::new(),
             strip_line: gtk::Separator::new(gtk::Orientation::Horizontal),
             banner_power: gtk::ToggleButton::new(),
+            route_crumb: gtk::Button::new(),
+            route_arrow: crumb_arrow(),
+            route_owner: Cell::new(""),
             library_crumb: gtk::Label::new(None),
             photo_crumb: gtk::Label::new(None),
             header_start: gtk::Box::new(gtk::Orientation::Horizontal, 6),

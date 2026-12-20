@@ -1,8 +1,8 @@
 use numa_core::curve;
 use numa_core::document::{AutoRecord, Basic, Document};
-use numa_core::mask::{Mask, Shape};
-use numa_core::mask::Alpha;
 use numa_core::image::LinearImage;
+use numa_core::mask::Alpha;
+use numa_core::mask::{Mask, Shape};
 use numa_core::tone::{self, MIDDLE_GREY};
 
 use super::ToneCurve;
@@ -73,7 +73,8 @@ pub fn lit_part(subject: &Alpha, faces: &[[f32; 4]], animal: bool, focus: Option
         let (u, v) = ((px as f32 + 0.5) / width as f32, (py as f32 + 0.5) / height as f32);
         theirs.iter().any(|[x, y, w, h]| (*x..x + w).contains(&u) && (*y..y + h).contains(&v))
     };
-    let data = (0..width * height).map(|i| if in_a_face(i % width, i / width) { subject.data[i] } else { 0.0 }).collect();
+    let data =
+        (0..width * height).map(|i| if in_a_face(i % width, i / width) { subject.data[i] } else { 0.0 }).collect();
     Some(Lit { alpha: Alpha::new(width, height, data), faces: theirs.len() })
 }
 
@@ -163,11 +164,23 @@ impl Auto {
         let free = self.free;
         for (name, was_free, now, wanted, set_last) in [
             (Some("exposure"), free.exposure, &mut basic.tone.exposure, self.basic.tone.exposure, &mut record.exposure),
-            (Some("highlights"), free.highlights, &mut basic.tone.highlights, self.basic.tone.highlights, &mut record.highlights),
+            (
+                Some("highlights"),
+                free.highlights,
+                &mut basic.tone.highlights,
+                self.basic.tone.highlights,
+                &mut record.highlights,
+            ),
             (Some("whites"), free.whites, &mut basic.tone.whites, self.basic.tone.whites, &mut record.whites),
             (Some("blacks"), free.blacks, &mut basic.tone.blacks, self.basic.tone.blacks, &mut record.blacks),
             (None, free.hdr, &mut basic.presence.hdr, self.basic.presence.hdr, &mut record.hdr),
-            (Some("vibrance"), free.vibrance, &mut basic.presence.vibrance, self.basic.presence.vibrance, &mut record.vibrance),
+            (
+                Some("vibrance"),
+                free.vibrance,
+                &mut basic.presence.vibrance,
+                self.basic.presence.vibrance,
+                &mut record.vibrance,
+            ),
         ] {
             if was_free && AutoRecord::may_set(*now, *set_last) {
                 *now = wanted;
@@ -189,7 +202,8 @@ impl Auto {
         });
         document.set_masks(masks);
         let changed = document.basic() != was;
-        let subject = self.subject.filter(|_| free.exposure && document.basic().tone.exposure == self.basic.tone.exposure);
+        let subject =
+            self.subject.filter(|_| free.exposure && document.basic().tone.exposure == self.basic.tone.exposure);
         Applied { subject, held_low: self.held_low, silhouette: self.silhouette, of: None, kept, changed }
     }
 }
@@ -406,11 +420,9 @@ pub fn tone_told(image: &LinearImage, document: &Document, told: &Told) -> Auto 
 
     let highest = look.display(top * gain, &basic);
     if !top_is_theirs && highest > WHITE_POINT + 0.005 {
-        basic.tone.highlights = solve(
-            |amount| look.display(top * gain, &changed(&basic, |b| b.tone.highlights = amount)),
-            WHITE_POINT,
-        )
-        .min(0.0);
+        basic.tone.highlights =
+            solve(|amount| look.display(top * gain, &changed(&basic, |b| b.tone.highlights = amount)), WHITE_POINT)
+                .min(0.0);
     }
 
     if free.vibrance {
@@ -418,7 +430,13 @@ pub fn tone_told(image: &LinearImage, document: &Document, told: &Told) -> Auto 
         basic.presence.vibrance = if intent.monochrome { 0.0 } else { vibrance(image).min(most) };
     }
 
-    Auto { basic, subject: for_subject.filter(|_| free.exposure), held_low, silhouette: silhouette && free.exposure, free }
+    Auto {
+        basic,
+        subject: for_subject.filter(|_| free.exposure),
+        held_low,
+        silhouette: silhouette && free.exposure,
+        free,
+    }
 }
 
 fn exposure_from_the_ends(brightest: f32, finished: bool) -> f32 {
@@ -453,11 +471,16 @@ pub fn match_light(image: &LinearImage, document: &Document, reference: &Basic, 
     let look = Look::of(document, image.display_referred);
     if let (true, Some(sorted)) = (free.exposure, luminances(image, None)) {
         let middle = sorted[sorted.len() / 2];
-        let shown = |stops: f32| look.display(middle * 2.0f32.powf(stops), &changed(&basic, |b| b.tone.exposure = stops));
+        let shown =
+            |stops: f32| look.display(middle * 2.0f32.powf(stops), &changed(&basic, |b| b.tone.exposure = stops));
         let (mut low, mut high) = (-MOST_SUBJECT_EXPOSURE, MOST_SUBJECT_EXPOSURE);
         for _ in 0..30 {
             let middle = (low + high) / 2.0;
-            if shown(middle) < wanted { low = middle } else { high = middle }
+            if shown(middle) < wanted {
+                low = middle
+            } else {
+                high = middle
+            }
         }
         basic.tone.exposure = ((low + high) / 2.0 * 100.0).round() / 100.0;
     }
@@ -522,7 +545,11 @@ fn top_end(image: &LinearImage, lights: Option<&Alpha>, finished: bool, night: b
                 let ay = ((i / w) * alpha.height / h).min(alpha.height - 1);
                 alpha.data[ay * alpha.width + ax] > 0.5
             });
-            if named { 0.0 } else { 1.0 }
+            if named {
+                0.0
+            } else {
+                1.0
+            }
         })
         .collect();
     let bright = |i: usize| tone::shown(luma[i], finished) > LIGHT_BRIGHT;

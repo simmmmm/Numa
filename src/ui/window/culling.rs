@@ -1,8 +1,8 @@
 use super::*;
 
-pub(super) use numa::io::analysis::{measure_photo, regroup_bursts, FACE_EDGE};
 #[cfg(test)]
 pub(super) use numa::io::analysis::twins;
+pub(super) use numa::io::analysis::{measure_photo, regroup_bursts};
 
 pub(super) use numa::io::notes::cull_note;
 
@@ -32,13 +32,7 @@ pub(super) fn analyse_library(state: &App, button: &gtk::Button) {
     glib::spawn_future_local(analyse_pending(state, button, library, pending, label));
 }
 
-async fn analyse_pending(
-    state: App,
-    button: gtk::Button,
-    library: Library,
-    pending: Vec<Photo>,
-    label: String,
-) {
+async fn analyse_pending(state: App, button: gtk::Button, library: Library, pending: Vec<Photo>, label: String) {
 
     const CHUNK: usize = 64;
 
@@ -54,8 +48,7 @@ async fn analyse_pending(
         if cancel.stopped() {
             break;
         }
-        let work: Vec<(i64, std::path::PathBuf)> =
-            chunk.iter().map(|photo| (photo.id, photo.path.clone())).collect();
+        let work: Vec<(i64, std::path::PathBuf)> = chunk.iter().map(|photo| (photo.id, photo.path.clone())).collect();
 
         let counted = measured_so_far.clone();
         let measured = gtk::gio::spawn_blocking(move || {
@@ -110,9 +103,7 @@ async fn analyse_pending(
         }
         button.set_label(&label);
         button.set_sensitive(true);
-        state.toast(&format!(
-            "Stopped after {done} of {total} — what was analysed is kept"
-        ));
+        state.toast(&format!("Stopped after {done} of {total} — what was analysed is kept"));
         reload_grid(&state);
         return;
     }
@@ -139,24 +130,17 @@ fn analysis_progress(
     state: &App,
     cancel: &Cancel,
     total: usize,
-) -> (
-    Arc<std::sync::atomic::AtomicUsize>,
-    Option<(adw::Toast, gtk::Label, gtk::ProgressBar)>,
-    Option<glib::SourceId>,
-) {
+) -> (Arc<std::sync::atomic::AtomicUsize>, Option<(adw::Toast, gtk::Label, gtk::ProgressBar)>, Option<glib::SourceId>) {
 
     let measured_so_far = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let progress = (total > 0).then(|| progress_toast(&state, &cancel));
+    let progress = (total > 0).then(|| progress_toast(state, cancel));
     let ticking = progress.as_ref().map(|(_, text, bar)| {
         let (text, bar) = (text.clone(), bar.clone());
         let counted = measured_so_far.clone();
         let show = move || {
             let n = counted.load(std::sync::atomic::Ordering::Relaxed).min(total);
             let fraction = n as f64 / total as f64;
-            text.set_text(&format!(
-                "Analysing the library — {n} of {total} · {:.0} %",
-                fraction * 100.0
-            ));
+            text.set_text(&format!("Analysing the library — {n} of {total} · {:.0} %", fraction * 100.0));
             bar.set_fraction(fraction);
         };
         show();

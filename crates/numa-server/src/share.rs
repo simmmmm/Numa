@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderName, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{self, Signed};
-use crate::proof;
 use crate::grants::Level;
+use crate::proof;
 use crate::store::{now, Account, Store};
 use crate::{Fail, Server};
 
@@ -51,6 +51,16 @@ pub fn tables(store: &Store) -> Result<(), String> {
             let _ = conn.execute(&format!("ALTER TABLE shares ADD COLUMN {column}"), []);
         }
 
+        for column in ["pass TEXT", "positions INTEGER NOT NULL DEFAULT 0"] {
+            let _ = conn.execute(&format!("ALTER TABLE shares ADD COLUMN {column}"), []);
+        }
+
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS share_tokens (digest TEXT PRIMARY KEY, share INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS share_tokens_share ON share_tokens (share);
+             INSERT OR IGNORE INTO share_tokens (digest, share) SELECT token, id FROM shares;",
+        )?;
+
         let _ = conn.execute("UPDATE guest_files SET kept = 0 WHERE kept = 2", []);
         Ok(())
     })
@@ -73,9 +83,11 @@ pub struct Share {
     pub max_files: i64,
     pub max_bytes: i64,
     pub dest: Option<i64>,
+
+    pub pass: Option<String>,
 }
 
-pub(crate) const COLUMNS: &str = "id, owner, title, watermark, album, photos, made, expires, revoked, mark, secret, kind, max_files, max_bytes, dest";
+pub(crate) const COLUMNS: &str = "id, owner, title, watermark, album, photos, made, expires, revoked, mark, secret, kind, max_files, max_bytes, dest, pass";
 
 pub(crate) fn row(row: &rusqlite::Row) -> rusqlite::Result<Share> {
     Ok(Share {
@@ -94,6 +106,7 @@ pub(crate) fn row(row: &rusqlite::Row) -> rusqlite::Result<Share> {
         max_files: row.get::<_, Option<i64>>(12)?.unwrap_or(0),
         max_bytes: row.get::<_, Option<i64>>(13)?.unwrap_or(0),
         dest: row.get(14)?,
+        pass: row.get(15)?,
     })
 }
 
@@ -113,8 +126,121 @@ pub fn find(store: &Store, token: &str, at: i64) -> Result<Share, Fail> {
 
 pub fn find_kind(store: &Store, token: &str, at: i64, kind: &str) -> Result<Share, Fail> {
     let digest = auth::digest(token);
-    let share = store.with(|conn| conn.query_row(&format!("SELECT {COLUMNS} FROM shares WHERE token = ?1 AND kind = ?2"), params![digest, kind], row).optional()).map_err(Fail::internal)?;
+    let share = store
+        .with(|conn| conn.query_row(&format!("SELECT {COLUMNS} FROM shares WHERE id = (SELECT share FROM share_tokens WHERE digest = ?1) AND kind = ?2"), params![digest, kind], row).optional())
+        .map_err(Fail::internal)?;
     share.filter(|share| share.open(at)).ok_or_else(closed)
+}
+
+fn pass_cookie(share: &Share) -> String {
+    format!("numa_link_{}", share.id)
+}
+
+fn pass_mark(share: &Share, hash: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(share.secret.as_bytes()).expect("any length");
+    mac.update(hash.as_bytes());
+    auth::hex(&mac.finalize().into_bytes())
+}
+
+pub(crate) fn let_in(share: &Share, headers: &HeaderMap) -> Result<(), Fail> {
+    let Some(hash) = &share.pass else { return Ok(()) };
+    let (name, want) = (pass_cookie(share), auth::digest(&pass_mark(share, hash)));
+    let given = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|part| part.trim().split_once('='));
+
+    let mut known = false;
+    for (have, value) in given {
+        known |= have == name && auth::digest(value) == want;
+    }
+    match known {
+        true => Ok(()),
+        false => Err(Fail(StatusCode::UNAUTHORIZED, "This link asks for its password.".into())),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Given {
+    password: String,
+}
+
+pub(crate) async fn unlock(
+    share: Share,
+    peer: std::net::SocketAddr,
+    headers: &HeaderMap,
+    given: Given,
+) -> Result<Response, Fail> {
+
+    paced(-share.id, 5.0, 0.1)
+        .map_err(|_| Fail(StatusCode::TOO_MANY_REQUESTS, "Too many tries; wait a minute.".into()))?;
+    let Some(hash) = share.pass.clone() else { return Ok(robots(StatusCode::NO_CONTENT)) };
+    let tried = hash.clone();
+    if !auth::argon(move || auth::verify(&given.password, Some(&tried))).await? {
+        return Err(Fail(StatusCode::UNAUTHORIZED, "That is not the password.".into()));
+    }
+    let https = auth::client(peer, headers).1;
+    let cookie = format!(
+        "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
+        pass_cookie(&share),
+        pass_mark(&share, &hash),
+        (share.expires - now()).max(0),
+        if https { "; Secure" } else { "" }
+    );
+    Ok(robots(([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT)))
+}
+
+pub(crate) async fn pass_of(password: Option<String>) -> Result<Option<String>, Fail> {
+    match password.filter(|password| !password.trim().is_empty()) {
+        None => Ok(None),
+        Some(password) if password.chars().count() > 200 => Err(Fail::bad("A password is at most 200 characters.")),
+
+        Some(password) if password.trim().chars().count() < 6 => Err(Fail::bad("A password is at least 6 characters.")),
+        Some(password) => Ok(Some(auth::argon(move || auth::hash(&password)).await?.map_err(Fail::internal)?)),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewPass {
+    password: Option<String>,
+}
+
+async fn set_pass(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(asked): Json<NewPass>,
+) -> Result<StatusCode, Fail> {
+    own(&server, &me, id)?;
+    let pass = pass_of(asked.password).await?;
+    server
+        .store
+        .with(|conn| conn.execute("UPDATE shares SET pass = ?2 WHERE id = ?1", params![id, pass]))
+        .map_err(Fail::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) fn invite(share: &Share) -> Response {
+
+    robots(Json(json!({ "by": share.owner, "title": share.title, "password": share.pass.is_some() })))
+}
+
+async fn invite_gallery(State(server): State<Arc<Server>>, Path(token): Path<String>) -> Result<Response, Fail> {
+    Ok(invite(&find(&server.store, &token, now())?))
+}
+
+async fn unlock_gallery(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Json(given): Json<Given>,
+) -> Result<Response, Fail> {
+    let share = find(&server.store, &token, now())?;
+    unlock(share, peer, &headers, given).await
 }
 
 pub fn photo_at(store: &Store, token: &str, n: usize, at: i64) -> Result<(Share, i64), Fail> {
@@ -124,16 +250,36 @@ pub fn photo_at(store: &Store, token: &str, n: usize, at: i64) -> Result<(Share,
 }
 
 pub(crate) fn of(store: &Store, id: i64) -> Option<Share> {
-    store.with(|conn| conn.query_row(&format!("SELECT {COLUMNS} FROM shares WHERE id = ?1"), [id], row).optional()).ok().flatten()
+    store
+        .with(|conn| conn.query_row(&format!("SELECT {COLUMNS} FROM shares WHERE id = ?1"), [id], row).optional())
+        .ok()
+        .flatten()
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn add(store: &Store, owner: &str, title: &str, watermark: &str, album: Option<&str>, photos: &[i64], days: i64) -> Result<(i64, String), String> {
+pub fn add(
+    store: &Store,
+    owner: &str,
+    title: &str,
+    watermark: &str,
+    album: Option<&str>,
+    photos: &[i64],
+    days: i64,
+) -> Result<(i64, String), String> {
     add_kind(store, owner, title, watermark, album, photos, days, ("proof", 0, 0, None))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn add_kind(store: &Store, owner: &str, title: &str, watermark: &str, album: Option<&str>, photos: &[i64], days: i64, limits: (&str, i64, i64, Option<i64>)) -> Result<(i64, String), String> {
+pub fn add_kind(
+    store: &Store,
+    owner: &str,
+    title: &str,
+    watermark: &str,
+    album: Option<&str>,
+    photos: &[i64],
+    days: i64,
+    limits: (&str, i64, i64, Option<i64>),
+) -> Result<(i64, String), String> {
     let (kind, max_files, max_bytes, dest) = limits;
     let (token, digest) = auth::token();
     let (secret, _) = auth::token();
@@ -148,7 +294,12 @@ pub fn add_kind(store: &Store, owner: &str, title: &str, watermark: &str, album:
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![digest, owner, title, watermark, album, photos, made, made + days * DAY, mark, secret, kind, max_files, max_bytes, dest],
             )?;
-            Ok((conn.changes() == 1).then(|| conn.last_insert_rowid()))
+            if conn.changes() != 1 {
+                return Ok(None);
+            }
+            let id = conn.last_insert_rowid();
+            conn.execute("INSERT OR REPLACE INTO share_tokens (digest, share) VALUES (?1, ?2)", params![digest, id])?;
+            Ok(Some(id))
         })?;
         if let Some(id) = added {
             return Ok((id, token));
@@ -165,7 +316,8 @@ fn key(store: &Store) -> Result<[u8; 32], Fail> {
             conn.query_row("SELECT value FROM settings WHERE key = 'proof:key'", [], |row| row.get::<_, String>(0))
         })
         .map_err(Fail::internal)?;
-    let bytes: Vec<u8> = (0..hex.len() / 2).filter_map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok()).collect();
+    let bytes: Vec<u8> =
+        (0..hex.len() / 2).filter_map(|at| u8::from_str_radix(hex.get(at * 2..at * 2 + 2)?, 16).ok()).collect();
     bytes.try_into().map_err(|_| Fail::internal("proof:key is not 32 bytes"))
 }
 
@@ -205,17 +357,33 @@ pub(crate) fn file(kind: &'static str, body: &'static [u8]) -> Response {
 }
 
 pub(crate) async fn owner(server: &Server, name: &str) -> Result<Account, Fail> {
-    let mut account = server.store.accounts().ok().and_then(|all| all.into_iter().find(|account| account.name == name)).ok_or_else(closed)?;
+    let mut account = server
+        .store
+        .accounts()
+        .ok()
+        .and_then(|all| all.into_iter().find(|account| account.name == name))
+        .ok_or_else(closed)?;
     account.sight = Arc::new(crate::grants::sight(server, &account).await?);
     Ok(account)
 }
 
-async fn gallery(State(server): State<Arc<Server>>, Path(token): Path<String>) -> Result<Response, Fail> {
+async fn gallery(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+) -> Result<Response, Fail> {
     let share = find(&server.store, &token, now())?;
+    let_in(&share, &headers)?;
     let picks = picks(&server.store, share.id);
     let (owner, ids) = (owner(&server, &share.owner).await?, share.photos.clone());
-    let aspects: Vec<Option<f32>> = ids.iter().map(|&id| server.home.photo(&owner, id, Level::Edit).ok().and_then(|photo| photo.aspect)).collect();
-    let photos: Vec<Value> = ids.iter().zip(aspects).enumerate().map(|(n, (id, aspect))| json!({ "n": n, "aspect": aspect.unwrap_or(1.5), "picked": picks.contains(id) })).collect();
+    let aspects: Vec<Option<f32>> =
+        ids.iter().map(|&id| server.home.photo(&owner, id, Level::Edit).ok().and_then(|photo| photo.aspect)).collect();
+    let photos: Vec<Value> = ids
+        .iter()
+        .zip(aspects)
+        .enumerate()
+        .map(|(n, (id, aspect))| json!({ "n": n, "aspect": aspect.unwrap_or(1.5), "picked": picks.contains(id) }))
+        .collect();
     Ok(robots(Json(json!({ "title": share.title, "by": share.watermark, "expires": share.expires, "photos": photos }))))
 }
 
@@ -224,13 +392,23 @@ struct Edge {
     edge: Option<u32>,
 }
 
-async fn picture(State(server): State<Arc<Server>>, Path((token, n)): Path<(String, usize)>, Query(asked): Query<Edge>) -> Result<Response, Fail> {
+async fn picture(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    Path((token, n)): Path<(String, usize)>,
+    Query(asked): Query<Edge>,
+) -> Result<Response, Fail> {
     let (share, id) = photo_at(&server.store, &token, n, now())?;
+    let_in(&share, &headers)?;
     limited(share.id)?;
 
     let photo = server.home.photo(&owner(&server, &share.owner).await?, id, Level::Edit).map_err(|_| closed())?;
     let edits = crate::photos::edits(&server, &photo).await?;
-    let edge = if asked.edge.unwrap_or(proof::MAX_EDGE) <= numa_io::thumbs::STEPS[0] { numa_io::thumbs::STEPS[0] } else { proof::MAX_EDGE };
+    let edge = if asked.edge.unwrap_or(proof::MAX_EDGE) <= numa_io::thumbs::STEPS[0] {
+        numa_io::thumbs::STEPS[0]
+    } else {
+        proof::MAX_EDGE
+    };
     let key = key(&server.store)?;
     let seed = OsRng.next_u32();
     let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
@@ -250,7 +428,9 @@ async fn picture(State(server): State<Arc<Server>>, Path((token, n)): Path<(Stri
     })?;
     let mut response = robots(([(header::CONTENT_TYPE, "image/jpeg")], bytes));
     let said = format!("{seed} {width} {height} {}", proof::TILE);
-    response.headers_mut().insert(HeaderName::from_static("x-proof"), HeaderValue::from_str(&said).map_err(Fail::internal)?);
+    response
+        .headers_mut()
+        .insert(HeaderName::from_static("x-proof"), HeaderValue::from_str(&said).map_err(Fail::internal)?);
     Ok(response)
 }
 
@@ -269,8 +449,14 @@ struct Picked {
     picked: bool,
 }
 
-async fn pick(State(server): State<Arc<Server>>, Path((token, n)): Path<(String, usize)>, Json(asked): Json<Picked>) -> Result<StatusCode, Fail> {
+async fn pick(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    Path((token, n)): Path<(String, usize)>,
+    Json(asked): Json<Picked>,
+) -> Result<StatusCode, Fail> {
     let (share, id) = photo_at(&server.store, &token, n, now())?;
+    let_in(&share, &headers)?;
     let sql = match asked.picked {
         true => "INSERT OR IGNORE INTO share_picks (share, photo) VALUES (?1, ?2)",
         false => "DELETE FROM share_picks WHERE share = ?1 AND photo = ?2",
@@ -283,7 +469,7 @@ fn said(share: &Share, picks: Vec<i64>) -> Value {
     json!({
         "id": share.id, "title": share.title, "watermark": share.watermark, "album": share.album,
         "count": share.photos.len(), "made": share.made, "expires": share.expires,
-        "revoked": share.revoked.is_some(), "open": share.open(now()), "picks": picks,
+        "revoked": share.revoked.is_some(), "open": share.open(now()), "picks": picks, "password": share.pass.is_some(),
     })
 }
 
@@ -291,7 +477,9 @@ async fn list(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<J
     let shares = server
         .store
         .with(|conn| {
-            let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM shares WHERE owner = ?1 AND kind = 'proof' ORDER BY made DESC"))?;
+            let mut statement = conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM shares WHERE owner = ?1 AND kind = 'proof' ORDER BY made DESC"
+            ))?;
             let rows = statement.query_map([&me.name], row)?;
             rows.collect::<rusqlite::Result<Vec<Share>>>()
         })
@@ -308,7 +496,13 @@ struct New {
     days: Option<i64>,
 }
 
-async fn create(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new): Json<New>) -> Result<Json<Value>, Fail> {
+async fn create(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(new): Json<New>,
+) -> Result<Json<Value>, Fail> {
     let libraries: Vec<i64> = server.home.editable(&me).iter().map(|library| library.id).collect();
     let (mut photos, album_name) = match (&new.album, &new.ids) {
         (Some(album), _) => {
@@ -317,13 +511,23 @@ async fn create(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new)
                 .home
                 .ask(move |catalog| {
                     let filter = Filter { album: Some(album.clone()), ..Filter::default() };
-                    let photos: Vec<_> = libraries.iter().flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default()).collect();
-                    let name = catalog.albums().unwrap_or_default().into_iter().find(|(key, _)| *key == album).map(|(_, name)| name);
+                    let photos: Vec<_> = libraries
+                        .iter()
+                        .flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default())
+                        .collect();
+                    let name = catalog
+                        .albums()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|(key, _)| *key == album)
+                        .map(|(_, name)| name);
                     (photos, name)
                 })
                 .await?
         }
-        (None, Some(ids)) => (ids.iter().map(|&id| server.home.photo(&me, id, Level::Edit)).collect::<Result<Vec<_>, _>>()?, None),
+        (None, Some(ids)) => {
+            (ids.iter().map(|&id| server.home.photo(&me, id, Level::Edit)).collect::<Result<Vec<_>, _>>()?, None)
+        }
         (None, None) => return Err(Fail::bad("Choose an album or photographs to share.")),
     };
     photos.retain(|photo| !numa_io::video::is_video(&photo.path));
@@ -332,39 +536,113 @@ async fn create(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new)
     }
     photos.sort_by_key(crate::home::when);
     let ids: Vec<i64> = photos.iter().map(|photo| photo.id).collect();
-    let title = new.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty()).or(album_name).unwrap_or_else(|| "Proofs".into());
-    let watermark = new.watermark.map(|text| text.trim().to_string()).filter(|text| !text.is_empty()).unwrap_or_else(|| format!("© {}", me.name));
+    let title = new
+        .title
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .or(album_name)
+        .unwrap_or_else(|| "Proofs".into());
+    let watermark = new
+        .watermark
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| format!("© {}", me.name));
     if title.chars().count() > 80 || watermark.chars().count() > 60 {
         return Err(Fail::bad("The title is at most 80 characters, the watermark 60."));
     }
     let days = new.days.unwrap_or(DAYS).clamp(1, MOST_DAYS);
-    let (id, token) = add(&server.store, &me.name, &title, &watermark, new.album.as_deref(), &ids, days).map_err(Fail::internal)?;
-    Ok(Json(json!({ "id": id, "link": format!("/s/{token}"), "base": crate::reach::base(&server.store) })))
+    let (id, token) =
+        add(&server.store, &me.name, &title, &watermark, new.album.as_deref(), &ids, days).map_err(Fail::internal)?;
+    Ok(Json(crate::reach::with_base(json!({ "id": id, "link": format!("/s/{token}") }), &server.store, peer, &headers)))
 }
 
 pub(crate) fn own(server: &Server, me: &crate::store::Account, id: i64) -> Result<Share, Fail> {
-    of(&server.store, id).filter(|share| share.owner.eq_ignore_ascii_case(&me.name)).ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such gallery.".into()))
+    of(&server.store, id)
+        .filter(|share| share.owner.eq_ignore_ascii_case(&me.name))
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such gallery.".into()))
 }
 
-async fn revoke(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<StatusCode, Fail> {
+async fn revoke(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, Fail> {
     own(&server, &me, id)?;
-    server.store.with(|conn| conn.execute("UPDATE shares SET revoked = ?2 WHERE id = ?1 AND revoked IS NULL", params![id, now()])).map_err(Fail::internal)?;
+    server
+        .store
+        .with(|conn| {
+            conn.execute("UPDATE shares SET revoked = ?2 WHERE id = ?1 AND revoked IS NULL", params![id, now()])
+        })
+        .map_err(Fail::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn relink(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
+fn at(share: &Share) -> &'static str {
+    match share.kind.as_str() {
+        "collect" => "c",
+        "trip" => "t",
+        _ => "s",
+    }
+}
+
+async fn relink(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
     let share = own(&server, &me, id)?;
     if !share.open(now()) {
         return Err(closed());
     }
     let (token, digest) = auth::token();
-    server.store.with(|conn| conn.execute("UPDATE shares SET token = ?2 WHERE id = ?1", params![id, digest])).map_err(Fail::internal)?;
-    let at = match share.kind.as_str() {
-        "collect" => "c",
-        "trip" => "t",
-        _ => "s",
-    };
-    Ok(Json(json!({ "link": format!("/{at}/{token}"), "base": crate::reach::base(&server.store) })))
+    server
+        .store
+        .with(|conn| {
+            conn.execute("DELETE FROM share_tokens WHERE share = ?1", [id])?;
+            conn.execute("UPDATE shares SET token = ?2 WHERE id = ?1", params![id, digest])?;
+            conn.execute("INSERT INTO share_tokens (digest, share) VALUES (?1, ?2)", params![digest, id])
+        })
+        .map_err(Fail::internal)?;
+    Ok(Json(crate::reach::with_base(
+        json!({ "link": format!("/{}/{token}", at(&share)) }),
+        &server.store,
+        peer,
+        &headers,
+    )))
+}
+
+pub(crate) fn copy(
+    server: &Server,
+    me: &Account,
+    share: &Share,
+    peer: std::net::SocketAddr,
+    headers: &HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    if !share.owner.eq_ignore_ascii_case(&me.name) || !share.open(now()) {
+        return Err(closed());
+    }
+    let (token, digest) = auth::token();
+    server
+        .store
+        .with(|conn| {
+            conn.execute("INSERT INTO share_tokens (digest, share) VALUES (?1, ?2)", params![digest, share.id])
+        })
+        .map_err(Fail::internal)?;
+    let answer = json!({ "id": share.id, "link": format!("/{}/{token}", at(share)), "expires": share.expires });
+    Ok(Json(crate::reach::with_base(answer, &server.store, peer, headers)))
+}
+
+async fn copy_share(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
+    let share = own(&server, &me, id)?;
+    copy(&server, &me, &share, peer, &headers)
 }
 
 const WHOSE_PIXELS: u64 = 40_000_000;
@@ -374,7 +652,11 @@ async fn whose(State(server): State<Arc<Server>>, Signed(me): Signed, body: Byte
     let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
     let found = tokio::task::spawn_blocking(move || -> Result<_, String> {
 
-        let pixels = image::ImageReader::new(std::io::Cursor::new(&body)).with_guessed_format().ok().and_then(|reader| reader.into_dimensions().ok()).map(|(width, height)| u64::from(width) * u64::from(height));
+        let pixels = image::ImageReader::new(std::io::Cursor::new(&body))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok())
+            .map(|(width, height)| u64::from(width) * u64::from(height));
         if pixels.is_none_or(|pixels| pixels > WHOSE_PIXELS) {
             return Err("not a copy of a gallery's picture".to_string());
         }
@@ -388,7 +670,14 @@ async fn whose(State(server): State<Arc<Server>>, Signed(me): Signed, body: Byte
     let (mark, clearly) = found.ok_or_else(nothing)?;
     let share = server
         .store
-        .with(|conn| conn.query_row(&format!("SELECT {COLUMNS} FROM shares WHERE mark = ?1 AND kind = 'proof'"), [mark as i64], row).optional())
+        .with(|conn| {
+            conn.query_row(
+                &format!("SELECT {COLUMNS} FROM shares WHERE mark = ?1 AND kind = 'proof'"),
+                [mark as i64],
+                row,
+            )
+            .optional()
+        })
         .map_err(Fail::internal)?
         .filter(|share| me.admin || share.owner.eq_ignore_ascii_case(&me.name))
         .ok_or_else(nothing)?;
@@ -407,9 +696,12 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/api/v1/s/{token}", get(gallery))
         .route("/api/v1/s/{token}/{n}", get(picture))
         .route("/api/v1/s/{token}/{n}/pick", put(pick))
+        .route("/api/v1/s/{token}/pass", get(invite_gallery).post(unlock_gallery))
+        .route("/api/v1/shares/{id}/password", put(set_pass))
         .route("/api/v1/shares", get(list).post(create))
         .route("/api/v1/shares/{id}/revoke", post(revoke))
         .route("/api/v1/shares/{id}/link", post(relink))
+        .route("/api/v1/shares/{id}/copy", post(copy_share))
         .route("/api/v1/shares/whose", post(whose).layer(axum::extract::DefaultBodyLimit::max(64 << 20)))
 }
 
@@ -440,7 +732,11 @@ pub(crate) mod tests {
         let store = store();
         let (id, token) = add(&store, "Sam", "Wedding", "© Sam", None, &[11], 1).unwrap();
         assert!(find(&store, &token, now()).is_ok());
-        assert_eq!(find(&store, &token, now() + DAY + 1).unwrap_err().0, StatusCode::NOT_FOUND, "a day later it has ended");
+        assert_eq!(
+            find(&store, &token, now() + DAY + 1).unwrap_err().0,
+            StatusCode::NOT_FOUND,
+            "a day later it has ended"
+        );
         store.with(|conn| conn.execute("UPDATE shares SET revoked = ?2 WHERE id = ?1", params![id, now()])).unwrap();
         assert_eq!(photo_at(&store, &token, 0, now()).unwrap_err().0, StatusCode::NOT_FOUND, "revoked");
     }
@@ -453,7 +749,13 @@ pub(crate) mod tests {
         assert_ne!(token, other);
         assert_eq!(token.len(), 64, "32 bytes in hex; #57 asks at least 128 bits");
         assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        let (kept, secret) = store.with(|conn| conn.query_row("SELECT token, secret FROM shares WHERE id = ?1", [id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))).unwrap();
+        let (kept, secret) = store
+            .with(|conn| {
+                conn.query_row("SELECT token, secret FROM shares WHERE id = ?1", [id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+            })
+            .unwrap();
         assert_eq!(kept, auth::digest(&token));
         assert_ne!(secret, token);
         assert!(store.session(&auth::digest(&token)).is_none());
@@ -495,7 +797,8 @@ pub(crate) mod tests {
             }
 
             fn edge(&self) -> u32 {
-                let said: Vec<u32> = self.header("x-proof").unwrap().split(' ').map(|part| part.parse().unwrap()).collect();
+                let said: Vec<u32> =
+                    self.header("x-proof").unwrap().split(' ').map(|part| part.parse().unwrap()).collect();
                 said[1].max(said[2])
             }
         }
@@ -507,6 +810,8 @@ pub(crate) mod tests {
             pub photos: PathBuf,
 
             pub ids: [i64; 3],
+
+            pub timed: i64,
         }
 
         const FOLDER: &str = "Annas Wedding 2026";
@@ -518,7 +823,9 @@ pub(crate) mod tests {
                 let exe = std::env::current_exe().unwrap();
                 let gone = |name: &str| {
                     let pid = name.strip_prefix("share-http").map(|rest| rest.trim_start_matches('-'));
-                    pid.is_some_and(|pid| std::path::Path::new("/proc/self").exists() && !std::path::Path::new("/proc").join(pid).exists())
+                    pid.is_some_and(|pid| {
+                        std::path::Path::new("/proc/self").exists() && !std::path::Path::new("/proc").join(pid).exists()
+                    })
                 };
                 for left in std::fs::read_dir(exe.parent().unwrap()).into_iter().flatten().flatten() {
                     if gone(&left.file_name().to_string_lossy()) {
@@ -534,8 +841,10 @@ pub(crate) mod tests {
 
                 std::env::set_var("XDG_DATA_HOME", &data);
                 std::env::set_var("XDG_CACHE_HOME", data.join("cache"));
-                let picture = image::RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([(x / 12) as u8, (y / 8) as u8, ((x + y) / 20) as u8]));
-                for name in ["DSC_0001.jpg", "DSC_0002.jpg", "DSC_0003.jpg", "IMG_0100.jpg"] {
+                let picture = image::RgbImage::from_fn(3000, 2000, |x, y| {
+                    image::Rgb([(x / 12) as u8, (y / 8) as u8, ((x + y) / 20) as u8])
+                });
+                for name in ["DSC_0001.jpg", "DSC_0002.jpg", "DSC_0003.jpg", "IMG_0100.jpg", "DSC_0009.jpg"] {
                     picture.save(photos.join(FOLDER).join(name)).unwrap();
                 }
                 std::fs::write(photos.join(FOLDER).join("IMG_0100.mov"), clip(2)).unwrap();
@@ -549,7 +858,9 @@ pub(crate) mod tests {
                 let sam = session(&server, "Sam");
                 crate::jobs::scan(&server, false);
                 let libraries: Vec<i64> = server.home.all_libraries().iter().map(|library| library.id).collect();
-                let id = |name: &str| server.home.photos(&libraries).iter().find(|photo| photo.path.ends_with(name)).unwrap().id;
+                let id = |name: &str| {
+                    server.home.photos(&libraries).iter().find(|photo| photo.path.ends_with(name)).unwrap().id
+                };
                 let ids = [id("DSC_0001.jpg"), id("DSC_0002.jpg"), id("DSC_0003.jpg")];
                 let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
                 let address = listener.local_addr().unwrap();
@@ -557,14 +868,18 @@ pub(crate) mod tests {
                 let app = crate::router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
                 std::thread::spawn(move || {
                     let runtime = tokio::runtime::Runtime::new().unwrap();
-                    runtime.block_on(async move { axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), app).await.unwrap() });
+                    runtime.block_on(async move {
+                        axum::serve(tokio::net::TcpListener::from_std(listener).unwrap(), app).await.unwrap()
+                    });
                 });
-                Fixture { server, address, sam, photos, ids }
+                let timed = id("DSC_0009.jpg");
+                Fixture { server, address, sam, photos, ids, timed }
             })
         }
 
         fn clip(seconds: u32) -> Vec<u8> {
-            let boxed = |kind: &[u8], content: &[u8]| [&((content.len() + 8) as u32).to_be_bytes()[..], kind, content].concat();
+            let boxed =
+                |kind: &[u8], content: &[u8]| [&((content.len() + 8) as u32).to_be_bytes()[..], kind, content].concat();
             let mut mvhd = vec![0u8; 100];
             mvhd[4..8].copy_from_slice(&3_800_000_000u32.to_be_bytes());
             mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
@@ -581,7 +896,12 @@ pub(crate) mod tests {
         fn id_of(name: &str) -> i64 {
             let server = &fixture().server;
             let libraries = server.home.all_libraries();
-            libraries.iter().flat_map(|library| server.home.files(library.id)).find(|photo| photo.path.ends_with(name)).unwrap().id
+            libraries
+                .iter()
+                .flat_map(|library| server.home.files(library.id))
+                .find(|photo| photo.path.ends_with(name))
+                .unwrap()
+                .id
         }
 
         pub(crate) fn session(server: &Server, name: &str) -> String {
@@ -650,7 +970,10 @@ pub(crate) mod tests {
             let looker = account("Video Looker", Level::View);
 
             let whole = ask("GET", &path, Some(&looker), "", "");
-            assert_eq!((whole.status, whole.header("content-type"), whole.header("accept-ranges")), (200, Some("video/mp4"), Some("bytes")));
+            assert_eq!(
+                (whole.status, whole.header("content-type"), whole.header("accept-ranges")),
+                (200, Some("video/mp4"), Some("bytes"))
+            );
             assert_eq!(whole.body, file);
 
             let part = ask("GET", &path, Some(&looker), "", "Range: bytes=100-199\r\n");
@@ -662,19 +985,36 @@ pub(crate) mod tests {
             let open = ask("GET", &path, Some(&looker), "", &format!("Range: bytes={}-\r\n", file.len() - 4));
             assert_eq!((open.status, open.body), (206, file[file.len() - 4..].to_vec()));
             let outside = ask("GET", &path, Some(&looker), "", &format!("Range: bytes={}-\r\n", file.len()));
-            assert_eq!((outside.status, outside.header("content-range")), (416, Some(format!("bytes */{}", file.len()).as_str())));
+            assert_eq!(
+                (outside.status, outside.header("content-range")),
+                (416, Some(format!("bytes */{}", file.len()).as_str()))
+            );
 
-            assert_eq!(ask("GET", &format!("/api/v1/photos/{}/video", fixture.ids[0]), Some(&looker), "", "").status, 404, "a photograph is no video");
+            assert_eq!(
+                ask("GET", &format!("/api/v1/photos/{}/video", fixture.ids[0]), Some(&looker), "", "").status,
+                404,
+                "a photograph is no video"
+            );
 
-            let months: Vec<Value> = ask("GET", "/api/v1/timeline", Some(&looker), "", "").json().as_array().unwrap().clone();
+            let months: Vec<Value> =
+                ask("GET", "/api/v1/timeline", Some(&looker), "", "").json().as_array().unwrap().clone();
             let tiles: Vec<Value> = months
                 .iter()
-                .flat_map(|month| ask("GET", &format!("/api/v1/timeline/{}", month["month"].as_str().unwrap()), Some(&looker), "", "").json().as_array().unwrap().clone())
+                .flat_map(|month| {
+                    ask("GET", &format!("/api/v1/timeline/{}", month["month"].as_str().unwrap()), Some(&looker), "", "")
+                        .json()
+                        .as_array()
+                        .unwrap()
+                        .clone()
+                })
                 .collect();
             let tile = |id: i64| tiles.iter().find(|tile| tile["id"] == id);
             let film = tile(clip).expect("the video is listed");
             assert_eq!((film["video"].as_bool(), film["seconds"].as_f64()), (Some(true), Some(7.0)));
-            assert!((film["aspect"].as_f64().unwrap() - 16.0 / 9.0).abs() < 0.01, "its shape, before any picture of it");
+            assert!(
+                (film["aspect"].as_f64().unwrap() - 16.0 / 9.0).abs() < 0.01,
+                "its shape, before any picture of it"
+            );
             assert!(tile(live).is_some_and(|still| still["live"] == true && still.get("video").is_none()));
             assert!(tile(moving).is_none(), "the moving half is the still's, not a tile");
 
@@ -682,19 +1022,36 @@ pub(crate) mod tests {
             assert_eq!(hold.status, 206);
             assert_eq!(hold.body, std::fs::read(fixture.photos.join(FOLDER).join("IMG_0100.mov")).unwrap()[..32]);
             assert_eq!(ask("GET", &format!("/api/v1/photos/{live}/live"), Some(&stranger), "", "").status, 404);
-            assert_eq!(ask("GET", &format!("/api/v1/photos/{}/live", fixture.ids[0]), Some(&looker), "", "").status, 404, "a still that does not move");
+            assert_eq!(
+                ask("GET", &format!("/api/v1/photos/{}/live", fixture.ids[0]), Some(&looker), "", "").status,
+                404,
+                "a still that does not move"
+            );
             assert_eq!(ask("GET", &format!("/api/v1/photos/{moving}/live"), Some(&looker), "", "").status, 404);
 
             let poster = ask("GET", &format!("/api/v1/photos/{clip}/thumb?edge=256"), Some(&looker), "", "");
             assert_eq!((poster.status, poster.header("content-type")), (200, Some("image/jpeg")));
             assert!(poster.body.starts_with(&[0xFF, 0xD8]));
-            assert_eq!(ask("GET", &format!("/api/v1/photos/{clip}"), Some(&looker), "", "").json()["video"]["seconds"], 7.0);
+            assert_eq!(
+                ask("GET", &format!("/api/v1/photos/{clip}"), Some(&looker), "", "").json()["video"]["seconds"],
+                7.0
+            );
 
             let sam = &fixture.sam;
-            assert_eq!(ask("POST", "/api/v1/shares", Some(sam), &json!({ "ids": [clip] }).to_string(), "").status, 400, "a gallery is of photographs");
+            assert_eq!(
+                ask("POST", "/api/v1/shares", Some(sam), &json!({ "ids": [clip] }).to_string(), "").status,
+                400,
+                "a gallery is of photographs"
+            );
             let step = |extra: &str| -> Vec<i64> {
                 let library = numa_io::catalog::library_of(clip);
-                ask("GET", &format!("/api/v1/libraries/{library}/photos?{extra}"), Some(&looker), "", "").json().as_array().unwrap().iter().map(|row| row["id"].as_i64().unwrap()).collect()
+                ask("GET", &format!("/api/v1/libraries/{library}/photos?{extra}"), Some(&looker), "", "")
+                    .json()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["id"].as_i64().unwrap())
+                    .collect()
             };
             assert!(!step("since=0").contains(&clip), "a device that does not ask for videos gets photographs");
             assert!(step("since=0&videos=1").contains(&clip));
@@ -709,16 +1066,35 @@ pub(crate) mod tests {
             let (_, token) = gallery_by(&fixture.sam, json!({ "ids": [clip, fixture.ids[0]] }));
             assert_eq!(get(&format!("/api/v1/s/{token}/0?edge=640")).status, 200);
             assert_eq!(get(&format!("/api/v1/s/{token}/1?edge=640")).status, 404, "the video did not join the gallery");
-            for path in [format!("/api/v1/photos/{clip}/video"), format!("/api/v1/photos/{clip}/live"), format!("/api/v1/photos/{clip}/thumb")] {
-                assert_eq!(crate::reach::verdict(crate::reach::Mode::Links, true, true, true, &path), crate::reach::Verdict::Closed, "{path}");
-                assert_eq!(crate::reach::verdict(crate::reach::Mode::All, true, true, true, &path), crate::reach::Verdict::Allow, "{path}");
+            for path in [
+                format!("/api/v1/photos/{clip}/video"),
+                format!("/api/v1/photos/{clip}/live"),
+                format!("/api/v1/photos/{clip}/thumb"),
+            ] {
+                assert_eq!(
+                    crate::reach::verdict(crate::reach::Mode::Links, true, true, true, &path),
+                    crate::reach::Verdict::Closed,
+                    "{path}"
+                );
+                assert_eq!(
+                    crate::reach::verdict(crate::reach::Mode::All, true, true, true, &path),
+                    crate::reach::Verdict::Allow,
+                    "{path}"
+                );
             }
         }
 
         #[test]
         fn hashes_are_of_the_file_for_whoever_sees_it() {
             let fixture = fixture();
-            let path = fixture.server.home.photos(&fixture.server.home.all_libraries().iter().map(|library| library.id).collect::<Vec<_>>()).into_iter().find(|photo| photo.id == fixture.ids[0]).unwrap().path;
+            let path = fixture
+                .server
+                .home
+                .photos(&fixture.server.home.all_libraries().iter().map(|library| library.id).collect::<Vec<_>>())
+                .into_iter()
+                .find(|photo| photo.id == fixture.ids[0])
+                .unwrap()
+                .path;
             let body = json!({ "ids": [fixture.ids[0]] }).to_string();
             let answer = ask("POST", "/api/v1/photos/hashes", Some(&fixture.sam), &body, "");
             assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
@@ -766,7 +1142,13 @@ pub(crate) mod tests {
             assert_eq!(get(&format!("/api/v1/s/{token}/{outside}")).status, 404);
             assert_eq!(get(&format!("/api/v1/s/{token}/2")).status, 404, "one past the end");
             assert_eq!(ask("PUT", &format!("/api/v1/s/{token}/2/pick"), None, r#"{"picked":true}"#, "").status, 404);
-            for path in [format!("/api/v1/s/{token}/original"), format!("/api/v1/s/{token}/zip"), format!("/api/v1/s/{token}/0/original"), format!("/api/v1/s/{token}/0/jpeg"), format!("/api/v1/s/{token}/0/zip")] {
+            for path in [
+                format!("/api/v1/s/{token}/original"),
+                format!("/api/v1/s/{token}/zip"),
+                format!("/api/v1/s/{token}/0/original"),
+                format!("/api/v1/s/{token}/0/jpeg"),
+                format!("/api/v1/s/{token}/0/zip"),
+            ] {
                 let answer = get(&path);
                 assert!(answer.status >= 400 && answer.status != 500, "{path}: {}", answer.status);
                 assert!(!answer.body.starts_with(&[0xFF, 0xD8]), "{path} sent a picture");
@@ -788,7 +1170,11 @@ pub(crate) mod tests {
             ];
             for path in signed {
                 assert_eq!(ask("GET", &path, Some(&token), "", "").status, 401, "{path}, the link as a bearer");
-                assert_eq!(ask("GET", &path, None, "", &format!("Cookie: {}={token}\r\n", auth::COOKIE)).status, 401, "{path}, the link as a cookie");
+                assert_eq!(
+                    ask("GET", &path, None, "", &format!("Cookie: {}={token}\r\n", auth::COOKIE)).status,
+                    401,
+                    "{path}, the link as a cookie"
+                );
                 assert_eq!(get(&path).status, 401, "{path}, nobody");
             }
         }
@@ -832,7 +1218,12 @@ pub(crate) mod tests {
             assert_eq!(picture.status, 200);
             assert_eq!(picture.header("x-proof").unwrap().split(' ').count(), 4, "seed, width, height, tile: no id");
             assert!(picture.header("content-disposition").is_none(), "no file's name");
-            for text in [String::from_utf8_lossy(&gallery.body).into_owned(), gallery.head, picture.head, String::from_utf8_lossy(&picture.body).into_owned()] {
+            for text in [
+                String::from_utf8_lossy(&gallery.body).into_owned(),
+                gallery.head,
+                picture.head,
+                String::from_utf8_lossy(&picture.body).into_owned(),
+            ] {
                 for name in [FOLDER, "DSC_", "photos/", "Exif"] {
                     assert!(!text.contains(name), "{name}");
                 }
@@ -855,15 +1246,28 @@ pub(crate) mod tests {
             let fixture = fixture();
             let store = &fixture.server.store;
             let (ended, ended_token) = gallery_of_two();
-            store.with(|conn| conn.execute("UPDATE shares SET expires = ?2 WHERE id = ?1", params![ended, now() - 1])).unwrap();
+            store
+                .with(|conn| conn.execute("UPDATE shares SET expires = ?2 WHERE id = ?1", params![ended, now() - 1]))
+                .unwrap();
             let (revoked, revoked_token) = gallery_of_two();
-            assert_eq!(ask("POST", &format!("/api/v1/shares/{revoked}/revoke"), Some(&fixture.sam), "", "").status, 204);
+            assert_eq!(
+                ask("POST", &format!("/api/v1/shares/{revoked}/revoke"), Some(&fixture.sam), "", "").status,
+                204
+            );
             let (relinked, old_token) = gallery_of_two();
             assert_eq!(ask("POST", &format!("/api/v1/shares/{relinked}/link"), Some(&fixture.sam), "", "").status, 200);
             let (kept, kept_token) = gallery_of_two();
-            let kept_digest = store.with(|conn| conn.query_row("SELECT token FROM shares WHERE id = ?1", [kept], |row| row.get::<_, String>(0))).unwrap();
+            let kept_digest = store
+                .with(|conn| {
+                    conn.query_row("SELECT token FROM shares WHERE id = ?1", [kept], |row| row.get::<_, String>(0))
+                })
+                .unwrap();
             let (open, open_token) = gallery_of_two();
-            assert_eq!(get(&format!("/api/v1/s/{open_token}/0?edge=640")).status, 200, "the same gallery, open, {open}");
+            assert_eq!(
+                get(&format!("/api/v1/s/{open_token}/0?edge=640")).status,
+                200,
+                "the same gallery, open, {open}"
+            );
             let tokens = ["0".repeat(64), "nonsense".into(), ended_token, revoked_token, old_token, kept_digest];
             let answers = |token: &str| {
                 [
@@ -873,7 +1277,14 @@ pub(crate) mod tests {
                     ask("PUT", &format!("/api/v1/s/{token}/0/pick"), None, r#"{"picked":true}"#, ""),
                 ]
             };
-            let plain = |answer: &Answer| (answer.status, answer.body.clone(), answer.header("content-type").map(str::to_string), answer.header("x-robots-tag").map(str::to_string));
+            let plain = |answer: &Answer| {
+                (
+                    answer.status,
+                    answer.body.clone(),
+                    answer.header("content-type").map(str::to_string),
+                    answer.header("x-robots-tag").map(str::to_string),
+                )
+            };
             let unknown = plain(&answers(&tokens[0])[0]);
             assert_eq!(unknown.0, 404);
             for token in &tokens {
@@ -894,6 +1305,28 @@ pub(crate) mod tests {
             store.with(|conn| conn.execute("DELETE FROM accounts WHERE name = 'Gone'", [])).unwrap();
             assert_eq!(plain(&get(&format!("/api/v1/s/{gone_token}"))), unknown);
             assert_eq!(plain(&get(&format!("/api/v1/s/{gone_token}/0?edge=640"))), unknown);
+        }
+
+        #[test]
+        fn a_link_says_where_it_starts() {
+            let made = ask(
+                "POST",
+                "/api/v1/shares",
+                Some(&fixture().sam),
+                &json!({ "ids": [fixture().ids[0]] }).to_string(),
+                "",
+            )
+            .json();
+
+            let saved = fixture().server.store.setting("reach:address").filter(|text| !text.is_empty());
+            let base = made["base"].as_str();
+            assert!(base == Some("http://localhost") || base.is_some() && base == saved.as_deref(), "{made}");
+            assert_eq!(made["outside"], false);
+            let ping = get("/api/v1/reach/ping");
+            assert_eq!(ping.header("access-control-allow-origin"), Some("*"));
+            assert_eq!(ping.header("cross-origin-resource-policy"), Some("cross-origin"));
+            let read = ask("GET", "/api/v1/reach/ping", None, "", "Accept: text/html\r\n");
+            assert!(String::from_utf8_lossy(&read.body).contains("inside the house"), "a phone reads a sentence");
         }
 
         #[test]
@@ -936,7 +1369,10 @@ pub(crate) mod tests {
             let refused = ask("POST", "/api/v1/shares", Some(&only_looks), &json!({ "ids": [one] }).to_string(), "");
             assert_eq!(refused.status, 404);
             let nobody = account("Nobody", Level::None);
-            assert_eq!(ask("POST", "/api/v1/shares", Some(&nobody), &json!({ "ids": [one] }).to_string(), "").status, 404);
+            assert_eq!(
+                ask("POST", "/api/v1/shares", Some(&nobody), &json!({ "ids": [one] }).to_string(), "").status,
+                404
+            );
             assert_eq!(ask("POST", "/api/v1/shares", None, &json!({ "ids": [one] }).to_string(), "").status, 401);
         }
 
@@ -953,7 +1389,15 @@ pub(crate) mod tests {
         fn the_owners_list_keeps_the_secrets() {
             let fixture = fixture();
             let (id, _) = gallery_of_two();
-            let (digest, secret) = fixture.server.store.with(|conn| conn.query_row("SELECT token, secret FROM shares WHERE id = ?1", [id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))).unwrap();
+            let (digest, secret) = fixture
+                .server
+                .store
+                .with(|conn| {
+                    conn.query_row("SELECT token, secret FROM shares WHERE id = ?1", [id], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                })
+                .unwrap();
             let list = ask("GET", "/api/v1/shares", Some(&fixture.sam), "", "");
             let text = String::from_utf8_lossy(&list.body);
             assert!(text.contains(&format!("\"id\":{id}")));

@@ -88,7 +88,7 @@ fn clean_days(days: Option<(i64, i64)>) -> Result<(Option<i64>, Option<i64>), St
     }
 }
 
-fn by_library(photo_ids: &[i64]) -> Vec<(i64, Vec<i64>)> {
+pub(super) fn by_library(photo_ids: &[i64]) -> Vec<(i64, Vec<i64>)> {
     let mut found: Vec<(i64, Vec<i64>)> = Vec::new();
     for &id in photo_ids {
         let (library, local) = split_id(id);
@@ -108,22 +108,41 @@ pub(super) fn rows_of(conn: &Connection, photo: i64) -> Result<Vec<String>, Stri
 
 pub(super) fn give_rows(conn: &Connection, chapters: &[String], photo: i64) -> Result<(), String> {
     for chapter in chapters {
-        conn.execute("INSERT OR IGNORE INTO chapter_photos (chapter, photo_id) VALUES (?1, ?2)", params![chapter, photo]).map_err(text)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO chapter_photos (chapter, photo_id) VALUES (?1, ?2)",
+            params![chapter, photo],
+        )
+        .map_err(text)?;
     }
     Ok(())
+}
+
+fn shown(kind: AlbumKind) -> AlbumKind {
+    shown_with(kind, crate::pages::trips_shown())
+}
+
+fn shown_with(kind: AlbumKind, trips: bool) -> AlbumKind {
+    match kind {
+        AlbumKind::Trip if !trips => AlbumKind::Album,
+        kind => kind,
+    }
 }
 
 impl Catalog {
 
     pub fn album_kind(&self, album: &str) -> Result<AlbumKind, String> {
-        let kind: Option<String> =
-            self.home.query_row("SELECT kind FROM album_kinds WHERE album = ?1", [album], |row| row.get(0)).optional().map_err(text)?;
+        let kind: Option<String> = self
+            .home
+            .query_row("SELECT kind FROM album_kinds WHERE album = ?1", [album], |row| row.get(0))
+            .optional()
+            .map_err(text)?;
         Ok(kind.and_then(|kind| AlbumKind::named(&kind)).unwrap_or(AlbumKind::Album))
     }
 
     pub fn album_kinds(&self) -> Result<HashMap<String, AlbumKind>, String> {
         let mut statement = self.home.prepare("SELECT album, kind FROM album_kinds").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(text)?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(text)?;
         let mut kinds = HashMap::new();
         for row in rows {
             let (album, kind) = row.map_err(text)?;
@@ -132,12 +151,24 @@ impl Catalog {
         Ok(kinds)
     }
 
+    pub fn album_kind_shown(&self, album: &str) -> Result<AlbumKind, String> {
+        Ok(shown(self.album_kind(album)?))
+    }
+
+    pub fn album_kinds_shown(&self) -> Result<HashMap<String, AlbumKind>, String> {
+        let mut kinds = self.album_kinds()?;
+        kinds.retain(|_, kind| shown(*kind) != AlbumKind::Album);
+        Ok(kinds)
+    }
+
     pub fn set_album_kind(&self, album: &str, kind: AlbumKind) -> Result<(), String> {
         if kind == AlbumKind::Album {
             self.home.execute("DELETE FROM album_kinds WHERE album = ?1", [album]).map_err(text)?;
             return Ok(());
         }
-        self.home.execute("INSERT OR REPLACE INTO album_kinds (album, kind) VALUES (?1, ?2)", params![album, kind.name()]).map_err(text)?;
+        self.home
+            .execute("INSERT OR REPLACE INTO album_kinds (album, kind) VALUES (?1, ?2)", params![album, kind.name()])
+            .map_err(text)?;
         if kind == AlbumKind::Wedding && self.chapters(album)?.is_empty() {
             for (position, name) in WEDDING.iter().enumerate() {
                 self.insert_chapter(album, name, None, None, position)?;
@@ -147,32 +178,56 @@ impl Catalog {
     }
 
     pub fn chapters(&self, album: &str) -> Result<Vec<AlbumChapter>, String> {
-        let mut statement =
-            self.home.prepare(&format!("SELECT {COLUMNS} FROM album_chapters WHERE album = ?1 ORDER BY position")).map_err(text)?;
+        let mut statement = self
+            .home
+            .prepare(&format!("SELECT {COLUMNS} FROM album_chapters WHERE album = ?1 ORDER BY position"))
+            .map_err(text)?;
         let rows = statement.query_map([album], read).map_err(text)?;
         rows.collect::<Result<_, _>>().map_err(text)
     }
 
     pub fn chapter(&self, key: &str) -> Result<Option<AlbumChapter>, String> {
-        self.home.query_row(&format!("SELECT {COLUMNS} FROM album_chapters WHERE key = ?1"), [key], read).optional().map_err(text)
+        self.home
+            .query_row(&format!("SELECT {COLUMNS} FROM album_chapters WHERE key = ?1"), [key], read)
+            .optional()
+            .map_err(text)
     }
 
-    pub fn add_chapter(&self, album: &str, name: &str, place: Option<ChapterPlace>, days: Option<(i64, i64)>) -> Result<AlbumChapter, String> {
+    pub fn add_chapter(
+        &self,
+        album: &str,
+        name: &str,
+        place: Option<ChapterPlace>,
+        days: Option<(i64, i64)>,
+    ) -> Result<AlbumChapter, String> {
         let name = clean_name(name)?;
         clean_days(days)?;
         let have = self.chapters(album)?;
         let position = match days {
-            Some((first, _)) if have.iter().all(|chapter| chapter.days.is_some()) => {
-                have.iter().position(|chapter| chapter.days.is_some_and(|(there, _)| there > first)).unwrap_or(have.len())
-            }
+            Some((first, _)) if have.iter().all(|chapter| chapter.days.is_some()) => have
+                .iter()
+                .position(|chapter| chapter.days.is_some_and(|(there, _)| there > first))
+                .unwrap_or(have.len()),
             _ => have.len(),
         };
-        self.home.execute("UPDATE album_chapters SET position = position + 1 WHERE album = ?1 AND position >= ?2", params![album, position as i64]).map_err(text)?;
+        self.home
+            .execute(
+                "UPDATE album_chapters SET position = position + 1 WHERE album = ?1 AND position >= ?2",
+                params![album, position as i64],
+            )
+            .map_err(text)?;
         let key = self.insert_chapter(album, &name, place, days, position)?;
         self.chapter(&key)?.ok_or_else(|| "The chapter was not kept.".to_string())
     }
 
-    fn insert_chapter(&self, album: &str, name: &str, place: Option<ChapterPlace>, days: Option<(i64, i64)>, position: usize) -> Result<String, String> {
+    fn insert_chapter(
+        &self,
+        album: &str,
+        name: &str,
+        place: Option<ChapterPlace>,
+        days: Option<(i64, i64)>,
+        position: usize,
+    ) -> Result<String, String> {
         let key = self.new_chapter_key()?;
         let (first, last) = clean_days(days)?;
         let (town, latitude, longitude) = match place {
@@ -193,7 +248,10 @@ impl Catalog {
         let mut nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(text)?.as_nanos();
         loop {
             let key = format!("{nanos:x}");
-            let taken: bool = self.home.query_row("SELECT EXISTS (SELECT 1 FROM album_chapters WHERE key = ?1)", [&key], |row| row.get(0)).map_err(text)?;
+            let taken: bool = self
+                .home
+                .query_row("SELECT EXISTS (SELECT 1 FROM album_chapters WHERE key = ?1)", [&key], |row| row.get(0))
+                .map_err(text)?;
             if !taken {
                 return Ok(key);
             }
@@ -219,14 +277,22 @@ impl Catalog {
             None => (None, None, None),
         };
         self.home
-            .execute("UPDATE album_chapters SET place = ?1, latitude = ?2, longitude = ?3 WHERE key = ?4", params![town, latitude, longitude, key])
+            .execute(
+                "UPDATE album_chapters SET place = ?1, latitude = ?2, longitude = ?3 WHERE key = ?4",
+                params![town, latitude, longitude, key],
+            )
             .map_err(text)?;
         Ok(())
     }
 
     pub fn set_chapter_days(&self, key: &str, days: Option<(i64, i64)>) -> Result<(), String> {
         let (first, last) = clean_days(days)?;
-        self.home.execute("UPDATE album_chapters SET first_day = ?1, last_day = ?2 WHERE key = ?3", params![first, last, key]).map_err(text)?;
+        self.home
+            .execute(
+                "UPDATE album_chapters SET first_day = ?1, last_day = ?2 WHERE key = ?3",
+                params![first, last, key],
+            )
+            .map_err(text)?;
         self.home.execute("DELETE FROM chapter_times WHERE chapter = ?1", [key]).map_err(text)?;
         Ok(())
     }
@@ -237,11 +303,21 @@ impl Catalog {
             return Err("A chapter cannot end before it starts.".into());
         }
         self.set_chapter_days(key, Some((crate::chapters::day_of(starts), crate::chapters::day_of(ends))))?;
-        self.home.execute("INSERT OR REPLACE INTO chapter_times (chapter, starts, ends) VALUES (?1, ?2, ?3)", params![key, starts, ends]).map_err(text)?;
+        self.home
+            .execute(
+                "INSERT OR REPLACE INTO chapter_times (chapter, starts, ends) VALUES (?1, ?2, ?3)",
+                params![key, starts, ends],
+            )
+            .map_err(text)?;
         Ok(())
     }
 
-    pub fn set_chapter_span(&self, key: &str, days: Option<(i64, i64)>, times: Option<(i64, i64)>) -> Result<(), String> {
+    pub fn set_chapter_span(
+        &self,
+        key: &str,
+        days: Option<(i64, i64)>,
+        times: Option<(i64, i64)>,
+    ) -> Result<(), String> {
         match times {
             Some(_) => self.set_chapter_times(key, times),
             None => self.set_chapter_days(key, days),
@@ -250,12 +326,14 @@ impl Catalog {
 
     fn number(&self, keys: &[String]) -> Result<(), String> {
         for (position, key) in keys.iter().enumerate() {
-            self.home.execute("UPDATE album_chapters SET position = ?1 WHERE key = ?2", params![position as i64, key]).map_err(text)?;
+            self.home
+                .execute("UPDATE album_chapters SET position = ?1 WHERE key = ?2", params![position as i64, key])
+                .map_err(text)?;
         }
         Ok(())
     }
 
-    fn keys_of(&self, album: &str) -> Result<Vec<String>, String> {
+    pub(super) fn keys_of(&self, album: &str) -> Result<Vec<String>, String> {
         Ok(self.chapters(album)?.into_iter().map(|chapter| chapter.key).collect())
     }
 
@@ -272,7 +350,10 @@ impl Catalog {
         if name.is_empty() || key.is_empty() {
             return Err("An album needs a name.".into());
         }
-        let added = self.home.execute("INSERT OR IGNORE INTO albums (key, name) VALUES (?1, ?2)", params![key, name]).map_err(text)?;
+        let added = self
+            .home
+            .execute("INSERT OR IGNORE INTO albums (key, name) VALUES (?1, ?2)", params![key, name])
+            .map_err(text)?;
         Ok(added == 1)
     }
 
@@ -302,7 +383,10 @@ impl Catalog {
     pub fn put_album_kind(&self, album: &str, kind: AlbumKind) -> Result<(), String> {
         match kind {
             AlbumKind::Album => self.home.execute("DELETE FROM album_kinds WHERE album = ?1", [album]),
-            kind => self.home.execute("INSERT OR REPLACE INTO album_kinds (album, kind) VALUES (?1, ?2)", params![album, kind.name()]),
+            kind => self.home.execute(
+                "INSERT OR REPLACE INTO album_kinds (album, kind) VALUES (?1, ?2)",
+                params![album, kind.name()],
+            ),
         }
         .map_err(text)?;
         Ok(())
@@ -317,27 +401,35 @@ impl Catalog {
 
     pub fn rekey_chapter(&self, old: &str, new: &str) -> Result<(), String> {
         self.home.execute("UPDATE album_chapters SET key = ?2 WHERE key = ?1", params![old, new]).map_err(text)?;
-        self.home.execute("UPDATE OR REPLACE chapter_times SET chapter = ?2 WHERE chapter = ?1", params![old, new]).map_err(text)?;
+        self.home
+            .execute("UPDATE OR REPLACE chapter_times SET chapter = ?2 WHERE chapter = ?1", params![old, new])
+            .map_err(text)?;
         self.rekey_days(old, new)?;
         for library in self.libraries()? {
             let Ok(open) = self.library(library.id) else { continue };
             if open.offline {
                 continue;
             }
-            open.conn.execute("UPDATE OR IGNORE chapter_photos SET chapter = ?2 WHERE chapter = ?1", params![old, new]).map_err(text)?;
+            open.conn
+                .execute("UPDATE OR IGNORE chapter_photos SET chapter = ?2 WHERE chapter = ?1", params![old, new])
+                .map_err(text)?;
         }
         Ok(())
     }
 
     pub fn albums_at_home(&self) -> Result<Vec<(String, String, Option<String>, Option<String>)>, String> {
         let mut statement = self.home.prepare("SELECT album, id, agreed, digest FROM album_at_home").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).map_err(text)?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).map_err(text)?;
         rows.collect::<Result<_, _>>().map_err(text)
     }
 
     pub fn pair_album(&self, album: &str, id: &str, agreed: Option<&str>, digest: Option<&str>) -> Result<(), String> {
         self.home
-            .execute("INSERT OR REPLACE INTO album_at_home (album, id, agreed, digest) VALUES (?1, ?2, ?3, ?4)", params![album, id, agreed, digest])
+            .execute(
+                "INSERT OR REPLACE INTO album_at_home (album, id, agreed, digest) VALUES (?1, ?2, ?3, ?4)",
+                params![album, id, agreed, digest],
+            )
             .map_err(text)?;
         Ok(())
     }
@@ -366,7 +458,8 @@ impl Catalog {
                 continue;
             }
             for key in &keys {
-                let mut statement = open.conn.prepare_cached("SELECT photo_id FROM chapter_photos WHERE chapter = ?1").map_err(text)?;
+                let mut statement =
+                    open.conn.prepare_cached("SELECT photo_id FROM chapter_photos WHERE chapter = ?1").map_err(text)?;
                 let rows = statement.query_map([key], |row| row.get::<_, i64>(0)).map_err(text)?;
                 for local in rows {
                     found.insert(global_id(library.id, local.map_err(text)?), key.clone());
@@ -406,10 +499,15 @@ impl Catalog {
             let tx = open.conn.unchecked_transaction().map_err(text)?;
             for row in rows {
                 for other in &others {
-                    tx.execute("DELETE FROM chapter_photos WHERE chapter = ?1 AND photo_id = ?2", params![other, row]).map_err(text)?;
+                    tx.execute("DELETE FROM chapter_photos WHERE chapter = ?1 AND photo_id = ?2", params![other, row])
+                        .map_err(text)?;
                 }
                 if let Some(chapter) = chapter {
-                    tx.execute("INSERT OR IGNORE INTO chapter_photos (chapter, photo_id) VALUES (?1, ?2)", params![chapter, row]).map_err(text)?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO chapter_photos (chapter, photo_id) VALUES (?1, ?2)",
+                        params![chapter, row],
+                    )
+                    .map_err(text)?;
                 }
             }
             tx.commit().map_err(text)?;
@@ -424,7 +522,9 @@ impl Catalog {
             open.connected()?;
             for row in rows {
                 for key in &keys {
-                    open.conn.execute("DELETE FROM chapter_photos WHERE chapter = ?1 AND photo_id = ?2", params![key, row]).map_err(text)?;
+                    open.conn
+                        .execute("DELETE FROM chapter_photos WHERE chapter = ?1 AND photo_id = ?2", params![key, row])
+                        .map_err(text)?;
                 }
             }
         }
@@ -465,7 +565,9 @@ impl Catalog {
                     .map_err(text)?;
             }
         }
-        self.home.execute("UPDATE album_chapters SET album = ?1 WHERE album = ?2", params![keep, other]).map_err(text)?;
+        self.home
+            .execute("UPDATE album_chapters SET album = ?1 WHERE album = ?2", params![keep, other])
+            .map_err(text)?;
         self.home.execute("DELETE FROM album_kinds WHERE album = ?1", [other]).map_err(text)?;
         self.number(&[kept, moved].concat())
     }
@@ -529,7 +631,14 @@ mod tests {
         catalog.remove_chapter(&first.key).unwrap();
         let rest = catalog.chapters(&album).unwrap();
         assert_eq!(rest.iter().map(|chapter| chapter.name.as_str()).collect::<Vec<_>>(), ["Kyoto", "Home"]);
-        let positions: Vec<i64> = catalog.home.prepare("SELECT position FROM album_chapters ORDER BY position").unwrap().query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        let positions: Vec<i64> = catalog
+            .home
+            .prepare("SELECT position FROM album_chapters ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
         assert_eq!(positions, [0, 1], "no gap after a chapter goes");
 
         drop(catalog);
@@ -564,7 +673,8 @@ mod tests {
         let planned = catalog.create_album("Planned").unwrap();
         let full = catalog.create_album("Full").unwrap();
         catalog.add_chapter(&planned, "Morning", None, None).unwrap();
-        let ids = [id_of(&catalog, &holiday, "A.JPG"), id_of(&catalog, &holiday, "B.JPG"), id_of(&catalog, &summer, "C.JPG")];
+        let ids =
+            [id_of(&catalog, &holiday, "A.JPG"), id_of(&catalog, &holiday, "B.JPG"), id_of(&catalog, &summer, "C.JPG")];
         catalog.set_in_album(&full, &ids, true).unwrap();
         catalog.add_chapter(&full, "Beach", None, None).unwrap();
         let sizes = catalog.album_sizes().unwrap();
@@ -604,7 +714,8 @@ mod tests {
         assert_eq!(names(&catalog, &wedding), WEDDING);
         catalog.set_album_kind(&wedding, AlbumKind::Wedding).unwrap();
         assert_eq!(catalog.chapters(&wedding).unwrap().len(), 6, "not twice");
-        let keys: std::collections::HashSet<String> = catalog.chapters(&wedding).unwrap().into_iter().map(|chapter| chapter.key).collect();
+        let keys: std::collections::HashSet<String> =
+            catalog.chapters(&wedding).unwrap().into_iter().map(|chapter| chapter.key).collect();
         assert_eq!(keys.len(), 6, "six keys, made in one breath");
 
         catalog.set_album_kind(&planned, AlbumKind::Wedding).unwrap();
@@ -627,12 +738,19 @@ mod tests {
         let c = id_of(&catalog, &summer, "C.JPG");
         let album = catalog.create_album("Holiday").unwrap();
         let other = catalog.create_album("Summer").unwrap();
-        let (kyoto, tokyo) = (catalog.add_chapter(&album, "Kyoto", None, None).unwrap(), catalog.add_chapter(&album, "Tokyo", None, None).unwrap());
+        let (kyoto, tokyo) = (
+            catalog.add_chapter(&album, "Kyoto", None, None).unwrap(),
+            catalog.add_chapter(&album, "Tokyo", None, None).unwrap(),
+        );
         let elsewhere = catalog.add_chapter(&other, "Elsewhere", None, None).unwrap();
         assert!(catalog.put_in_chapter(&album, Some(&elsewhere.key), &[a]).is_err(), "a chapter of another album");
 
         catalog.put_in_chapter(&album, Some(&kyoto.key), &[a, b, c]).unwrap();
-        assert_eq!((in_album(&catalog, &holiday, &album), in_album(&catalog, &summer, &album)), (2, 1), "in the album too, over two libraries");
+        assert_eq!(
+            (in_album(&catalog, &holiday, &album), in_album(&catalog, &summer, &album)),
+            (2, 1),
+            "in the album too, over two libraries"
+        );
         catalog.put_in_chapter(&other, Some(&elsewhere.key), &[a]).unwrap();
         catalog.put_in_chapter(&album, Some(&tokyo.key), &[b, c]).unwrap();
 
@@ -647,7 +765,11 @@ mod tests {
 
         catalog.put_in_chapter(&album, None, &[b, c]).unwrap();
         assert_eq!(catalog.chapter_of(&album).unwrap(), HashMap::from([(a, kyoto.key.clone())]));
-        assert_eq!(in_album(&catalog, &holiday, &album) + in_album(&catalog, &summer, &album), 3, "they stay in the album");
+        assert_eq!(
+            in_album(&catalog, &holiday, &album) + in_album(&catalog, &summer, &album),
+            3,
+            "they stay in the album"
+        );
 
         catalog.remove_chapter(&kyoto.key).unwrap();
         assert!(catalog.chapter_of(&album).unwrap().is_empty());
@@ -716,11 +838,15 @@ mod tests {
     #[test]
     fn merging_two_albums_keeps_both_albums_chapters_and_the_first_ones_first() {
         let (catalog, holiday, summer, dir) = two_libraries("merge");
-        let (a, b, c) = (id_of(&catalog, &holiday, "A.JPG"), id_of(&catalog, &holiday, "B.JPG"), id_of(&catalog, &summer, "C.JPG"));
+        let (a, b, c) =
+            (id_of(&catalog, &holiday, "A.JPG"), id_of(&catalog, &holiday, "B.JPG"), id_of(&catalog, &summer, "C.JPG"));
         let keep = catalog.create_album("Holiday").unwrap();
         let other = catalog.create_album("Holiday at Home").unwrap();
         catalog.set_album_kind(&other, AlbumKind::Trip).unwrap();
-        let (one, two) = (catalog.add_chapter(&keep, "Arrival", None, None).unwrap(), catalog.add_chapter(&keep, "Kyoto", None, None).unwrap());
+        let (one, two) = (
+            catalog.add_chapter(&keep, "Arrival", None, None).unwrap(),
+            catalog.add_chapter(&keep, "Kyoto", None, None).unwrap(),
+        );
         let three = catalog.add_chapter(&other, "Osaka", None, None).unwrap();
         let four = catalog.add_chapter(&other, "Nara", None, None).unwrap();
         catalog.put_in_chapter(&keep, Some(&one.key), &[a]).unwrap();
@@ -732,8 +858,18 @@ mod tests {
         assert_eq!(names(&catalog, &keep), ["Arrival", "Kyoto", "Osaka", "Nara"]);
         assert!(catalog.chapters(&other).unwrap().is_empty());
         assert!(catalog.album_kinds().unwrap().is_empty(), "the other's kind goes");
-        assert_eq!(catalog.chapter_of(&keep).unwrap(), HashMap::from([(a, one.key.clone()), (b, three.key.clone()), (c, three.key.clone())]));
+        assert_eq!(
+            catalog.chapter_of(&keep).unwrap(),
+            HashMap::from([(a, one.key.clone()), (b, three.key.clone()), (c, three.key.clone())])
+        );
         let _ = (two, four);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_trip_is_an_album_while_trips_are_off() {
+        assert_eq!(shown_with(AlbumKind::Trip, false), AlbumKind::Album);
+        assert_eq!(shown_with(AlbumKind::Trip, true), AlbumKind::Trip);
+        assert_eq!(shown_with(AlbumKind::Wedding, false), AlbumKind::Wedding);
     }
 }

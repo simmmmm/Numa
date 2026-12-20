@@ -77,18 +77,11 @@ mod imp {
                         tile.2,
                     )
                 }
-                _ => (
-                    gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
-                    texture.width() as f64,
-                ),
+                _ => (gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32), texture.width() as f64),
             };
 
             let magnifying = target.width() as f64 > covered * 1.01;
-            let filter = if magnifying {
-                gtk::gsk::ScalingFilter::Nearest
-            } else {
-                gtk::gsk::ScalingFilter::Linear
-            };
+            let filter = if magnifying { gtk::gsk::ScalingFilter::Nearest } else { gtk::gsk::ScalingFilter::Linear };
 
             snapshot.append_scaled_texture(texture, filter, &target);
         }
@@ -112,11 +105,7 @@ impl PixelPaintable {
         paintable
     }
 
-    pub fn with_placement(
-        texture: gdk::Texture,
-        placement: Placement,
-        base: Option<gdk::Texture>,
-    ) -> Self {
+    pub fn with_placement(texture: gdk::Texture, placement: Placement, base: Option<gdk::Texture>) -> Self {
         let paintable = Self::default();
         paintable.imp().placement.set(Some(placement));
         *paintable.imp().base.borrow_mut() = base;

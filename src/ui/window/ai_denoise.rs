@@ -35,11 +35,15 @@ impl Pass {
 
     fn about(self) -> &'static str {
         match self {
-            Pass::Denoise => "A neural network (SCUNet) over the whole photograph at full size. \
-                              The first time takes minutes; after that it is kept.",
-            Pass::Sharpen => "Undoes the smear of a hand that moved (Restormer), over the whole \
+            Pass::Denoise => {
+                "A neural network (SCUNet) over the whole photograph at full size. \
+                              The first time takes minutes; after that it is kept."
+            }
+            Pass::Sharpen => {
+                "Undoes the smear of a hand that moved (Restormer), over the whole \
                               photograph at full size. Not for a lens that missed focus. \
-                              The first time takes minutes; after that it is kept.",
+                              The first time takes minutes; after that it is kept."
+            }
         }
     }
 
@@ -66,8 +70,8 @@ impl Pass {
 
     fn missing(self) -> &'static str {
         match self {
-            Pass::Denoise => "AI denoise needs the SCUNet model — download it in Preferences",
-            Pass::Sharpen => "AI sharpen needs the Restormer model — download it in Preferences",
+            Pass::Denoise => "AI denoise needs the SCUNet model.",
+            Pass::Sharpen => "AI sharpen needs the Restormer model.",
         }
     }
 
@@ -95,6 +99,8 @@ struct PassRow {
     spinner: gtk::Spinner,
     word: gtk::Label,
     note: gtk::Label,
+
+    get: gtk::Button,
 }
 
 fn row_of(pass: Pass) -> Option<PassRow> {
@@ -139,6 +145,7 @@ fn say_under(pass: Pass, text: Option<&str>) {
         row.note.add_css_class("problem");
         row.note.set_label(text.unwrap_or_default());
         row.note.set_visible(text.is_some());
+        row.get.set_visible(text.is_some() && !pass.installed());
     }
 }
 
@@ -154,6 +161,7 @@ fn say_power(pass: Pass) {
 fn about_button(pass: Pass) -> gtk::MenuButton {
     let text = gtk::Label::new(Some(numa::core::panel::PASS_ABOUT));
     text.set_wrap(true);
+    text.add_css_class("body");
     text.set_max_width_chars(28);
     text.set_xalign(0.0);
     text.set_margin_top(8);
@@ -204,16 +212,18 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
 
         let switch = gtk::Switch::new();
         let button = gtk::Button::with_label(pass.verb());
-        button.add_css_class("panel-action");
         button.add_css_class("pass-command");
         button.set_size_request(88, -1);
         button.set_valign(gtk::Align::Center);
         button.update_property(&[gtk::accessible::Property::Label(pass.name())]);
         button.connect_clicked(glib::clone!(
-            #[weak] switch,
+            #[weak]
+            switch,
             move |_| {
 
-                let running = STOP.with_borrow(|stop| stop.as_ref().filter(|(running, _)| *running == pass).map(|(_, cancel)| cancel.clone()));
+                let running = STOP.with_borrow(|stop| {
+                    stop.as_ref().filter(|(running, _)| *running == pass).map(|(_, cancel)| cancel.clone())
+                });
                 if let Some(cancel) = running {
                     cancel.stop();
                     show_rows(Some(pass), true);
@@ -222,7 +232,9 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
                 switch.set_active(!switch.is_active())
             }
         ));
-        switch.connect_active_notify(move |_| show_rows(STOP.with_borrow(|stop| stop.as_ref().map(|(pass, _)| *pass)), false));
+        switch.connect_active_notify(move |_| {
+            show_rows(STOP.with_borrow(|stop| stop.as_ref().map(|(pass, _)| *pass)), false)
+        });
         header.set_tooltip_text(Some(pass.about()));
         header.append(&title);
         header.append(&about);
@@ -232,11 +244,17 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
         let note = gtk::Label::new(None);
         note.set_xalign(0.0);
         note.set_wrap(true);
+        note.add_css_class("body");
         note.add_css_class("note");
         note.add_css_class("problem");
         note.set_visible(false);
         column.append(&note);
-        ROWS.with_borrow_mut(|rows| rows[pass.index()] = Some(PassRow { command: button.clone(), spinner, word, note }));
+        let get = super::downloads::get_models_button(state);
+        get.set_visible(false);
+        column.append(&get);
+        ROWS.with_borrow_mut(|rows| {
+            rows[pass.index()] = Some(PassRow { command: button.clone(), spinner, word, note, get })
+        });
 
         let amount = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
         amount.set_value(100.0);
@@ -247,11 +265,13 @@ pub(super) fn build(state: &App, pass: Pass) -> gtk::Box {
         column.append(&row);
 
         switch.connect_active_notify(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |switch| switched(&state, pass, switch.is_active())
         ));
         amount.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| commit(&state, pass)
         ));
         CONTROLS.with_borrow_mut(|controls| controls[pass.index()] = Some((switch, amount)));
@@ -282,10 +302,10 @@ fn start_what_is_owed(state: &App) {
         let open = state.open.borrow();
         let Some(photo) = open.as_ref() else { return };
         let Some(path) = photo_path(photo) else { return };
-        [Pass::Sharpen, Pass::Denoise].into_iter().find(|pass| {
-            pass.amount(&photo.document) > 0.0 && pass.installed() && !pass.kept(&path, &photo.document)
-        })
-        .map(|pass| (pass, path, photo.document.ai_denoise > 0.0))
+        [Pass::Sharpen, Pass::Denoise]
+            .into_iter()
+            .find(|pass| pass.amount(&photo.document) > 0.0 && pass.installed() && !pass.kept(&path, &photo.document))
+            .map(|pass| (pass, path, photo.document.ai_denoise > 0.0))
     };
     if let Some((pass, path, on_denoised)) = owed {
         run(state, path, pass, on_denoised);
@@ -394,7 +414,11 @@ fn run(state: &App, path: PathBuf, pass: Pass, on_denoised: bool) {
             if let (true, Some(word)) = (total > 0 && done > 0, &word) {
                 let left = started.elapsed().as_secs_f64() / done as f64 * (total - done) as f64;
                 word.set_label(&format!("{} %", done * 100 / total));
-                word.set_tooltip_text(Some(&format!("{} — about {} min left", pass.name(), (left / 60.0).ceil().max(1.0))));
+                word.set_tooltip_text(Some(&format!(
+                    "{} — about {} min left",
+                    pass.name(),
+                    (left / 60.0).ceil().max(1.0)
+                )));
             }
             glib::ControlFlow::Continue
         })

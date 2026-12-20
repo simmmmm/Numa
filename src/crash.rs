@@ -37,7 +37,12 @@ pub fn install() {
         default(info);
 
         let nested = info.payload_as_str().filter(|message| message.starts_with("panic in a "));
-        let file = std::fs::OpenOptions::new().create(true).write(true).append(nested.is_some()).truncate(nested.is_none()).open(&panic_path);
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(nested.is_some())
+            .truncate(nested.is_none())
+            .open(&panic_path);
         if let Ok(mut file) = file {
             use std::io::Write;
             let _ = match nested {
@@ -98,7 +103,8 @@ fn take(dir: &Path) -> Option<Left> {
         None => hang.into_iter().collect(),
     };
     let hung = parts.len() == 1 && parts[0].contains("\nStopped responding");
-    (!parts.is_empty()).then(|| Left { text: parts.iter().map(|part| part.trim_end()).collect::<Vec<_>>().join("\n\n"), hung })
+    (!parts.is_empty())
+        .then(|| Left { text: parts.iter().map(|part| part.trim_end()).collect::<Vec<_>>().join("\n\n"), hung })
 }
 
 extern "C" fn on_fatal(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
@@ -107,7 +113,11 @@ extern "C" fn on_fatal(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
 
     unsafe {
         if !ENDED.load(Ordering::SeqCst) {
-            let file = libc::open(mark.path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND | libc::O_CLOEXEC, 0o644);
+            let file = libc::open(
+                mark.path.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND | libc::O_CLOEXEC,
+                0o644,
+            );
             if file >= 0 {
                 if !HEADER_WRITTEN.swap(true, Ordering::SeqCst) {
                     libc::write(file, mark.header.as_ptr().cast(), mark.header.len());
@@ -160,7 +170,7 @@ pub(crate) fn header() -> String {
         "built from source"
     };
     let mut lines = vec![
-        format!("Numa {} ({how})", env!("CARGO_PKG_VERSION")),
+        format!("Numa {} ({how})", crate::version()),
         format!(
             "GTK {}.{}.{}, libadwaita {}.{}.{}",
             gtk::major_version(),
@@ -212,7 +222,9 @@ pub(crate) fn unhashed(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(at) = rest.find('[') {
-        let hash = rest.get(at + 1..at + 18).is_some_and(|hash| hash.ends_with(']') && hash[..16].bytes().all(|b| b.is_ascii_hexdigit()));
+        let hash = rest
+            .get(at + 1..at + 18)
+            .is_some_and(|hash| hash.ends_with(']') && hash[..16].bytes().all(|b| b.is_ascii_hexdigit()));
         let skip = if hash { 18 } else { 1 };
         out.push_str(&rest[..if hash { at } else { at + 1 }]);
         rest = &rest[at + skip..];
@@ -228,10 +240,7 @@ pub(crate) fn tilde(text: &str) -> String {
 }
 
 fn scrub(message: &str) -> String {
-    let ours = [
-        (numa::core::paths::data_dir(), "<numa data>"),
-        (numa::core::paths::cache_dir(), "<numa cache>"),
-    ];
+    let ours = [(numa::core::paths::data_dir(), "<numa data>"), (numa::core::paths::cache_dir(), "<numa cache>")];
     let mut text = message.to_string();
     for (dir, name) in &ours {
         text = text.replace(dir.to_string_lossy().as_ref(), name);

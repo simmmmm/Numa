@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use crate::curve::Curve;
-use crate::mask::Mask;
 use crate::beautify::{Beautify, Portrait as Beautify_Portrait};
+use crate::curve::Curve;
 use crate::grading::Grading;
-use crate::retouch::Retouch;
-use crate::space::ColourSpace;
+use crate::mask::Mask;
 use crate::mixer::Mixer;
 use crate::point::PointColours;
+use crate::retouch::Retouch;
+use crate::space::ColourSpace;
 
 use crate::color::WhiteBalance;
 
@@ -139,14 +139,7 @@ pub struct Tone {
 
 impl Default for Tone {
     fn default() -> Self {
-        Self {
-            exposure: 0.0,
-            contrast: 0.0,
-            highlights: 0.0,
-            shadows: 0.0,
-            whites: 0.0,
-            blacks: 0.0,
-        }
+        Self { exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, whites: 0.0, blacks: 0.0 }
     }
 }
 
@@ -165,13 +158,7 @@ pub struct Presence {
 
 impl Default for Presence {
     fn default() -> Self {
-        Self {
-            vibrance: 0.0,
-            saturation: 0.0,
-            hdr: 0.0,
-            clarity: 0.0,
-            texture: 0.0,
-        }
+        Self { vibrance: 0.0, saturation: 0.0, hdr: 0.0, clarity: 0.0, texture: 0.0 }
     }
 }
 
@@ -293,10 +280,7 @@ pub struct Optics {
 
 impl Default for Optics {
     fn default() -> Self {
-        Self {
-            lens_distortion: 0.0,
-            lens_vignetting: 0.0,
-        }
+        Self { lens_distortion: 0.0, lens_vignetting: 0.0 }
     }
 }
 
@@ -312,10 +296,7 @@ pub struct Balance {
 
 impl Default for Balance {
     fn default() -> Self {
-        Self {
-            temperature: 0.0,
-            tint: 0.0,
-        }
+        Self { temperature: 0.0, tint: 0.0 }
     }
 }
 
@@ -338,7 +319,10 @@ impl Basic {
     }
 
     pub fn local() -> Self {
-        Self::with(|b| { b.detail.sharpen = 0.0; b.detail.denoise_colour = 0.0 })
+        Self::with(|b| {
+            b.detail.sharpen = 0.0;
+            b.detail.denoise_colour = 0.0
+        })
     }
 
     pub fn is_local_identity(&self) -> bool {
@@ -392,7 +376,10 @@ pub enum Operation {
     },
     Curve(Curve),
 
-    ChannelCurve { channel: u8, curve: Curve },
+    ChannelCurve {
+        channel: u8,
+        curve: Curve,
+    },
     Mixer(Mixer),
 
     PointColours(PointColours),
@@ -468,8 +455,7 @@ impl Document {
     fn write_crop(&mut self, rect: [f32; 4], angle: f32, perspective: Perspective) {
         self.operations.retain(|operation| !matches!(operation, Operation::Crop { .. }));
 
-        let whole =
-            rect == [0.0, 0.0, 1.0, 1.0] && angle == 0.0 && perspective.is_identity();
+        let whole = rect == [0.0, 0.0, 1.0, 1.0] && angle == 0.0 && perspective.is_identity();
         if !whole {
             self.operations.push(Operation::Crop {
                 x: rect[0],
@@ -712,27 +698,13 @@ pub struct EditParts {
 impl Default for EditParts {
 
     fn default() -> Self {
-        Self {
-            white_balance: true,
-            tone: true,
-            colour: true,
-            curve: true,
-            detail: true,
-            geometry: false,
-        }
+        Self { white_balance: true, tone: true, colour: true, curve: true, detail: true, geometry: false }
     }
 }
 
 impl EditParts {
     pub fn nothing() -> Self {
-        Self {
-            white_balance: false,
-            tone: false,
-            colour: false,
-            curve: false,
-            detail: false,
-            geometry: false,
-        }
+        Self { white_balance: false, tone: false, colour: false, curve: false, detail: false, geometry: false }
     }
 
     pub fn any(&self) -> bool {
@@ -855,17 +827,28 @@ mod tests {
 
         const STAYS: [&str; 4] = ["lens_distortion", "lens_vignetting", "temperature", "tint"];
         let defaults = serde_json::to_value(Basic::default()).unwrap();
-        let every: serde_json::Map<String, serde_json::Value> =
-            defaults.as_object().unwrap().keys().enumerate().map(|(n, key)| (key.clone(), (n as f64 * 1.5 + 3.0).into())).collect();
+        let every: serde_json::Map<String, serde_json::Value> = defaults
+            .as_object()
+            .unwrap()
+            .keys()
+            .enumerate()
+            .map(|(n, key)| (key.clone(), (n as f64 * 1.5 + 3.0).into()))
+            .collect();
         let mut source = Document::new("s.RAF".into());
         source.set_basic(serde_json::from_value(serde_json::Value::Object(every.clone())).unwrap());
         let mut target = Document::new("t.RAF".into());
-        let all = EditParts { white_balance: true, tone: true, colour: true, curve: true, detail: true, geometry: true };
+        let all =
+            EditParts { white_balance: true, tone: true, colour: true, curve: true, detail: true, geometry: true };
         target.copy_from(&source, all);
         let copied = serde_json::to_value(target.basic()).unwrap();
         for (key, value) in &every {
             let stays = STAYS.contains(&key.as_str());
-            assert_eq!(copied[key] == *value, !stays, "{key}: {}", if stays { "named as staying, but copied" } else { "no part copies it" });
+            assert_eq!(
+                copied[key] == *value,
+                !stays,
+                "{key}: {}",
+                if stays { "named as staying, but copied" } else { "no part copies it" }
+            );
         }
     }
 
@@ -878,7 +861,11 @@ mod tests {
             document.crop().unwrap()
         };
         assert_eq!(read([0.1, 0.2, 0.5, 0.3], 3.0), ([0.1, 0.2, 0.5, 0.3], 3.0));
-        assert_eq!(read([-0.1, 0.0, 1.3, 0.2], 45.0), ([-0.1, 0.0, 1.3, 0.2], 45.0), "a thin crop at 45° keeps its long side");
+        assert_eq!(
+            read([-0.1, 0.0, 1.3, 0.2], 45.0),
+            ([-0.1, 0.0, 1.3, 0.2], 45.0),
+            "a thin crop at 45° keeps its long side"
+        );
         let ([x, y, width, height], angle) = read([f32::NAN, 1e30, 1000.0, f32::INFINITY], f32::NAN);
         assert!([x, y, width, height, angle].iter().all(|v| v.is_finite()));
         assert!(width <= 2.0 && height <= 2.0 && (-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&y));
@@ -1001,7 +988,12 @@ mod tests {
         document.white_balance = Some(WhiteBalance { temperature: 7200.0, tint: 4.0 });
         document.film_simulation = Some("astia".into());
         document.ai_denoise = 80.0;
-        document.set_basic(Basic::with(|b| { b.tone.exposure = 1.5; b.tone.shadows = 30.0; b.presence.saturation = 20.0; b.detail.sharpen = 70.0 }));
+        document.set_basic(Basic::with(|b| {
+            b.tone.exposure = 1.5;
+            b.tone.shadows = 30.0;
+            b.presence.saturation = 20.0;
+            b.detail.sharpen = 70.0
+        }));
         document.set_curve(Curve::new([[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]));
         document.set_crop([0.1, 0.1, 0.5, 0.5], 2.0);
         document.set_rotation(90.0);
@@ -1124,10 +1116,12 @@ mod tests {
         assert!(basic.get("future_slider").is_none(), "a newer slider came back");
         assert_ne!(written, stored);
 
-        let only_new: Document = serde_json::from_str(r#"{"source":{"path":"a.RAF"},"operations":[],"future_field":1}"#).unwrap();
+        let only_new: Document =
+            serde_json::from_str(r#"{"source":{"path":"a.RAF"},"operations":[],"future_field":1}"#).unwrap();
         assert!(only_new.is_untouched());
 
-        let unknown_operation = r#"{"source":{"path":"a.RAF"},"operations":[{"type":"Basic","exposure":1.0},{"type":"FutureOp"}]}"#;
+        let unknown_operation =
+            r#"{"source":{"path":"a.RAF"},"operations":[{"type":"Basic","exposure":1.0},{"type":"FutureOp"}]}"#;
         assert!(serde_json::from_str::<Document>(unknown_operation).is_err(), "an unknown operation read");
     }
 
@@ -1152,7 +1146,11 @@ mod tests {
         found.sort();
         let (schema, shape) = SHAPE;
         assert_eq!(schema, SCHEMA, "SCHEMA was bumped: write the shape below for the new number");
-        assert_eq!(found.join(" "), shape, "the stored shape changed with SCHEMA at {SCHEMA}: bump document::SCHEMA, then update SHAPE");
+        assert_eq!(
+            found.join(" "),
+            shape,
+            "the stored shape changed with SCHEMA at {SCHEMA}: bump document::SCHEMA, then update SHAPE"
+        );
     }
 
     #[test]
@@ -1161,7 +1159,8 @@ mod tests {
         assert_eq!(plain.contains("schema"), SCHEMA > 0, "schema 0 is not written");
         assert_eq!(schema_of(&plain), SCHEMA);
 
-        let newer = format!(r#"{{"source":{{"path":"a.RAF"}},"operations":[{{"type":"FutureOp"}}],"schema":{}}}"#, SCHEMA + 1);
+        let newer =
+            format!(r#"{{"source":{{"path":"a.RAF"}},"operations":[{{"type":"FutureOp"}}],"schema":{}}}"#, SCHEMA + 1);
         assert_eq!(schema_of(&newer), SCHEMA + 1, "said even where the stack does not read");
         let readable = newer.replace(r#"{"type":"FutureOp"}"#, "");
         let read: Document = serde_json::from_str(&readable).unwrap();

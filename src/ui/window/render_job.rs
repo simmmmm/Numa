@@ -140,7 +140,9 @@ fn start_render(state: &App) {
     let lasting = (!job.drafting).then(|| state.zooming.waiting.hold());
     let state = state.clone();
 
-    let wait = job.drafting && state.render.draft_took.get().is_some_and(|took| took < QUICK_DRAFT) && !feel::before("PERF-083");
+    let wait = job.drafting
+        && state.render.draft_took.get().is_some_and(|took| took < QUICK_DRAFT)
+        && !feel::before("PERF-083");
     let (drafting, started) = (job.drafting, std::time::Instant::now());
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
 
@@ -197,7 +199,12 @@ fn plan(state: &App) -> Option<Job> {
     let colour = (key != photo.working_key).then(|| {
 
         photo.inputs = render_inputs(&document);
-        ColourWork { proxy: photo.proxy.clone(), inputs: photo.inputs.clone(), source: None, edge: photo.proxy.width.max(photo.proxy.height) / 2 }
+        ColourWork {
+            proxy: photo.proxy.clone(),
+            inputs: photo.inputs.clone(),
+            source: None,
+            edge: photo.proxy.width.max(photo.proxy.height) / 2,
+        }
     });
     let card = card_render::ask(state, photo);
 
@@ -222,15 +229,20 @@ fn plan(state: &App) -> Option<Job> {
             colour.edge /= 2;
         }
         let kept = state.render.draft_source.borrow();
-        colour.source = kept.as_ref().filter(|(of, edge, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(&colour.proxy)) && *edge == colour.edge).map(|(_, _, source)| source.clone());
+        colour.source = kept
+            .as_ref()
+            .filter(|(of, edge, _)| std::ptr::eq(of.as_ptr(), Arc::as_ptr(&colour.proxy)) && *edge == colour.edge)
+            .map(|(_, _, source)| source.clone());
     }
 
     let first = prefetch::take_first(state)
-        .filter(|(print, ..)| colour.is_none() && card.is_none() && !drafting && !wants_full && *print == fingerprint(&document, &key))
+        .filter(|(print, ..)| {
+            colour.is_none() && card.is_none() && !drafting && !wants_full && *print == fingerprint(&document, &key)
+        })
         .map(|(_, frame, histogram)| (frame, histogram));
 
-    let proxy_scale = photo.proxy.width.max(photo.proxy.height) as f32
-        / photo.full_size.0.max(photo.full_size.1).max(1) as f32;
+    let proxy_scale =
+        photo.proxy.width.max(photo.proxy.height) as f32 / photo.full_size.0.max(photo.full_size.1).max(1) as f32;
 
     let serial = state.render.planned.get() + 1;
     state.render.planned.set(serial);
@@ -291,10 +303,33 @@ fn work(job: Job) -> Done {
         let scope = render::scope::of(&frame, job.scope_kind);
         let (rendered, worked) = (Picture::Pixels(frame), std::time::Instant::now());
         let (wants_full, have_full, started) = (job.wants_full, job.have_full, job.started);
-        return Done { serial, generation, document, base_key, made, drafting, rendered, placement: None, backdrop: None, histogram, scope, tile: None, wants_full, have_full, path: "ahead", recut: false, started, laps, worked };
+        return Done {
+            serial,
+            generation,
+            document,
+            base_key,
+            made,
+            drafting,
+            rendered,
+            placement: None,
+            backdrop: None,
+            histogram,
+            scope,
+            tile: None,
+            wants_full,
+            have_full,
+            path: "ahead",
+            recut: false,
+            started,
+            laps,
+            worked,
+        };
     }
 
-    let on_card = card.as_ref().filter(|_| !(job.wants_full && job.have_full)).and_then(|ask| render_on_card(ask, &document, job.proxy_scale, job.scope_kind));
+    let on_card = card
+        .as_ref()
+        .filter(|_| !(job.wants_full && job.have_full))
+        .and_then(|ask| render_on_card(ask, &document, job.proxy_scale, job.scope_kind));
     if let Some(colour) = colour {
 
         if !(on_card.is_some() && drafting) {
@@ -309,12 +344,35 @@ fn work(job: Job) -> Done {
         };
         let (wants_full, have_full) = (job.wants_full, job.have_full);
         let worked = std::time::Instant::now();
-        return Done { serial, generation, document, base_key, made, drafting, rendered, placement: None, backdrop: None, histogram, scope, tile: None, wants_full, have_full, path: "card", recut: false, started: job.started, laps, worked };
+        return Done {
+            serial,
+            generation,
+            document,
+            base_key,
+            made,
+            drafting,
+            rendered,
+            placement: None,
+            backdrop: None,
+            histogram,
+            scope,
+            tile: None,
+            wants_full,
+            have_full,
+            path: "card",
+            recut: false,
+            started: job.started,
+            laps,
+            worked,
+        };
     }
 
     let (wants_full, have_full) = (job.wants_full, job.have_full);
     let fits = |view: &ViewTile| {
-        view.key == key && view.geometry == job.geometry && covers(view.rect, job.visible) && same_kind(view.rect, job.region)
+        view.key == key
+            && view.geometry == job.geometry
+            && covers(view.rect, job.visible)
+            && same_kind(view.rect, job.region)
     };
     let reusable = frames.view.as_ref().is_some_and(|view| fits(view) && view.edge >= job.needed);
     let recut = wants_full && have_full && !reusable;
@@ -390,7 +448,14 @@ fn ms(duration: std::time::Duration) -> f32 {
     duration.as_secs_f32() * 1000.0
 }
 
-fn colour_stage(document: &Document, key: &ColourKey, colour: ColourWork, drafting: bool, frames: &mut Frames, made: &mut Made) {
+fn colour_stage(
+    document: &Document,
+    key: &ColourKey,
+    colour: ColourWork,
+    drafting: bool,
+    frames: &mut Frames,
+    made: &mut Made,
+) {
     match drafting {
         true => {
 
@@ -476,13 +541,18 @@ fn finish(state: &App, done: Done) {
     *state.info.scope.borrow_mut() = done.scope;
     let presenting = std::time::Instant::now();
     let back = ms(presenting - done.worked);
-    let kept = present(state, done.rendered, done.placement, done.backdrop, done.histogram, done.wants_full, done.have_full);
+    let kept =
+        present(state, done.rendered, done.placement, done.backdrop, done.histogram, done.wants_full, done.have_full);
 
     if !done.drafting && done.tile.is_none() && matches!(done.path, "proxy" | "ahead") {
         *state.render.on_screen.borrow_mut() = kept.map(|frame| (done.generation, done.document, frame));
     }
     if done.started.is_some() {
-        log_painted(state, format!("{}, back on main {back:.1}, present {:.1}", done.laps, ms(presenting.elapsed())), presenting);
+        log_painted(
+            state,
+            format!("{}, back on main {back:.1}, present {:.1}", done.laps, ms(presenting.elapsed())),
+            presenting,
+        );
     }
 
     if !done.drafting {
@@ -544,7 +614,13 @@ fn tone_guide(
     Some(guide)
 }
 
-fn recolour_ask(state: &App, photo: &OpenPhoto, document: &Document, key: &ColourKey, view: (bool, [f32; 4], (u32, u32), f64)) -> Option<Recolour> {
+fn recolour_ask(
+    state: &App,
+    photo: &OpenPhoto,
+    document: &Document,
+    key: &ColourKey,
+    view: (bool, [f32; 4], (u32, u32), f64),
+) -> Option<Recolour> {
     let (soft, visible, frame, zoom) = view;
     let native = photo.full_native.clone().filter(|_| soft)?;
 
@@ -556,21 +632,41 @@ fn recolour_ask(state: &App, photo: &OpenPhoto, document: &Document, key: &Colou
     if region == [0.0, 0.0, 1.0, 1.0] {
         return None;
     }
-    let kept = state.render.camera_view.borrow().as_ref().filter(|(opened, _)| *opened == state.open_generation.get()).map(|(_, view)| view.clone());
-    Some(Recolour { native, inputs: photo.inputs.clone(), full_size: photo.full_size, region, needed: edge_for(region, frame, zoom, true), kept })
+    let kept = state
+        .render
+        .camera_view
+        .borrow()
+        .as_ref()
+        .filter(|(opened, _)| *opened == state.open_generation.get())
+        .map(|(_, view)| view.clone());
+    Some(Recolour {
+        native,
+        inputs: photo.inputs.clone(),
+        full_size: photo.full_size,
+        region,
+        needed: edge_for(region, frame, zoom, true),
+        kept,
+    })
 }
 
-fn recoloured(ask: Recolour, document: &Document, key: &ColourKey, geometry: Geometry, made: &mut Made) -> Option<ViewTile> {
-    let camera = match ask.kept.filter(|view| view.rect == ask.region && view.geometry == geometry && view.edge == ask.needed) {
-        Some(view) => view,
-        None => {
-            let part = render::tile_box(document, ask.full_size.0, ask.full_size.1, ask.region)?;
-            let frame = ask.native.camera(part, ask.full_size);
-            let view = cut_view_tile(&frame, document, key, geometry, ask.region, ask.needed)?;
-            made.camera = Some(view.clone());
-            view
-        }
-    };
+fn recoloured(
+    ask: Recolour,
+    document: &Document,
+    key: &ColourKey,
+    geometry: Geometry,
+    made: &mut Made,
+) -> Option<ViewTile> {
+    let camera =
+        match ask.kept.filter(|view| view.rect == ask.region && view.geometry == geometry && view.edge == ask.needed) {
+            Some(view) => view,
+            None => {
+                let part = render::tile_box(document, ask.full_size.0, ask.full_size.1, ask.region)?;
+                let frame = ask.native.camera(part, ask.full_size);
+                let view = cut_view_tile(&frame, document, key, geometry, ask.region, ask.needed)?;
+                made.camera = Some(view.clone());
+                view
+            }
+        };
     let image = Arc::new(render::to_working_space(document, &*camera.image, &ask.inputs));
     Some(ViewTile { image, key: key.clone(), ..camera })
 }
@@ -616,7 +712,13 @@ fn render_view_tile(
     (rendered, Some(placement), whole)
 }
 
-fn render_proxy(frames: &mut Frames, made: &mut Made, document: &Document, proxy_scale: f32, drafting: bool) -> image::RgbImage {
+fn render_proxy(
+    frames: &mut Frames,
+    made: &mut Made,
+    document: &Document,
+    proxy_scale: f32,
+    drafting: bool,
+) -> image::RgbImage {
     if drafting {
         draft_of(frames, made);
     }

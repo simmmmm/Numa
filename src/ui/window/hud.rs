@@ -33,7 +33,7 @@ pub(super) fn show(name: &str, value: &str) {
     HUD.with(|hud| {
         let mut hud = hud.borrow_mut();
         let Some(hud) = hud.as_mut() else { return };
-        hud.name.set_text(&name.to_uppercase());
+        hud.name.set_text(name);
         hud.value.set_text(value);
         hud.root.set_visible(true);
         if let Some(timer) = hud.leaving.take() {
@@ -64,16 +64,31 @@ pub(super) fn follow(scale: &gtk::Scale, name: &str, readout: Readout) {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(glib::clone!(
-        #[strong] mark,
+        #[strong]
+        mark,
         move |_, key, _, modifiers| {
             use gtk::gdk::{Key, ModifierType};
 
-            let chord = modifiers.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+            let chord =
+                modifiers.intersects(ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
             let moves = matches!(
                 key,
-                Key::Up | Key::Down | Key::Left | Key::Right | Key::KP_Up | Key::KP_Down | Key::KP_Left | Key::KP_Right
-                    | Key::Page_Up | Key::Page_Down | Key::KP_Page_Up | Key::KP_Page_Down
-                    | Key::Home | Key::End | Key::KP_Home | Key::KP_End
+                Key::Up
+                    | Key::Down
+                    | Key::Left
+                    | Key::Right
+                    | Key::KP_Up
+                    | Key::KP_Down
+                    | Key::KP_Left
+                    | Key::KP_Right
+                    | Key::Page_Up
+                    | Key::Page_Down
+                    | Key::KP_Page_Up
+                    | Key::KP_Page_Down
+                    | Key::Home
+                    | Key::End
+                    | Key::KP_Home
+                    | Key::KP_End
             );
             if moves && !chord {
                 mark();

@@ -163,7 +163,8 @@ impl<'a> Decoder for X3fDecoder<'a> {
   }
 
   fn raw_metadata(&self, _file: &RawSource, _params: &RawDecodeParams) -> Result<RawMetadata> {
-    todo!()
+    // Numa (DEV-020): was `todo!()`, a panic on every X3F a scan met.
+    Err(RawlerError::decoder_failed("X3F metadata not implemented yet"))
   }
 }
 

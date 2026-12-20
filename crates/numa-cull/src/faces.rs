@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use image::{imageops, RgbImage};
 use numa_infer::Model;
@@ -168,14 +168,7 @@ pub fn sharpest_face(image: &RgbImage, faces: &[Face]) -> Option<f32> {
 pub const SOURCE: &str = "dev/fetch-models.sh";
 
 pub fn model_missing_message() -> String {
-    format!(
-        "No face model installed. Run {SOURCE} to put it in {}",
-        model_dir().display()
-    )
-}
-
-pub fn expected_file() -> &'static Path {
-    Path::new("face_detection_yunet_2023mar.onnx")
+    format!("No face model installed. Run {SOURCE} to put it in {}", model_dir().display())
 }
 
 #[cfg(test)]
@@ -232,11 +225,7 @@ mod tests {
         assert!(small == 0.0, "a flat crop has no detail, got {small}");
         assert!(big > 1.0, "the detailed crop should be far from flat, got {big}");
 
-        let both = sharpest_face(
-            &image,
-            &[face(180.0, 180.0, 110.0, 0.9), face(0.0, 0.0, 160.0, 0.9)],
-        )
-        .unwrap();
+        let both = sharpest_face(&image, &[face(180.0, 180.0, 110.0, 0.9), face(0.0, 0.0, 160.0, 0.9)]).unwrap();
         assert!(both > small, "the subject is the near one: {both} against {small}");
     }
 }

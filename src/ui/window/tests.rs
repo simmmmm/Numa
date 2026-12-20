@@ -56,7 +56,13 @@ fn a_restored_snapshot_is_the_snapshot() {
     use numa::core::space::ColourSpace;
 
     let mut edited = Document::new("a.RAF".into());
-    edited.set_basic(Basic::with(|b| { b.tone.exposure = 1.25; b.tone.contrast = -18.0; b.tone.whites = 40.0; b.detail.defringe = 30.0; b.detail.moire = 15.0 }));
+    edited.set_basic(Basic::with(|b| {
+        b.tone.exposure = 1.25;
+        b.tone.contrast = -18.0;
+        b.tone.whites = 40.0;
+        b.detail.defringe = 30.0;
+        b.detail.moire = 15.0
+    }));
     edited.white_balance = Some(WhiteBalance { temperature: 7100.0, tint: 6.0 });
     edited.colour_profile = Some("Adobe Standard".into());
     edited.working_space = ColourSpace::AdobeRgb;
@@ -78,16 +84,15 @@ fn a_restored_snapshot_is_the_snapshot() {
     let snapshot = EditState::of(&edited);
 
     let mut other = Document::new("a.RAF".into());
-    other.set_basic(Basic::with(|b| { b.tone.exposure = -2.0; b.presence.saturation = 55.0 }));
+    other.set_basic(Basic::with(|b| {
+        b.tone.exposure = -2.0;
+        b.presence.saturation = 55.0
+    }));
     other.working_space = ColourSpace::ProPhoto;
     other.set_crop([0.0, 0.0, 0.3, 0.3], -7.0);
 
     snapshot.restore(&mut other);
-    assert_eq!(
-        EditState::of(&other),
-        snapshot,
-        "a field of the snapshot is not being put back"
-    );
+    assert_eq!(EditState::of(&other), snapshot, "a field of the snapshot is not being put back");
 
     assert_eq!(other.basic().tone.exposure, 1.25);
     assert_eq!(other.basic().tone.contrast, -18.0);
@@ -98,27 +103,16 @@ fn a_restored_snapshot_is_the_snapshot() {
 fn the_curve_editor_stays_inside_its_box() {
     const PAD: usize = 24;
     let (width, height) = (240.0f64, 212.0f64);
-    let (full_width, full_height) =
-        (width as usize + PAD * 2, height as usize + PAD * 2);
+    let (full_width, full_height) = (width as usize + PAD * 2, height as usize + PAD * 2);
 
-    let mut surface = gtk::cairo::ImageSurface::create(
-        gtk::cairo::Format::ARgb32,
-        full_width as i32,
-        full_height as i32,
-    )
-    .unwrap();
+    let mut surface =
+        gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, full_width as i32, full_height as i32).unwrap();
 
     {
         let context = gtk::cairo::Context::new(&surface).unwrap();
         context.translate(PAD as f64, PAD as f64);
 
-        let curve = Curve::new([
-            [0.0, 0.0],
-            [0.13, 0.08],
-            [0.5, 1.0],
-            [0.72, 0.0],
-            [1.0, 1.0],
-        ]);
+        let curve = Curve::new([[0.0, 0.0], [0.13, 0.08], [0.5, 1.0], [0.72, 0.0], [1.0, 1.0]]);
         let curves = [curve.clone(), curve.clone(), curve.clone(), curve];
         draw_curve(&context, width, height, Some(&curves), 1, None, None);
     }
@@ -128,10 +122,7 @@ fn the_curve_editor_stays_inside_its_box() {
     let mut outside = Vec::new();
     for y in 0..full_height {
         for x in 0..full_width {
-            let inside = x >= PAD
-                && y >= PAD
-                && x < PAD + width as usize
-                && y < PAD + height as usize;
+            let inside = x >= PAD && y >= PAD && x < PAD + width as usize && y < PAD + height as usize;
             if inside {
                 continue;
             }
@@ -229,12 +220,14 @@ fn the_marks_line_up_with_the_sliders_they_describe() {
     assert!(rest.iter().all(|at| *at), "an untouched photograph has a mark on it");
 
     let moved = at_rest_of(
-        Basic::with(|b| { b.tone.exposure = 0.4; b.presence.hdr = 20.0 }),
+        Basic::with(|b| {
+            b.tone.exposure = 0.4;
+            b.presence.hdr = 20.0
+        }),
         as_shot,
         as_shot,
     );
-    let marked: Vec<usize> =
-        moved.iter().enumerate().filter(|(_, at)| !**at).map(|(index, _)| index).collect();
+    let marked: Vec<usize> = moved.iter().enumerate().filter(|(_, at)| !**at).map(|(index, _)| index).collect();
     assert_eq!(marked, vec![2, 8], "the wrong sliders would have been coloured");
 
     let warmed = WhiteBalance { temperature: 7000.0, tint: 0.0 };
@@ -263,8 +256,7 @@ fn dragging_a_mask_moves_what_was_grabbed() {
     let moved = move_mask_handle(linear.clone(), Handle::End, [0.3, 0.1], [0.5, 0.3]);
     assert_eq!(moved, Shape::Linear { from: [0.2, 0.8], to: [0.5, 0.3] });
 
-    let Shape::Linear { from, to } = move_mask_handle(linear, Handle::Whole, [0.1, -0.2], [0.0, 0.0])
-    else {
+    let Shape::Linear { from, to } = move_mask_handle(linear, Handle::Whole, [0.1, -0.2], [0.0, 0.0]) else {
         panic!("a linear gradient stopped being one");
     };
     assert!((from[0] - 0.3).abs() < 1e-6 && (to[0] - 0.3).abs() < 1e-6);
@@ -288,9 +280,7 @@ fn a_radial_resizes_from_its_edge_and_never_inverts() {
     assert_eq!(radius[1], 0.3, "the other axis moved");
     assert_eq!(feather, 0.4);
 
-    let Shape::Radial { radius, .. } =
-        move_mask_handle(radial, Handle::EdgeX, [0.0, 0.0], [0.1, 0.5])
-    else {
+    let Shape::Radial { radius, .. } = move_mask_handle(radial, Handle::EdgeX, [0.0, 0.0], [0.1, 0.5]) else {
         panic!("a radial stopped being one");
     };
     assert!(radius[0] > 0.0, "the radius went through zero: {radius:?}");
@@ -366,7 +356,9 @@ fn the_light_tokens_override_the_dark_ones() {
     assert!(light.find(ink) > light.find(white));
     assert!(light.ends_with(CSS));
 
-    assert!(dark.contains("@define-color numa_map_sea #0e0e0e;") && light.contains("@define-color numa_map_sea #e8e8e8;"));
+    assert!(
+        dark.contains("@define-color numa_map_sea #0e0e0e;") && light.contains("@define-color numa_map_sea #e8e8e8;")
+    );
 }
 
 #[test]
@@ -384,7 +376,12 @@ fn high_contrast_raises_label_and_rule() {
 #[test]
 fn feedback_is_prefilled_and_escaped() {
     let idea = feedback_url(true, "Rate & cull\nwith one key", None);
-    assert!(idea.starts_with("https://github.com/simmmmm/Numa/discussions/new?category=ideas&title=Rate%20%26%20cull&body="), "{idea}");
+    assert!(
+        idea.starts_with(
+            "https://github.com/simmmmm/Numa/discussions/new?category=ideas&title=Rate%20%26%20cull&body="
+        ),
+        "{idea}"
+    );
     assert!(idea.ends_with("Rate%20%26%20cull%0Awith%20one%20key"), "{idea}");
 
     let mail = feedback_url(false, "Hi", Some("Numa 1.0"));

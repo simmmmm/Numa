@@ -50,17 +50,20 @@ pub(super) fn info_group(state: &App, id: i64) -> adw::PreferencesGroup {
     let keep = Rc::new(keep);
     for row in &rows {
         row.connect_apply(glib::clone!(
-            #[strong] keep,
+            #[strong]
+            keep,
             move |_| keep()
         ));
         let focus = gtk::EventControllerFocus::new();
         focus.connect_leave(glib::clone!(
-            #[strong] keep,
+            #[strong]
+            keep,
             move |_| keep()
         ));
         row.add_controller(focus);
         row.connect_unrealize(glib::clone!(
-            #[strong] keep,
+            #[strong]
+            keep,
             move |_| keep()
         ));
     }

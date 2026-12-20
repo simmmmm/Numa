@@ -37,15 +37,7 @@ fn noise_floor(amount: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn denoise(
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    luminance: f32,
-    detail: f32,
-    contrast: f32,
-    scale: f32,
-) {
+pub fn denoise(data: &mut [f32], width: usize, height: usize, luminance: f32, detail: f32, contrast: f32, scale: f32) {
     if width == 0 || height == 0 {
         return;
     }
@@ -206,10 +198,7 @@ pub fn moire(data: &mut [f32], width: usize, height: usize, amount: f32, scale: 
             Plane::new(
                 width,
                 height,
-                data.par_chunks_exact(3)
-                    .zip(luma.par_iter())
-                    .map(|(pixel, bright)| pixel[channel] / bright)
-                    .collect(),
+                data.par_chunks_exact(3).zip(luma.par_iter()).map(|(pixel, bright)| pixel[channel] / bright).collect(),
             )
         })
         .collect();
@@ -219,12 +208,8 @@ pub fn moire(data: &mut [f32], width: usize, height: usize, amount: f32, scale: 
     let wide: Vec<Plane> = chroma.iter().map(|plane| blur(plane, far)).collect();
 
     data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
-        let wobble: f32 = (0..3)
-            .map(|k| (chroma[k].data[index] - close[k].data[index]).abs())
-            .sum();
-        let transition: f32 = (0..3)
-            .map(|k| (close[k].data[index] - wide[k].data[index]).abs())
-            .sum();
+        let wobble: f32 = (0..3).map(|k| (chroma[k].data[index] - close[k].data[index]).abs()).sum();
+        let transition: f32 = (0..3).map(|k| (close[k].data[index] - wide[k].data[index]).abs()).sum();
 
         let beyond = wobble - transition * MOIRE_TRANSITION;
         let found = ((beyond - MOIRE_WOBBLE) / MOIRE_WOBBLE).clamp(0.0, 1.0);
@@ -241,15 +226,7 @@ pub fn moire(data: &mut [f32], width: usize, height: usize, amount: f32, scale: 
     });
 }
 
-pub fn sharpen(
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    amount: f32,
-    radius: f32,
-    threshold: f32,
-    scale: f32,
-) {
+pub fn sharpen(data: &mut [f32], width: usize, height: usize, amount: f32, radius: f32, threshold: f32, scale: f32) {
     if width == 0 || height == 0 {
         return;
     }
@@ -276,11 +253,7 @@ pub fn sharpen(
     data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
         let detail = log.data[index] - base.data[index];
 
-        let weight = if floor <= 0.0 {
-            1.0
-        } else {
-            (detail.abs() / floor).min(1.0).powi(2)
-        };
+        let weight = if floor <= 0.0 { 1.0 } else { (detail.abs() / floor).min(1.0).powi(2) };
 
         let gain = (amount * detail * weight).exp2().clamp(1.0 / MAX_GAIN, MAX_GAIN);
         for channel in pixel.iter_mut() {
@@ -305,7 +278,12 @@ impl SharpenShape {
         let amount = amount.clamp(0.0, 1.0);
         let scaled = radius * scale;
 
-        (amount != 0.0 && scaled >= MIN_RADIUS).then(|| Self { amount, below: scaled.floor() as usize, t: scaled.fract(), floor: threshold.clamp(0.0, 1.0) * 0.5 })
+        (amount != 0.0 && scaled >= MIN_RADIUS).then(|| Self {
+            amount,
+            below: scaled.floor() as usize,
+            t: scaled.fract(),
+            floor: threshold.clamp(0.0, 1.0) * 0.5,
+        })
     }
 }
 
@@ -331,13 +309,8 @@ fn log_luminance(data: &[f32], width: usize, height: usize) -> Plane {
 }
 
 fn blur_colour(data: &mut [f32], width: usize, height: usize, radius: usize, amount: f32) {
-    let plane_of = |channel: usize| {
-        Plane::new(
-            width,
-            height,
-            data.par_chunks_exact(3).map(|pixel| pixel[channel]).collect(),
-        )
-    };
+    let plane_of =
+        |channel: usize| Plane::new(width, height, data.par_chunks_exact(3).map(|pixel| pixel[channel]).collect());
     let blurred: Vec<Plane> = (0..3).map(|channel| blur(&plane_of(channel), radius)).collect();
 
     data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
@@ -414,9 +387,7 @@ mod tests {
 
         for index in 0..w * h {
             let at = index * 3;
-            let luma = |source: &[f32]| {
-                0.2126 * source[at] + 0.7152 * source[at + 1] + 0.0722 * source[at + 2]
-            };
+            let luma = |source: &[f32]| 0.2126 * source[at] + 0.7152 * source[at + 1] + 0.0722 * source[at + 2];
             assert!((luma(&data) - luma(&before)).abs() < 1e-3, "brightness moved at {index}");
         }
 
@@ -586,9 +557,8 @@ mod tests {
     }
 
     fn ripple(data: &[f32], width: usize, height: usize) -> f32 {
-        let columns: Vec<f32> = (0..width)
-            .map(|x| (0..height).map(|y| data[(y * width + x) * 3]).sum::<f32>() / height as f32)
-            .collect();
+        let columns: Vec<f32> =
+            (0..width).map(|x| (0..height).map(|y| data[(y * width + x) * 3]).sum::<f32>() / height as f32).collect();
         let (low, high) = columns[8..width - 8]
             .iter()
             .fold((f32::MAX, f32::MIN), |(low, high), value| (low.min(*value), high.max(*value)));
@@ -607,7 +577,6 @@ mod tests {
         assert!(local_contrast(&run(1.0, 0.0), width, height) > local_contrast(&run(0.0, 0.0), width, height));
 
         assert!(ripple(&run(0.0, 1.0), width, height) > ripple(&run(0.0, 0.0), width, height) * 1.1);
-
     }
 
     #[test]
@@ -650,24 +619,15 @@ mod tests {
             data[index * 3 + 2] = luma / swing;
         }
 
-        let before: Vec<f32> = data
-            .chunks_exact(3)
-            .map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2])
-            .collect();
+        let before: Vec<f32> = data.chunks_exact(3).map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).collect();
 
         denoise(&mut data, width, height, 0.0, 0.5, 0.0, 1.0);
         denoise_colour(&mut data, width, height, 1.0, 1.0);
 
-        let after: Vec<f32> = data
-            .chunks_exact(3)
-            .map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2])
-            .collect();
+        let after: Vec<f32> = data.chunks_exact(3).map(|p| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).collect();
 
         for (index, (was, now)) in before.iter().zip(after.iter()).enumerate() {
-            assert!(
-                (was - now).abs() < 0.02 * was.max(0.05),
-                "pixel {index} changed brightness: {was} to {now}"
-            );
+            assert!((was - now).abs() < 0.02 * was.max(0.05), "pixel {index} changed brightness: {was} to {now}");
         }
     }
 
@@ -684,11 +644,8 @@ mod tests {
 
         let working = crate::to_working_space(&document, &linear, &Default::default());
 
-        let crop: Vec<u32> = std::env::var("CROP")
-            .unwrap_or_default()
-            .split_whitespace()
-            .filter_map(|n| n.parse().ok())
-            .collect();
+        let crop: Vec<u32> =
+            std::env::var("CROP").unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect();
 
         let luma: f32 = std::env::var("LUMA").ok().and_then(|n| n.parse().ok()).unwrap_or(40.0);
         for contrast in [0.0, 50.0, 100.0] {

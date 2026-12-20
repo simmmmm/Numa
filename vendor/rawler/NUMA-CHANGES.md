@@ -317,3 +317,36 @@ Checked: `rawimage::tests::white_at_or_below_black_takes_the_full_range`.
 Checked: `tests/corpus.rs` `a_cr3_without_its_gps_box_still_decodes` (the R6
 frame with its CMT4 made a `free` box), and an EOS R5 APS-C frame stripped by
 exiftool.
+
+### Fuzzing: an image size has a ceiling (DEV-020, 15 December 2026)
+
+- `decoders/mod.rs`: `image_bytes` (39 callers, among them the TIFF strip
+  and tile readers) and `within_ceiling`, which `alloc_image_ok!` and
+  `alloc_image_typed_ok!` in `pixarray.rs` now call first (27 callers), refuse
+  a frame over `MAX_IMAGE_BYTES` (8 GiB; 512 MiB when built with
+  `--cfg fuzzing`). A DNG whose thumbnail IFD claims a huge strip image made
+  `decode_strips` allocate 21 GB: an abort, which no `catch_unwind` stops.
+  8 GiB still holds a 400 MP three-sample DNG at 32 bits a sample. The three
+  `alloc_image_plain!` calls (RAF dummy frames, CR2 LJPEG) are not checked.
+  Upstreamable.
+- `Cargo.toml`: `cfg(fuzzing)` is a known cfg.
+
+Checked: `crates/numa-io/tests/fuzz_crashes.rs`
+`a_forged_thumbnail_size_is_an_error`, on the input that asked for 21 GB.
+
+### Fuzzing: RADC sizes and multipliers (DEV-020, 15 December 2026)
+
+- `decompressors/radc.rs` (Kodak DC50 KDC, Apple QuickTake 150):
+  `decompress` refuses a width over 768, an odd width or a height that is not
+  a multiple of four, which indexed past its 386-entry line buffers (a panic:
+  "index out of bounds: the len is 386 but the index is 32384"), and a
+  multiplier of 0, which it divides by. dcraw has the same limits. 737 bytes
+  reach it (`fuzz-crashes/rawler/radc-past-line-buffer`). Upstreamable.
+
+Checked: `crates/numa-io/tests/fuzz_crashes.rs` (it panicked before).
+
+### Fuzzing: an X3F's metadata is an error (DEV-020, 15 December 2026)
+
+- `decoders/x3f.rs`: `raw_metadata` returns an error instead of `todo!()`.
+  Twelve bytes that start `FOVb` panicked every caller; Numa caught it
+  where it reads metadata. Upstreamable.

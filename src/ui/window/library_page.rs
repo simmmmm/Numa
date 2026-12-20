@@ -3,7 +3,8 @@ use super::*;
 fn file_drop(state: &App) -> gtk::DropTarget {
     let drop = gtk::DropTarget::new(gtk::gdk::FileList::static_type(), gtk::gdk::DragAction::COPY);
     drop.connect_drop(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, value, _, _| {
             let Ok(files) = value.get::<gtk::gdk::FileList>() else { return false };
             let dropped: Vec<PathBuf> = files.files().iter().filter_map(|file| file.path()).collect();
@@ -13,7 +14,7 @@ fn file_drop(state: &App) -> gtk::DropTarget {
             }
 
             if state.libraries.filter.borrow().spans_libraries() {
-                state.toast("Pick a library to copy these into");
+                state.toast("Pick a folder to copy these into");
                 return false;
             }
             copy_into_library(&state, library, dropped);
@@ -21,6 +22,13 @@ fn file_drop(state: &App) -> gtk::DropTarget {
         }
     ));
     drop
+}
+
+fn with_live_view(state: &App, page: &gtk::Box, over: &gtk::Overlay, cover: impl Fn() + 'static) {
+    let beside = beside_live_view(state, over);
+    beside.connect_visible_child_name_notify(move |_| cover());
+    state.grid.welcome.bind_property("visible", &beside, "visible").invert_boolean().sync_create().build();
+    page.append(&beside);
 }
 
 pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
@@ -36,43 +44,37 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     page.append(&bar);
 
     page.append(&head_strip::build(state, window));
-    let keys = "hint-library-keys";
-    let hint = key_hint(
-        state,
-        keys,
-        "Cull from the keyboard: 0–5 rate, P picks, X rejects, U clears — Ctrl+/ lists every shortcut",
-    );
 
     let offer = &state.grid.extras_banner;
-    offer.connect_revealed_notify(glib::clone!(
-        #[strong] state,
-        #[weak] hint,
-        move |offer| hint.set_revealed(!offer.is_revealed() && first_time(&state, keys))
-    ));
     offer.bind_property("revealed", &state.grid.update_banner, "visible").invert_boolean().sync_create().build();
-    state.grid.welcome.bind_property("visible", &hint, "visible").invert_boolean().sync_create().build();
-    page.append(&hint);
 
-    state.loupe.reveal.connect_reveal_child_notify(glib::clone!(
-        #[strong] state,
-        #[weak] bar,
-        #[weak] hint,
-        #[weak] head,
-        move |reveal| {
-            let choosing = reveal.reveals_child();
+    let cover = Rc::new(glib::clone!(
+        #[strong]
+        state,
+        #[weak]
+        bar,
+        #[weak]
+        head,
+        move || {
+
+            let choosing = state.loupe.reveal.reveals_child() || state.compare.reveal.reveals_child() || live_showing();
             bar.set_reveal_child(!choosing);
             head.set_visible(!choosing && !state.grid.welcome.is_visible());
-            hint.set_visible(!choosing && !state.grid.welcome.is_visible());
             head_strip::follow(&state);
 
             state.grid.header_end.set_visible(!choosing && !state.grid.welcome.is_visible());
         }
     ));
+    let again = cover.clone();
+    state.loupe.reveal.connect_reveal_child_notify(move |_| again());
+    let live_cover = cover.clone();
+    state.compare.reveal.connect_reveal_child_notify(move |_| cover());
     page.append(&state.grid.offline);
 
     state.grid.offline.set_button_label(Some("Find Folder\u{2026}"));
     state.grid.offline.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let Some(library) = state.libraries.current.borrow().clone() else { return };
             let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
@@ -121,12 +123,14 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     compare::clear_of(state, &bar);
 
     state.grid.welcome.bind_property("visible", &over, "visible").invert_boolean().sync_create().build();
-    page.append(&over);
+
+    with_live_view(state, &page, &over, move || live_cover());
 
     let loupe_keys = gtk::EventControllerKey::new();
     loupe_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     loupe_keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, modifiers| loupe_key(&state, key, modifiers)
     ));
     window.add_controller(loupe_keys);
@@ -134,13 +138,15 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
     let compare_keys = gtk::EventControllerKey::new();
     compare_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     compare_keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, _| compare_key(&state, key)
     ));
     window.add_controller(compare_keys);
 
     state.grid.wall.connect_card_activated(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, index| {
             if let Some(id) = id_at(&state, index) {
                 open_photo(&state, id);
@@ -155,10 +161,16 @@ pub(super) fn build_library_page(state: &App, window: &adw::ApplicationWindow) -
 fn nothing_under_covers(state: &App, row: &gtk::Box) {
     let covers = [state.loupe.reveal.clone(), state.compare.reveal.clone()];
     for reveal in &covers {
-        let update = glib::clone!(#[weak] row, #[strong] covers, move |_: &gtk::Revealer| {
-            let covered = covers.iter().any(|reveal| reveal.reveals_child() && reveal.is_child_revealed());
-            row.set_opacity(if covered { 0.0 } else { 1.0 });
-        });
+        let update = glib::clone!(
+            #[weak]
+            row,
+            #[strong]
+            covers,
+            move |_: &gtk::Revealer| {
+                let covered = covers.iter().any(|reveal| reveal.reveals_child() && reveal.is_child_revealed());
+                row.set_opacity(if covered { 0.0 } else { 1.0 });
+            }
+        );
         reveal.connect_child_revealed_notify(update.clone());
         reveal.connect_reveal_child_notify(update);
     }
@@ -166,18 +178,22 @@ fn nothing_under_covers(state: &App, row: &gtk::Box) {
 
 #[derive(Clone)]
 pub(super) struct Head {
-    back: gtk::Button,
+    pub(super) back: gtk::Button,
     title: gtk::Label,
     caption: gtk::Label,
 
     tokens: gtk::Label,
 
     kinds: gtk::Box,
+
+    plain: gtk::Box,
+    other: gtk::Box,
     rename: gtk::Button,
     files: gtk::Button,
     tidy: gtk::Button,
 
-    trip: gtk::Button,
+    sync: gtk::Button,
+    synced: gtk::MenuButton,
 
     pencil: gtk::Button,
     edit: gtk::Entry,
@@ -190,8 +206,9 @@ pub(super) struct Head {
 impl Head {
     pub(super) fn new() -> Self {
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
+        back.set_tooltip_text(Some("Back"));
+        back.set_visible(false);
         back.add_css_class("flat");
-        back.add_css_class("circular");
         back.set_valign(gtk::Align::Center);
         let title = gtk::Label::new(None);
         title.set_xalign(0.0);
@@ -216,11 +233,28 @@ impl Head {
         };
         let rename = item("Rename…");
         let files = item("Show in Files");
-        let trip = item("Make a Trip…");
-        trip.set_tooltip_text(Some("A trip of this library's photos, by place and day"));
         let tidy = item("Tidy Up");
-        tidy.set_tooltip_text(Some("Copies, runs of the same frame and photographs past use, in this library"));
+        tidy.set_tooltip_text(Some("Copies, runs of the same frame and photographs past use, in this folder"));
         let kinds = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let (plain, other) =
+            (gtk::Box::new(gtk::Orientation::Vertical, 0), gtk::Box::new(gtk::Orientation::Vertical, 0));
+        let sync = gtk::Button::with_label("Sync on This Computer");
+        sync.add_css_class("flat");
+        sync.add_css_class("head-sync");
+        sync.set_valign(gtk::Align::Center);
+        sync.set_tooltip_text(Some(
+            "Bring every original of this folder to this computer, and keep it in step with Numa Home",
+        ));
+        let synced = gtk::MenuButton::new();
+        synced.add_css_class("flat");
+        synced.add_css_class("head-sync");
+        synced.set_always_show_arrow(false);
+        synced.set_valign(gtk::Align::Center);
+        synced
+            .set_tooltip_text(Some("Every original of this folder is on this computer too, and changes go both ways"));
+        let stopping = gio::Menu::new();
+        stopping.append(Some("Stop Syncing…"), Some("win.home-stop-sync"));
+        synced.set_menu_model(Some(&stopping));
         let pencil = gtk::Button::from_icon_name("document-edit-symbolic");
         pencil.add_css_class("flat");
         pencil.add_css_class("circular");
@@ -237,7 +271,25 @@ impl Head {
 
         titles_stack.set_vhomogeneous(false);
         let editing = Rc::new(Cell::new(false));
-        Self { back, title, caption, tokens, kinds, rename, files, tidy, trip, pencil, edit, titles_stack, editing, owner: Rc::new(Cell::new("libraries")) }
+        Self {
+            back,
+            title,
+            caption,
+            tokens,
+            kinds,
+            plain,
+            other,
+            rename,
+            files,
+            tidy,
+            sync,
+            synced,
+            pencil,
+            edit,
+            titles_stack,
+            editing,
+            owner: Rc::new(Cell::new("libraries")),
+        }
     }
 }
 
@@ -245,12 +297,11 @@ fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     let head = &state.libraries.head;
 
     head.back.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| match state.libraries.head.owner.get() {
-            "albums" => show_albums(&state),
-            "home" => show_home(&state),
-            "people" => show_people(&state),
-            _ => show_folders(&state),
+        #[strong]
+        state,
+        move |_| {
+            go_back_to(&state, state.libraries.head.owner.get());
+            scroll_back(&state);
         }
     ));
 
@@ -262,17 +313,20 @@ fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     name_line.append(&head.pencil);
     let hover = gtk::EventControllerMotion::new();
     hover.connect_enter(glib::clone!(
-        #[weak(rename_to = pencil)] head.pencil,
+        #[weak(rename_to = pencil)]
+        head.pencil,
         move |_, _, _| pencil.set_opacity(1.0)
     ));
     hover.connect_leave(glib::clone!(
-        #[weak(rename_to = pencil)] head.pencil,
+        #[weak(rename_to = pencil)]
+        head.pencil,
         move |_| pencil.set_opacity(0.0)
     ));
     name_line.add_controller(hover);
     let twice = gtk::GestureClick::new();
     twice.connect_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, presses, _, _| {
             if presses == 2 {
                 start_rename(&state);
@@ -281,16 +335,19 @@ fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     ));
     head.title.add_controller(twice);
     head.pencil.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| start_rename(&state)
     ));
     head.edit.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| finish_rename(&state, true)
     ));
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, _| match key {
             gtk::gdk::Key::Escape => {
                 finish_rename(&state, false);
@@ -302,7 +359,8 @@ fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     head.edit.add_controller(keys);
     let leaving = gtk::EventControllerFocus::new();
     leaving.connect_leave(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| finish_rename(&state, true)
     ));
     head.edit.add_controller(leaving);
@@ -318,21 +376,35 @@ fn build_head(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
     row.add_css_class("place-head");
     row.set_hexpand(true);
     row.append(&titles);
+    head.sync.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| {
+            if let Place::Library(library) = current_place(&state) {
+                home_pair::run(&state, &library);
+            }
+        }
+    ));
+
+    state.grid.header_end.prepend(&head.synced);
+    state.grid.header_end.prepend(&head.sync);
     head.tidy.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Place::Library(library) = current_place(&state) {
                 tidy::show_library(&state, library.id);
             }
         }
     ));
-    trip_make::of_library(state, &head.trip);
     head.rename.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| start_rename(&state)
     ));
     head.files.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Place::Library(library) = current_place(&state) {
                 gtk::FileLauncher::new(Some(&gio::File::for_path(&library.path))).launch(
@@ -357,10 +429,20 @@ fn place_entries(state: &App, window: &adw::ApplicationWindow) {
     let entry = |name: &str, shown: &gtk::Widget, press: Box<dyn Fn()>| {
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(move |_, _| press());
-        shown.bind_property("visible", &action, "enabled").sync_create().build();
+
+        let on: fn() -> bool = match name {
+            "place-make-trip" => numa::io::pages::trips_shown,
+            "place-client-picks" => numa::io::pages::proofs_shown,
+            _ => || true,
+        };
+        shown
+            .bind_property("visible", &action, "enabled")
+            .transform_to(move |_, visible: bool| Some(visible && on()))
+            .sync_create()
+            .build();
         window.add_action(&action);
     };
-    for (name, button) in [("place-trip", &head.trip), ("place-tidy", &head.tidy), ("place-rename", &head.rename), ("place-files", &head.files)] {
+    for (name, button) in [("place-tidy", &head.tidy), ("place-rename", &head.rename), ("place-files", &head.files)] {
         let pressed = button.clone();
         entry(name, button.upcast_ref(), Box::new(move || pressed.emit_clicked()));
     }
@@ -371,12 +453,17 @@ fn place_entries(state: &App, window: &adw::ApplicationWindow) {
             let _ = WidgetExt::activate_action(&window, action, None);
         }) as Box<dyn Fn()>
     };
-    entry("place-lightroom", head.tidy.upcast_ref(), to("win.read-lightroom"));
-
-    entry("place-catalogue", head.tidy.upcast_ref(), to("win.read-catalogue"));
-    for (name, action) in [("place-add-chapter", "album.add-chapter"), ("place-make-trip", "album.make-trip"), ("place-make-wedding", "album.make-wedding"), ("place-export", "album.export")] {
+    for (name, action) in [
+        ("place-add-chapter", "album.add-chapter"),
+        ("place-export", "album.export"),
+        ("place-client-picks", "album.client-picks"),
+    ] {
         entry(name, head.kinds.upcast_ref(), to(action));
     }
+    for (name, action) in [("place-make-trip", "album.make-trip"), ("place-make-wedding", "album.make-wedding")] {
+        entry(name, head.plain.upcast_ref(), to(action));
+    }
+    entry("place-make-album", head.other.upcast_ref(), to("album.make-album"));
 }
 
 fn start_rename(state: &App) {
@@ -406,11 +493,23 @@ fn finish_rename(state: &App, save: bool) {
 }
 
 pub(super) fn install_place_back(state: &App, window: &adw::ApplicationWindow) {
+    let follow = glib::clone!(
+        #[strong]
+        state,
+        move || show_back(&state)
+    );
+    let follow = Rc::new(follow);
+    let again = follow.clone();
+    state.stack.connect_visible_child_name_notify(move |_| again());
+    let again = follow.clone();
+    state.loupe.reveal.connect_reveal_child_notify(move |_| again());
+    state.compare.reveal.connect_reveal_child_notify(move |_| follow());
     let action = gio::SimpleAction::new("place-back", None);
     action.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
-            if state.stack.visible_child_name().as_deref() == Some("library") && !state.libraries.head.owner.get().is_empty() && !state.loupe.reveal.reveals_child() {
+            if state.libraries.head.back.is_visible() {
                 state.libraries.head.back.emit_clicked();
             }
         }
@@ -419,6 +518,34 @@ pub(super) fn install_place_back(state: &App, window: &adw::ApplicationWindow) {
     if let Some(app) = window.application() {
         app.set_accels_for_action("win.place-back", &["<alt>Left"]);
     }
+}
+
+pub(super) fn way_back(state: &App, place: &Place) -> (&'static str, &'static str) {
+    match place {
+        Place::Everywhere => ("", ""),
+        Place::Library(library) if from_home() || home_sync::home_only(state, library.id) => ("home", home::NUMA_HOME),
+        Place::Library(_) => ("libraries", "Folders"),
+        Place::Album(_) => ("albums", "Albums"),
+        Place::Person(_) => ("people", "People"),
+    }
+}
+
+pub(super) fn go_back_to(state: &App, owner: &str) {
+    match owner {
+        "albums" => show_albums(state),
+        "home" => show_home(state),
+        "people" => show_people(state),
+        "today" => today::show(state),
+        "places" => places_page::show(state),
+        _ => show_folders(state),
+    }
+}
+
+fn show_back(state: &App) {
+    let page = state.stack.visible_child_name();
+    let covered = state.loupe.reveal.reveals_child() || state.compare.reveal.reveals_child();
+    let over = matches!(page.as_deref(), Some("library" | "album"));
+    state.libraries.head.back.set_visible(over && !covered && !state.libraries.head.owner.get().is_empty());
 }
 
 pub(super) fn show_head(state: &App) {
@@ -440,7 +567,9 @@ pub(super) fn show_head(state: &App) {
     head_strip::show(state, library);
 
     let synced = match &place {
-        Place::Library(library) if searched.is_none() => home_sync::sync_said(state, library.id).map(|said| (library.id, said)),
+        Place::Library(library) if searched.is_none() => {
+            home_sync::sync_said(state, library.id).map(|said| (library.id, said))
+        }
         _ => None,
     };
     match synced {
@@ -451,28 +580,38 @@ pub(super) fn show_head(state: &App) {
         None => head.caption.set_label(&caption),
     }
     head.tokens.set_visible(searched.is_some());
-    head.tokens.set_label(&searched.unwrap_or_default().to_uppercase());
-    let (owner, back) = match place {
-        Place::Everywhere => ("", ""),
-        Place::Library(ref library) if home_sync::home_only(state, library.id) => ("home", home::NUMA_HOME),
-        Place::Library(_) => ("libraries", "Libraries"),
-        Place::Album(_) => ("albums", "Albums"),
-        Place::Person(_) => ("people", "People"),
-    };
+    head.tokens.set_label(&searched.clone().unwrap_or_default().to_uppercase());
+    let owner = opener();
     head.owner.set(owner);
-    head.back.set_tooltip_text(Some(back));
+    show_back(state);
 
     let kinds = matches!(&place, Place::Album(key) if !album_page::has_page(state, key));
     head.kinds.set_visible(kinds);
+    let plain = kinds
+        && matches!(&place, Place::Album(key) if state.catalog.album_kind_shown(key).is_ok_and(|kind| kind == numa::io::catalog::AlbumKind::Album));
+    head.plain.set_visible(plain);
+    head.other.set_visible(kinds && !plain);
+
+    head.kinds.notify("visible");
+    head.plain.notify("visible");
     let here = matches!(&place, Place::Library(library) if !home_sync::is_home(state, library.id));
     head.tidy.set_visible(here);
-    head.trip.set_visible(matches!(&place, Place::Library(_)));
     head.rename.set_visible(here);
     head.pencil.set_visible(here);
 
     head.editing.set(false);
     head.titles_stack.set_visible_child_name("title");
 
+    let home = match &place {
+        Place::Library(library) if searched.is_none() && home_sync::is_home(state, library.id) => Some(library),
+        _ => None,
+    };
+    head.sync.set_visible(home.is_some_and(|library| home_pair::commands(state, library).here));
+    let synced = home.filter(|library| home_sync::is_synced(state, library.id));
+    if let Some(library) = synced {
+        home_sync::follow_bar(library.id, &head.synced);
+    }
+    head.synced.set_visible(synced.is_some());
     let on_disk = matches!(&place, Place::Library(library) if !home_sync::is_home(state, library.id));
     head.files.set_visible(on_disk);
 
@@ -504,50 +643,43 @@ pub(super) fn show_no_libraries(state: &App, column: &gtk::Box) {
     column.set_margin_bottom(0);
     column.set_margin_start(0);
     column.set_margin_end(0);
-    let empty = adw::StatusPage::new();
-    empty.set_vexpand(true);
+    let empty = super::kit::empty_page(numa::io::pages::Page::NoFolders, |_| {});
     no_libraries_yet(state, &empty);
     column.append(&empty);
 }
 
 pub(super) fn no_libraries_yet(state: &App, page: &adw::StatusPage) {
-    page.set_paintable(mark_texture().as_ref());
-    page.set_title("No Libraries Yet");
-    page.set_description(Some("Add a folder of photographs to start. Numa never moves or changes them."));
-    let add = primary_button("Add Folder…");
-    add.add_css_class("pill");
-    let import = gtk::Button::with_label("Import from Card…");
-    import.add_css_class("flat");
-    for (button, card) in [(&add, false), (&import, true)] {
-        button.set_halign(gtk::Align::Center);
-        button.connect_clicked(glib::clone!(
-            #[strong] state,
-            move |_| {
-                let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
-                match card {
-                    true => import_dialog(&state, &window, None),
-                    false => add_library_dialog(&state, &window),
-                }
-            }
-        ));
-    }
-    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    buttons.append(&add);
-    buttons.append(&import);
-    page.set_child(Some(&buttons));
+    let state = state.clone();
+    fill_empty(page, numa::io::pages::Page::NoFolders, move |action| {
+        let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
+        match action {
+            numa::io::pages::Action::ImportFromCard => import_dialog(&state, &window, None),
+            _ => add_library_dialog(&state, &window),
+        }
+    });
 }
 
 fn build_grid_scroller(state: &App) -> gtk::ScrolledWindow {
 
     state.grid.wall.add_css_class("photo-rows");
 
+    state.grid.wall.connect_selection_changed(|wall| {
+        if wall.choosing() {
+            wall.add_css_class("choosing");
+        } else {
+            wall.remove_css_class("choosing");
+        }
+    });
+
     state.grid.wall.set_factory(
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || make_card(&state)
         ),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |card, index| bind_card(&state, card, index)
         ),
     );
@@ -561,15 +693,18 @@ fn build_grid_scroller(state: &App) -> gtk::ScrolledWindow {
 
     let adjustment = scroller.vadjustment();
     adjustment.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
     adjustment.connect_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
     scroller.connect_map(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| schedule_thumbnails(&state)
     ));
     time_scrolling(&scroller, &adjustment, "grid");
@@ -615,7 +750,8 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
 
     let label = gio::SimpleAction::new("photo-label", Some(&String::static_variant_type()));
     label.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, which| {
             let label = Label::from_name(&which.and_then(|value| value.get::<String>()).unwrap_or_default());
             let ids = match state.stack.visible_child_name().as_deref() == Some("editor") {
@@ -634,23 +770,28 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
 
     let export = gio::SimpleAction::new("photo-export", None);
     export.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        window,
         move |_, _| export_selection(&state, &window)
     ));
     window.add_action(&export);
 
     let copy = gio::SimpleAction::new("photo-copy", None);
     copy.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| copy_from_selection(&state)
     ));
     window.add_action(&copy);
 
     for (paste, ask) in state.copy_paste.paste.iter().zip([false, true]) {
         paste.connect_activate(glib::clone!(
-            #[strong] state,
-            #[weak] window,
+            #[strong]
+            state,
+            #[weak]
+            window,
             move |_, _| paste_settings(&state, &window, ask)
         ));
         window.add_action(paste);
@@ -661,9 +802,10 @@ pub(super) fn install_photo_menu(state: &App, window: &adw::ApplicationWindow) {
     }
     install_preset_actions(state, window);
     install_client_actions(state, window);
-    install_sidecar_action(state, window);
     from_apps::install(state, window);
     install_copy_action(state, window);
+    adjust_time::install(state, window);
+    cullbar::install(state, window);
 
     debug_assert_missing_actions(&menu, window);
 
@@ -682,17 +824,13 @@ fn photo_menu(state: &App) -> gio::Menu {
 
     menu.append_section(None, &menu_marks::copy_section());
 
-    let settings = gio::Menu::new();
-    settings.append(Some("Export…"), Some("win.photo-export"));
-
-    settings.append(Some("Copy File Names"), Some("win.copy-names"));
-
-    settings.append(Some("Copy Settings"), Some("win.photo-copy"));
-    settings.append(Some("Paste Settings"), Some("win.photo-paste"));
-    settings.append(Some("Choose What to Paste…"), Some("win.photo-paste-choose"));
-    settings.append_submenu(Some("Presets"), &state.copy_paste.presets_menu);
-    menu.append_section(None, &settings);
-    menu.append_section(None, &state.libraries.albums_menu);
+    let groups = gio::Menu::new();
+    groups.append_submenu(Some("Edits"), &cullbar::edits_menu(state));
+    groups.append_submenu(Some("Organise"), &cullbar::organise_menu());
+    menu.append_section(None, &groups);
+    let export = gio::Menu::new();
+    export.append(Some("Export…"), Some("win.photo-export"));
+    menu.append_section(None, &export);
 
     let destructive = gio::Menu::new();
     destructive.append(Some("Move to Trash…"), Some("win.photo-delete"));
@@ -707,7 +845,8 @@ fn photo_actions(
 
     let edit = gio::SimpleAction::new("photo-edit", None);
     edit.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             let Some(id) = selected_ids(&state).first().copied() else { return };
             open_photo(&state, id);
@@ -716,7 +855,8 @@ fn photo_actions(
 
     let rate = gio::SimpleAction::new("photo-rate", Some(&i32::static_variant_type()));
     rate.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, stars| {
             let stars = stars.and_then(|value| value.get::<i32>()).unwrap_or(0);
             rate_here(&state, Action::Rate(stars.clamp(0, 5) as u8));
@@ -725,7 +865,8 @@ fn photo_actions(
 
     let flag = gio::SimpleAction::new("photo-flag", Some(&String::static_variant_type()));
     flag.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, which| {
             let which = which.and_then(|value| value.get::<String>()).unwrap_or_default();
             let flag = match which.as_str() {
@@ -739,8 +880,10 @@ fn photo_actions(
 
     let delete_photos = gio::SimpleAction::new("photo-delete", None);
     delete_photos.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        window,
         move |_, _| confirm_delete(&state, &window)
     ));
     (edit, rate, flag, delete_photos)
@@ -750,7 +893,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let zoom_action = gio::SimpleAction::new("zoom", Some(&String::static_variant_type()));
     zoom_action.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, level| {
             let target = match level.and_then(|value| value.get::<String>()).as_deref() {
                 Some("fit") | None => FIT_ZOOM,
@@ -766,7 +910,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let add_mask_action = gio::SimpleAction::new("add-mask", Some(&String::static_variant_type()));
     add_mask_action.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, kind| {
             let kind = match kind.and_then(|value| value.get::<String>()).as_deref() {
                 Some("radial") => MaskKind::Radial,
@@ -783,7 +928,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let pick = gio::SimpleAction::new("pick-mask", Some(&i32::static_variant_type()));
     pick.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, index| {
             let index = index.and_then(|value| value.get::<i32>()).unwrap_or(-1);
             select_mask(&state, usize::try_from(index).ok());
@@ -793,7 +939,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let invert = gio::SimpleAction::new("invert-mask", None);
     invert.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             let Some(index) = state.mask_overlay.selected_mask.get() else { return };
             let inverted = mask_at(&state, index).is_some_and(|mask| mask.inverted);
@@ -805,7 +952,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
     for (name, hair) in [("refine-edge", false), ("refine-hair", true)] {
         let look = gio::SimpleAction::new(name, None);
         look.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _| {
                 let Some(index) = state.mask_overlay.selected_mask.get() else { return };
                 match hair {
@@ -819,7 +967,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let duplicate = gio::SimpleAction::new("duplicate-mask", None);
     duplicate.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             let Some(index) = state.mask_overlay.selected_mask.get() else { return };
             duplicate_mask(&state, index);
@@ -829,7 +978,8 @@ fn install_canvas_and_mask_actions(state: &App, window: &adw::ApplicationWindow)
 
     let delete_mask = gio::SimpleAction::new("delete-mask", None);
     delete_mask.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             let Some(index) = state.mask_overlay.selected_mask.get() else { return };
             remove_mask(&state, index);
@@ -847,8 +997,10 @@ fn install_photo_menu_popover(state: &App, menu: gio::Menu) {
     let marks = menu_marks::build(state, &rows_popover);
     menu_marks::copy_row(state, &rows_popover);
     let open_at = Rc::new(glib::clone!(
-        #[strong] state,
-        #[weak] rows_popover,
+        #[strong]
+        state,
+        #[weak]
+        rows_popover,
         move |x: f64, y: f64| {
 
             state.export.copy.set_enabled(state.grid.wall.chosen() == 1);
@@ -859,28 +1011,37 @@ fn install_photo_menu_popover(state: &App, menu: gio::Menu) {
             rows_popover.popup();
         }
     ));
-    right_click(&state.grid.wall, glib::clone!(
-        #[strong] state,
-        #[strong] open_at,
-        move |x, y| {
-            let Some(index) = state.grid.wall.index_at_point(x, y) else { return };
-            if !state.grid.wall.is_selected(index) {
-                state.grid.wall.select_only(index);
+    right_click(
+        &state.grid.wall,
+        glib::clone!(
+            #[strong]
+            state,
+            #[strong]
+            open_at,
+            move |x, y| {
+                let Some(index) = state.grid.wall.index_at_point(x, y) else { return };
+                if !state.grid.wall.is_selected(index) {
+                    state.grid.wall.select_only(index);
+                }
+                open_at(x, y);
             }
-            open_at(x, y);
-        }
-    ));
+        ),
+    );
     pass_right_clicks(&rows_popover);
 
     let keys = gtk::ShortcutController::new();
     keys.add_shortcut(gtk::Shortcut::new(
         gtk::ShortcutTrigger::parse_string("Menu|<Shift>F10"),
         Some(gtk::CallbackAction::new(glib::clone!(
-            #[strong] state,
-            #[strong] open_at,
+            #[strong]
+            state,
+            #[strong]
+            open_at,
             move |_, _| {
                 let wall = &state.grid.wall;
-                let Some(card) = wall.selected().first().and_then(|index| wall.card(*index)) else { return glib::Propagation::Proceed };
+                let Some(card) = wall.selected().first().and_then(|index| wall.card(*index)) else {
+                    return glib::Propagation::Proceed;
+                };
                 let Some(bounds) = card.compute_bounds(wall) else { return glib::Propagation::Proceed };
                 open_at(f64::from(bounds.x() + 12.0), f64::from(bounds.y() + 12.0));
                 glib::Propagation::Stop
@@ -891,7 +1052,8 @@ fn install_photo_menu_popover(state: &App, menu: gio::Menu) {
 
     let copy = state.export.copy.clone();
     rows_popover.connect_closed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             copy.set_enabled(true);
             hush_card_tooltips(&state, false);
@@ -934,10 +1096,7 @@ pub(super) fn confirm_delete(state: &App, window: &adw::ApplicationWindow) {
     }
 
     let title = match doomed.as_slice() {
-        [(_, path)] => format!(
-            "Move {} to the trash?",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        ),
+        [(_, path)] => format!("Move {} to the trash?", path.file_name().unwrap_or_default().to_string_lossy()),
         many => format!("Move {} photographs to the trash?", many.len()),
     };
 
@@ -945,10 +1104,14 @@ pub(super) fn confirm_delete(state: &App, window: &adw::ApplicationWindow) {
     let dialog = adw::AlertDialog::new(
         Some(&title),
         Some(match synced {
-            true => "The file goes to your desktop's trash and Numa Home's to its own, where each can be put back. \
-                     Put back on either side, it comes back on both, with its edits.",
-            false => "The file goes to your desktop's trash, where it can be put back. \
-                      Its rating, flag and edits are forgotten here and those do not come back.",
+            true => {
+                "The file goes to your desktop's trash and Numa Home's to its own, where each can be put back. \
+                     Put back on either side, it comes back on both, with its edits."
+            }
+            false => {
+                "The file goes to your desktop's trash, where it can be put back. \
+                      Its rating, flag and edits are forgotten here and those do not come back."
+            }
         }),
     );
     dialog.add_response("cancel", "Cancel");
@@ -972,7 +1135,10 @@ pub(super) fn confirm_delete(state: &App, window: &adw::ApplicationWindow) {
                 many => format!("Moving {many} photographs to the trash…"),
             };
             let Ok(results) = busy(&state, &label, move || {
-                paths.iter().map(|path| gio::File::for_path(path).trash(gio::Cancellable::NONE).map_err(|err| err.to_string())).collect::<Vec<_>>()
+                paths
+                    .iter()
+                    .map(|path| gio::File::for_path(path).trash(gio::Cancellable::NONE).map_err(|err| err.to_string()))
+                    .collect::<Vec<_>>()
             })
             .await
             else {

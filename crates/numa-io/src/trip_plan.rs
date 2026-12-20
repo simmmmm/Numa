@@ -30,11 +30,24 @@ pub struct Proposal {
     pub placed: bool,
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 fn date(day: i64) -> (i64, usize, i64) {
     let (year, month, date) = crate::import::civil(day * 86_400);
-    (year as i64, (month as usize).clamp(1, 12), date as i64)
+    (year, (month as usize).clamp(1, 12), date as i64)
 }
 
 pub fn days_named(first: i64, last: i64, year: bool) -> String {
@@ -57,7 +70,14 @@ pub fn propose(shots: &[Shot]) -> Proposal {
         .iter()
         .map(|offered| {
             let mine = shots.iter().filter(|shot| offered.ids.contains(&shot.id)).cloned().collect();
-            let proposed = Proposed { name: offered.town.name.clone(), place: Some(offered.town.clone()), first_day: offered.first_day, last_day: offered.last_day, ids: Vec::new(), shown: Vec::new() };
+            let proposed = Proposed {
+                name: offered.town.name.clone(),
+                place: Some(offered.town.clone()),
+                first_day: offered.first_day,
+                last_day: offered.last_day,
+                ids: Vec::new(),
+                shown: Vec::new(),
+            };
             (proposed, mine)
         })
         .collect();
@@ -69,7 +89,14 @@ pub fn propose(shots: &[Shot]) -> Proposal {
         }
     }
     for (first_day, last_day, mine) in by_gaps(left) {
-        let proposed = Proposed { name: days_named(first_day, last_day, false), place: None, first_day, last_day, ids: Vec::new(), shown: Vec::new() };
+        let proposed = Proposed {
+            name: days_named(first_day, last_day, false),
+            place: None,
+            first_day,
+            last_day,
+            ids: Vec::new(),
+            shown: Vec::new(),
+        };
         chapters.push((proposed, mine));
     }
     let mut made: Vec<Proposed> = chapters
@@ -86,7 +113,9 @@ pub fn propose(shots: &[Shot]) -> Proposal {
             proposed
         })
         .collect();
-    let first_of = |chapter: &Proposed| shots.iter().filter(|shot| chapter.ids.contains(&shot.id)).map(|shot| shot.taken).min().unwrap_or(i64::MAX);
+    let first_of = |chapter: &Proposed| {
+        shots.iter().filter(|shot| chapter.ids.contains(&shot.id)).map(|shot| shot.taken).min().unwrap_or(i64::MAX)
+    };
     made.sort_by_cached_key(|chapter| (first_of(chapter), chapter.name.clone()));
     Proposal { name: trip_name(shots, &made), count: shots.len(), placed: !places.is_empty(), chapters: made }
 }
@@ -94,14 +123,23 @@ pub fn propose(shots: &[Shot]) -> Proposal {
 fn place_of_day(chapters: &[(Proposed, Vec<Shot>)], day: i64) -> Option<usize> {
 
     let that_day = |(_, mine): &(Proposed, Vec<Shot>)| mine.iter().filter(|shot| day_of(shot.taken) == day).count();
-    let busiest = (0..chapters.len()).map(|at| (that_day(&chapters[at]), at)).filter(|(count, _)| *count > 0).max_by_key(|&(count, at)| (count, std::cmp::Reverse(at)));
+    let busiest = (0..chapters.len())
+        .map(|at| (that_day(&chapters[at]), at))
+        .filter(|(count, _)| *count > 0)
+        .max_by_key(|&(count, at)| (count, std::cmp::Reverse(at)));
     if let Some((_, at)) = busiest {
         return Some(at);
     }
-    let holding = (0..chapters.len()).filter(|&at| (chapters[at].0.first_day..=chapters[at].0.last_day).contains(&day)).min_by_key(|&at| (chapters[at].0.last_day - chapters[at].0.first_day, at));
+    let holding = (0..chapters.len())
+        .filter(|&at| (chapters[at].0.first_day..=chapters[at].0.last_day).contains(&day))
+        .min_by_key(|&at| (chapters[at].0.last_day - chapters[at].0.first_day, at));
 
     let apart = |at: usize| (chapters[at].0.first_day - day).max(day - chapters[at].0.last_day);
-    holding.or_else(|| (0..chapters.len()).filter(|&at| chapters[at].0.place.is_some() && apart(at) == 1).min_by_key(|&at| (chapters[at].0.first_day, at)))
+    holding.or_else(|| {
+        (0..chapters.len())
+            .filter(|&at| chapters[at].0.place.is_some() && apart(at) == 1)
+            .min_by_key(|&at| (chapters[at].0.first_day, at))
+    })
 }
 
 fn by_gaps(mut shots: Vec<Shot>) -> Vec<(i64, i64, Vec<Shot>)> {
@@ -121,7 +159,8 @@ fn by_gaps(mut shots: Vec<Shot>) -> Vec<(i64, i64, Vec<Shot>)> {
 }
 
 fn trip_name(shots: &[Shot], chapters: &[Proposed]) -> String {
-    let positions: Vec<(f64, f64)> = shots.iter().filter_map(|shot| shot.town.as_ref()).map(|town| (town.latitude, town.longitude)).collect();
+    let positions: Vec<(f64, f64)> =
+        shots.iter().filter_map(|shot| shot.town.as_ref()).map(|town| (town.latitude, town.longitude)).collect();
     let mut towns: Vec<&str> = Vec::new();
     for town in chapters.iter().filter_map(|chapter| chapter.place.as_ref()) {
 
@@ -149,12 +188,19 @@ fn km(town: &Town, place: (f64, f64)) -> f64 {
     6371.0 * (x * x + y * y).sqrt()
 }
 
-pub fn candidates(chapter: Option<&AlbumChapter>, day: Option<i64>, pool: &[&Shot], album_span: Option<(i64, i64)>) -> Vec<i64> {
+pub fn candidates(
+    chapter: Option<&AlbumChapter>,
+    day: Option<i64>,
+    pool: &[&Shot],
+    album_span: Option<(i64, i64)>,
+) -> Vec<i64> {
     let place = chapter.and_then(|chapter| chapter.place.as_ref()).map(|place| (place.latitude, place.longitude));
     let span = album_span.map(|(first, last)| (day_of(first) - 1, day_of(last) + 1));
     let week = album_span.map(|(first, last)| (day_of(first) - NEAR, day_of(last) + NEAR));
     let days = day.map(|day| (day, day)).or_else(|| chapter.and_then(|chapter| chapter.days));
-    let on = |shot: &Shot, days: Option<(i64, i64)>| days.is_some_and(|(first, last)| (first..=last).contains(&day_of(shot.taken)));
+    let on = |shot: &Shot, days: Option<(i64, i64)>| {
+        days.is_some_and(|(first, last)| (first..=last).contains(&day_of(shot.taken)))
+    };
     let wanted = |shot: &&&Shot| match (days, place) {
         (Some(_), _) if day.is_some() => on(shot, days),
         (Some(_), Some(here)) => on(shot, days) || chapters::taken_there(shot, here, span),
@@ -169,6 +215,13 @@ pub fn candidates(chapter: Option<&AlbumChapter>, day: Option<i64>, pool: &[&Sho
         (None, _) => 0.0,
     };
     found.sort_by(|a, b| far(a).total_cmp(&far(b)).then((a.taken, a.id).cmp(&(b.taken, b.id))));
+    found.truncate(MOST_OFFERED);
+    found.iter().map(|shot| shot.id).collect()
+}
+
+pub fn nearest_first(day: i64, album: &[Shot], here: impl Fn(i64) -> bool) -> Vec<i64> {
+    let mut found: Vec<&Shot> = album.iter().filter(|shot| !(here(shot.id) && day_of(shot.taken) == day)).collect();
+    found.sort_by_key(|shot| ((day_of(shot.taken) - day).abs(), shot.taken, shot.id));
     found.truncate(MOST_OFFERED);
     found.iter().map(|shot| shot.id).collect()
 }

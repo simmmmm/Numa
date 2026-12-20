@@ -66,7 +66,8 @@ pub(super) fn build_reference_pane(state: &App) -> gtk::Box {
 
     for adjustment in [state.zooming.scroller.hadjustment(), state.zooming.scroller.vadjustment()] {
         adjustment.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| queue_reference(&state)
         ));
     }
@@ -75,9 +76,12 @@ pub(super) fn build_reference_pane(state: &App) -> gtk::Box {
 }
 
 pub(super) fn wire_reference_toggles(state: &App) {
-    for (button, show) in [(&state.reference.button, set_reference as fn(&App)), (&state.reference.camera_button, show_camera)] {
+    for (button, show) in
+        [(&state.reference.button, set_reference as fn(&App)), (&state.reference.camera_button, show_camera)]
+    {
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| match (state.reference.switching.get(), button.is_active()) {
                 (true, _) => (),
                 (false, true) => show(&state),
@@ -93,23 +97,20 @@ pub(super) fn set_reference(state: &App) {
         let mut open = state.open.borrow_mut();
         open.as_mut().map(|photo| {
             let name = match &photo.source {
-                Source::Photo { path, .. } => {
-                    path.file_name().map(|name| name.to_string_lossy().into_owned())
-                }
+                Source::Photo { path, .. } => path.file_name().map(|name| name.to_string_lossy().into_owned()),
                 Source::Bracket { paths, .. } => Some(format!("Merge of {} frames", paths.len())),
             };
 
             let key = colour_key(&photo.document);
             if key != photo.working_key {
                 photo.inputs = render_inputs(&photo.document);
-                photo.working =
-                    Arc::new(render::to_working_space(&photo.document, &*photo.proxy, &photo.inputs));
+                photo.working = Arc::new(render::to_working_space(&photo.document, &*photo.proxy, &photo.inputs));
                 photo.working_key = key;
                 photo.draft = None;
             }
             let scale = photo.proxy.width.max(photo.proxy.height) as f32
                 / photo.full_size.0.max(photo.full_size.1).max(1) as f32;
-            let document = render::with_masks_resolved(&photo.document, &*photo.working);
+            let document = render::with_masks_resolved(&photo.document, &photo.working);
             (render::apply_stack(&document, &*photo.working, scale), name)
         })
     };
@@ -117,10 +118,14 @@ pub(super) fn set_reference(state: &App) {
         only_active(state, None);
         return;
     };
-    hold_frame(state, &frame, &match name {
-        Some(name) => format!("Reference \u{00b7} {name}"),
-        None => "Reference".to_string(),
-    });
+    hold_frame(
+        state,
+        &frame,
+        &match name {
+            Some(name) => format!("Reference \u{00b7} {name}"),
+            None => "Reference".to_string(),
+        },
+    );
     state.toast("This frame is the reference \u{2014} step to another to compare");
 }
 
@@ -176,7 +181,8 @@ pub(super) fn show_camera(state: &App) {
     state.reference.picture.set_paintable(gtk::gdk::Paintable::NONE);
     let generation = state.reference.generation.get();
     glib::spawn_future_local(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         async move {
             let found = gio::spawn_blocking(move || raw::embedded_preview(&path)).await;
             if state.reference.generation.get() != generation {
@@ -209,7 +215,8 @@ pub(super) fn queue_reference(state: &App) {
         return;
     }
     glib::idle_add_local_once(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || {
             state.reference.pending.set(false);
             place_reference(&state);
@@ -238,8 +245,7 @@ fn place_reference(state: &App) {
     }
 
     let placement = visible_rect(state).and_then(|visible| {
-        let pane =
-            (state.reference.picture.width() as f64, state.reference.picture.height() as f64);
+        let pane = (state.reference.picture.width() as f64, state.reference.picture.height() as f64);
         let image = (texture.width() as f64, texture.height() as f64);
         let scale = effective_zoom(state) / device_scale(state);
         match state.reference.held.get() {
@@ -281,15 +287,9 @@ fn pane_window(
 
     let per_pixel = scale * frame.0 / image.0;
     let window = (pane.0 / per_pixel, pane.1 / per_pixel);
-    let centre = (
-        (region[0] + region[2] / 2.0) as f64 * image.0,
-        (region[1] + region[3] / 2.0) as f64 * image.1,
-    );
+    let centre = ((region[0] + region[2] / 2.0) as f64 * image.0, (region[1] + region[3] / 2.0) as f64 * image.1);
 
-    Some(Placement {
-        frame: window,
-        tile: (window.0 / 2.0 - centre.0, window.1 / 2.0 - centre.1, image.0, image.1),
-    })
+    Some(Placement { frame: window, tile: (window.0 / 2.0 - centre.0, window.1 / 2.0 - centre.1, image.0, image.1) })
 }
 
 pub(super) fn camera_note(state: &App) -> String {
@@ -301,10 +301,8 @@ pub(super) fn camera_note(state: &App) -> String {
     let open = state.open.borrow();
     let Some(photo) = open.as_ref() else { return String::new() };
 
-    let (long, sensor) = (
-        camera.width().max(camera.height()) as f64,
-        photo.full_size.0.max(photo.full_size.1).max(1) as f64,
-    );
+    let (long, sensor) =
+        (camera.width().max(camera.height()) as f64, photo.full_size.0.max(photo.full_size.1).max(1) as f64);
     match long >= sensor * 0.99 {
         true => " \u{00b7} camera".to_string(),
         false => format!(" \u{00b7} camera preview {long:.0} px, \u{00d7}{:.2}", sensor / long),
@@ -328,10 +326,8 @@ mod tests {
 
         assert!((drawn * camera.0 / sensor.0 - 1.0).abs() < 1e-9);
 
-        let (centre_x, centre_y) = (
-            (placement.tile.0 + 0.75 * camera.0) * drawn,
-            (placement.tile.1 + 0.375 * camera.1) * drawn,
-        );
+        let (centre_x, centre_y) =
+            ((placement.tile.0 + 0.75 * camera.0) * drawn, (placement.tile.1 + 0.375 * camera.1) * drawn);
         assert!((centre_x - pane.0 / 2.0).abs() < 1e-9, "{centre_x}");
         assert!((centre_y - pane.1 / 2.0).abs() < 1e-9, "{centre_y}");
     }
@@ -342,9 +338,7 @@ mod tests {
         let region = [0.4, 0.1, 0.2, 0.3];
         let scale = 1.0;
 
-        for (image, frame) in
-            [((1600.0, 2400.0), (5152.0, 7728.0)), ((2400.0, 1600.0), (6000.0, 4000.0))]
-        {
+        for (image, frame) in [((1600.0, 2400.0), (5152.0, 7728.0)), ((2400.0, 1600.0), (6000.0, 4000.0))] {
             let placement = pane_window(pane, image, frame, scale, region).unwrap();
             let drawn = pane.0 / placement.frame.0;
 

@@ -26,6 +26,8 @@ pub(super) struct State {
 
     pub(super) sides: Vec<gtk::SpinButton>,
     pub(super) custom_rows: gtk::Box,
+
+    pub(super) custom_button: RefCell<Option<gtk::ToggleButton>>,
     pub(super) controls: gtk::Box,
 
     pub(super) at_open: Rc<Cell<Option<([f32; 4], f32, f32)>>>,
@@ -57,6 +59,7 @@ impl State {
             guide_lines: Rc::new(RefCell::new(Vec::new())),
             sides: (0..2).map(|_| gtk::SpinButton::with_range(1.0, 99.0, 1.0)).collect(),
             custom_rows: gtk::Box::new(gtk::Orientation::Vertical, 0),
+            custom_button: RefCell::new(None),
             controls: gtk::Box::new(gtk::Orientation::Vertical, 0),
             at_open: Rc::new(Cell::new(None)),
             level_waiting: Waiting::new("Looking for the horizon", &level),
@@ -88,7 +91,8 @@ pub(super) fn build_crop_controls(state: &App) -> (gtk::Box, gtk::Box) {
     follow_straighten(state);
 
     straighten.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if !state.applying.get() {
                 commit_crop(&state);
@@ -100,7 +104,8 @@ pub(super) fn build_crop_controls(state: &App) -> (gtk::Box, gtk::Box) {
     word_or_spinner(&level, "Auto", &state.crop.level_waiting);
     level.set_tooltip_text(Some("Level the photograph by its horizon and its verticals"));
     level.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| auto_level(&state)
     ));
 
@@ -111,7 +116,8 @@ pub(super) fn build_crop_controls(state: &App) -> (gtk::Box, gtk::Box) {
     word_or_spinner(&auto, "Auto", &state.crop.upright_waiting);
     auto.set_tooltip_text(Some("Square up converging verticals; Horizontal is Guided's"));
     auto.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| auto_perspective(&state)
     ));
 
@@ -127,7 +133,8 @@ pub(super) fn build_crop_controls(state: &App) -> (gtk::Box, gtk::Box) {
         let scale = state.crop.perspective[index].clone();
         scale.set_tooltip_text(Some(tooltip));
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if !state.applying.get() {
                     read_perspective(&state);
@@ -161,7 +168,8 @@ fn aspect_buttons(state: &App) -> (gtk::Box, Option<gtk::ToggleButton>) {
     let choose = |row: &gtk::Box, button: &gtk::ToggleButton, ratio: Rc<dyn Fn(&App) -> Option<f32>>| {
         button.set_hexpand(true);
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| {
                 if !button.is_active() || state.applying.get() {
                     return;
@@ -192,6 +200,7 @@ fn aspect_buttons(state: &App) -> (gtk::Box, Option<gtk::ToggleButton>) {
         state.crop.ratios.borrow_mut().push((button, sides));
     }
     let custom = gtk::ToggleButton::with_label("Custom");
+    *state.crop.custom_button.borrow_mut() = Some(custom.clone());
     custom.set_group(Some(&free));
     custom.set_tooltip_text(Some("A ratio of your own"));
     choose(&rows[0], &custom, Rc::new(|state| Some(ratio_of(state.crop.custom.get(), state.crop.landscape.get()))));
@@ -204,7 +213,8 @@ fn press_again_to_turn(state: &App, button: &gtk::ToggleButton) {
     button.set_tooltip_text(Some("Press again for landscape or portrait"));
     let chosen = Rc::new(Cell::new(false));
     button.connect_toggled(glib::clone!(
-        #[strong] chosen,
+        #[strong]
+        chosen,
         move |button| {
             chosen.set(button.is_active());
 
@@ -213,7 +223,8 @@ fn press_again_to_turn(state: &App, button: &gtk::ToggleButton) {
         }
     ));
     button.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if !chosen.replace(false) {
                 swap_orientation(&state);
@@ -222,8 +233,28 @@ fn press_again_to_turn(state: &App, button: &gtk::ToggleButton) {
     ));
 }
 
+pub(super) fn crop_to(state: &App, sides: (f32, f32)) {
+    show_panel_tab(state, "crop");
+    state.crop.custom.set(sides);
+    state.crop.landscape.set(frame_aspect(state) >= 1.0);
+    label_ratios(state);
+    let Some(custom) = state.crop.custom_button.borrow().clone() else { return };
+    if custom.is_active() {
+        let ratio = ratio_of(sides, state.crop.landscape.get());
+        state.crop.ratio.set(Some(ratio));
+        apply_aspect(state, ratio);
+        commit_crop(state);
+    } else {
+        custom.set_active(true);
+    }
+}
+
 fn ratio_of((long, short): (f32, f32), landscape: bool) -> f32 {
-    if landscape { long / short } else { short / long }
+    if landscape {
+        long / short
+    } else {
+        short / long
+    }
 }
 
 pub(super) fn label_ratios(state: &App) {
@@ -245,8 +276,10 @@ fn custom_rows(state: &App, custom: &gtk::ToggleButton) {
     for (side, name) in state.crop.sides.iter().zip(["Width", "Height"]) {
         rows.append(&named_row(name, side));
         side.connect_value_changed(glib::clone!(
-            #[strong] state,
-            #[weak] custom,
+            #[strong]
+            state,
+            #[weak]
+            custom,
             move |_| {
                 if state.applying.get() {
                     return;
@@ -268,7 +301,8 @@ fn custom_rows(state: &App, custom: &gtk::ToggleButton) {
     }
     rows.set_visible(custom.is_active());
     custom.connect_toggled(glib::clone!(
-        #[weak] rows,
+        #[weak]
+        rows,
         move |custom| rows.set_visible(custom.is_active())
     ));
 }
@@ -316,7 +350,8 @@ fn turn_buttons(state: &App) -> gtk::Box {
         button.set_hexpand(true);
         button.set_tooltip_text(Some("Turn a quarter"));
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 {
                     let mut open = state.open.borrow_mut();
@@ -359,7 +394,8 @@ fn turn_buttons(state: &App) -> gtk::Box {
         button.set_hexpand(true);
         button.set_tooltip_text(Some(tooltip));
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| flip_frame(&state, vertical)
         ));
         turns.append(&button);
@@ -375,8 +411,10 @@ fn finish_buttons(state: &App, free: &Option<gtk::ToggleButton>) -> gtk::Box {
     reset.set_hexpand(true);
     reset.set_tooltip_text(Some("The whole frame again"));
     reset.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] free,
+        #[strong]
+        state,
+        #[strong]
+        free,
         move |_| {
 
             state.crop.ratio.set(None);
@@ -409,7 +447,8 @@ fn finish_buttons(state: &App, free: &Option<gtk::ToggleButton>) -> gtk::Box {
     done.set_hexpand(true);
     done.set_tooltip_text(Some("Keep this crop and leave the tool"));
     done.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             commit_crop(&state);
             show_panel_tab(&state, "light");
@@ -421,7 +460,8 @@ fn finish_buttons(state: &App, free: &Option<gtk::ToggleButton>) -> gtk::Box {
 
 fn follow_straighten(state: &App) {
     state.crop.straighten.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |scale| {
             if !state.applying.get() && is_cropping(&state) {
                 hud::show("Straighten", &format!("{}\u{b0}", Readout::Signed(1).format(scale.value())));

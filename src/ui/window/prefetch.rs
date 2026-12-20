@@ -159,7 +159,8 @@ pub(super) fn on_screen(state: &App, generation: u64) {
                 let inputs = render_inputs(&document);
                 let working = Arc::new(render::to_working_space(&document, &*prepared.0, &inputs));
                 raw::stopped()?;
-                let first = (render_ahead && document.masks().is_empty()).then(|| first_frame(&document, &working, &prepared));
+                let first =
+                    (render_ahead && document.masks().is_empty()).then(|| first_frame(&document, &working, &prepared));
                 Ok((prepared, Some((edits, inputs, working, first))))
             })
         });
@@ -183,7 +184,11 @@ pub(super) fn take(ahead: &State, path: &Path, mtime: i64, edge: u32) -> Option<
     let mut held = slot.take()?;
     held.stop = None;
     if timing() {
-        log::info!("ahead: {} opened {} ms after it started", path.file_name().unwrap_or_default().to_string_lossy(), held.started.elapsed().as_millis());
+        log::info!(
+            "ahead: {} opened {} ms after it started",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            held.started.elapsed().as_millis()
+        );
     }
 
     let decoded = std::mem::replace(&mut held.decoded, mpsc::channel().1);
@@ -294,7 +299,8 @@ pub(super) fn stand_in(state: &App, photo: &Photo, generation: u64) {
     let asked = timing().then(std::time::Instant::now);
     let state = state.clone();
     glib::spawn_future_local(async move {
-        let Ok(Some(image)) = gio::spawn_blocking(move || image::open(&file).ok().map(|image| image.into_rgb8())).await else {
+        let Ok(Some(image)) = gio::spawn_blocking(move || image::open(&file).ok().map(|image| image.into_rgb8())).await
+        else {
             return;
         };
 
@@ -315,7 +321,8 @@ mod tests {
     fn holding(path: &str, decoded: mpsc::Receiver<Decoded>) -> State {
         let ahead = State::default();
         let (stop, started) = (Some(Arc::new(AtomicBool::new(false))), std::time::Instant::now());
-        *ahead.slot.borrow_mut() = Some(Ahead { path: PathBuf::from(path), mtime: 7, edge: 1920, decoded, stop, started });
+        *ahead.slot.borrow_mut() =
+            Some(Ahead { path: PathBuf::from(path), mtime: 7, edge: 1920, decoded, stop, started });
         ahead
     }
 

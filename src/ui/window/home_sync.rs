@@ -23,6 +23,8 @@ thread_local! {
 
     static MARKS: RefCell<Vec<(i64, glib::WeakRef<gtk::Image>)>> = const { RefCell::new(Vec::new()) };
 
+    static BAR: RefCell<Option<(i64, glib::WeakRef<gtk::MenuButton>)>> = const { RefCell::new(None) };
+
     static WAYS: RefCell<HashMap<i64, Option<(Way, bool)>>> = RefCell::default();
 }
 
@@ -37,7 +39,9 @@ impl Shown {
     fn said(self) -> String {
         let n = |n: usize| places::grouped(n as i64);
         match self {
-            Shown { syncing: Some((done, total)), .. } => format!("Syncing \u{b7} {} of {}", n(done.min(total)), n(total)),
+            Shown { syncing: Some((done, total)), .. } => {
+                format!("Syncing \u{b7} {} of {}", n(done.min(total)), n(total))
+            }
             Shown { waits: true, .. } => format!("Waits for {NUMA_HOME}"),
             Shown { to_send: 0, .. } => "Synced".to_string(),
             Shown { to_send, .. } => format!("{} to send", n(to_send)),
@@ -46,7 +50,20 @@ impl Shown {
 }
 
 pub(super) fn sync_said(state: &App, library: i64) -> Option<String> {
-    is_synced(state, library).then(|| SHOWN.with(|shown| shown.borrow().get(&library).copied().unwrap_or_default()).said())
+    is_synced(state, library)
+        .then(|| SHOWN.with(|shown| shown.borrow().get(&library).copied().unwrap_or_default()).said())
+}
+
+fn bar_words(shown: Shown) -> String {
+    match shown.syncing {
+        Some((done, total)) => format!("Syncing {}", places::grouped(total.saturating_sub(done) as i64)),
+        None => "Synced".to_string(),
+    }
+}
+
+pub(super) fn follow_bar(library: i64, button: &gtk::MenuButton) {
+    button.set_label(&bar_words(SHOWN.with(|shown| shown.borrow().get(&library).copied().unwrap_or_default())));
+    BAR.with(|bar| *bar.borrow_mut() = Some((library, button.downgrade())));
 }
 
 pub(super) fn follow_caption(library: i64, label: &gtk::Label, before: &str) {
@@ -77,6 +94,13 @@ fn say_state(_state: &App, library: i64, change: impl FnOnce(&mut Shown)) {
         for (_, label, before) in captions.borrow().iter().filter(|(id, ..)| *id == library) {
             if let Some(label) = label.upgrade() {
                 label.set_text(&format!("{before}{}", now.said()));
+            }
+        }
+    });
+    BAR.with(|bar| {
+        if let Some((_, button)) = bar.borrow().as_ref().filter(|(id, _)| *id == library) {
+            if let Some(button) = button.upgrade() {
+                button.set_label(&bar_words(now));
             }
         }
     });
@@ -115,7 +139,10 @@ pub(super) fn home_root() -> PathBuf {
 }
 
 pub(super) fn browse_root() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".cache")).join("numa").join("home-libraries")
+    dirs::cache_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".cache"))
+        .join("numa")
+        .join("home-libraries")
 }
 
 pub(super) fn is_cache_only(library: &Library) -> bool {
@@ -190,9 +217,17 @@ pub(super) fn move_folder(from: &Path, to: &Path) -> Result<(), String> {
         return Ok(());
     }
     let size = preferences::folder_size(from, &[]);
-    let free = gio::File::for_path(to.parent().unwrap_or(to)).query_filesystem_info("filesystem::free", gio::Cancellable::NONE).map(|info| info.attribute_uint64("filesystem::free")).unwrap_or(u64::MAX);
+    let free = gio::File::for_path(to.parent().unwrap_or(to))
+        .query_filesystem_info("filesystem::free", gio::Cancellable::NONE)
+        .map(|info| info.attribute_uint64("filesystem::free"))
+        .unwrap_or(u64::MAX);
     if free <= size {
-        return Err(format!("{} needs {}, and has {} free", to.display(), glib::format_size(size), glib::format_size(free)));
+        return Err(format!(
+            "{} needs {}, and has {} free",
+            to.display(),
+            glib::format_size(size),
+            glib::format_size(free)
+        ));
     }
     copy_all(from, to).map_err(said)?;
 
@@ -208,7 +243,9 @@ fn same_files(from: &Path, to: &Path) -> std::io::Result<bool> {
         let there = to.join(entry.file_name());
         let same = match entry.file_type()?.is_dir() {
             true => same_files(&entry.path(), &there)?,
-            false => there.exists() && numa::io::offload::hash_file(&entry.path())? == numa::io::offload::hash_file(&there)?,
+            false => {
+                there.exists() && numa::io::offload::hash_file(&entry.path())? == numa::io::offload::hash_file(&there)?
+            }
         };
         if !same {
             return Ok(false);
@@ -238,8 +275,10 @@ fn way_synced(state: &App, library: i64) -> Option<(Way, bool)> {
     }
     let known = linked(state, library).map(|link| {
         let path = state.libraries.all.borrow().iter().find(|it| it.id == library).map(|it| it.path.clone());
-        let path = path.or_else(|| state.catalog.libraries().ok()?.into_iter().find(|it| it.id == library).map(|it| it.path));
-        let way = sync::way(&link, path.is_some_and(|path| path.starts_with(home_root()) || path.starts_with(browse_root())));
+        let path =
+            path.or_else(|| state.catalog.libraries().ok()?.into_iter().find(|it| it.id == library).map(|it| it.path));
+        let way =
+            sync::way(&link, path.is_some_and(|path| path.starts_with(home_root()) || path.starts_with(browse_root())));
         (way, sync::synced(&link, way))
     });
     WAYS.with(|ways| ways.borrow_mut().insert(library, known));
@@ -266,7 +305,9 @@ pub(super) fn unlink(state: &App, library: i64) {
 
 pub(super) fn keep(state: &App, library: i64, link: &Link) {
     WAYS.with(|ways| ways.borrow_mut().remove(&library));
-    let saved = serde_json::to_string(link).map_err(|err| err.to_string()).and_then(|json| state.catalog.set_library_setting(library, sync::LINK, Some(&json)));
+    let saved = serde_json::to_string(link)
+        .map_err(|err| err.to_string())
+        .and_then(|json| state.catalog.set_library_setting(library, sync::LINK, Some(&json)));
     if let Err(err) = saved {
         log::warn!("Numa Home: the link could not be kept: {err}");
     }
@@ -293,44 +334,58 @@ pub(super) fn import_group(state: &App, dialog: &adw::Dialog, go: &gtk::Button) 
     group.set_title(NUMA_HOME);
     group.set_header_suffix(Some(&spinner("Asking Numa Home")));
     let library_row = adw::ComboRow::new();
-    library_row.set_title("Library");
+    library_row.set_title("Folder");
     group.add(&library_row);
     let libraries: Rc<RefCell<Vec<sync::Library>>> = Rc::default();
     let listed: Rc<RefCell<Vec<Remote>>> = Rc::default();
     let months: Rc<RefCell<Vec<(sync::Month, gtk::CheckButton, adw::ActionRow)>>> = Rc::default();
 
     let count = Rc::new(glib::clone!(
-        #[weak] go,
-        #[weak] group,
-        #[strong] months,
+        #[weak]
+        go,
+        #[weak]
+        group,
+        #[strong]
+        months,
         move || {
             let months = months.borrow();
-            let ticked: usize = months.iter().filter(|(_, check, _)| check.is_active()).map(|(month, ..)| month.count).sum();
+            let ticked: usize =
+                months.iter().filter(|(_, check, _)| check.is_active()).map(|(month, ..)| month.count).sum();
             go.set_label(&import_label(ticked));
             go.set_sensitive(ticked > 0);
 
-            group.set_description(Some("Tick the months to bring").filter(|_| ticked == 0 && !months.is_empty()));
+            group.set_description((ticked == 0 && !months.is_empty()).then_some("Tick the months to bring"));
         }
     ));
     count();
 
     let turn: Rc<Cell<u32>> = Rc::default();
     let show = Rc::new(glib::clone!(
-        #[strong] turn,
-        #[strong] account,
-        #[strong] libraries,
-        #[strong] listed,
-        #[strong] months,
-        #[strong] count,
-        #[weak] group,
+        #[strong]
+        turn,
+        #[strong]
+        account,
+        #[strong]
+        libraries,
+        #[strong]
+        listed,
+        #[strong]
+        months,
+        #[strong]
+        count,
+        #[weak]
+        group,
         move |at: usize| {
             let Some(library) = libraries.borrow().get(at).cloned() else { return };
             let mine = turn.get() + 1;
             turn.set(mine);
             group.set_header_suffix(Some(&spinner("Asking Numa Home")));
-            let (account, listed, months, count, turn) = (account.clone(), listed.clone(), months.clone(), count.clone(), turn.clone());
+            let (account, listed, months, count, turn) =
+                (account.clone(), listed.clone(), months.clone(), count.clone(), turn.clone());
             glib::spawn_future_local(async move {
-                let out = curl(sync::list_photos(&account.address, &library.id, 0), account.header(), &Running::default()).await;
+                let out =
+                    curl(sync::list_photos(&account.address, &library.id, 0), account.header(), &Running::default())
+                        .await;
                 if turn.get() != mine {
                     return;
                 }
@@ -353,7 +408,8 @@ pub(super) fn import_group(state: &App, dialog: &adw::Dialog, go: &gtk::Button) 
                     row.add_prefix(&check);
                     row.set_activatable_widget(Some(&check));
                     check.connect_toggled(glib::clone!(
-                        #[strong] count,
+                        #[strong]
+                        count,
                         move |_| count()
                     ));
                     group.add(&row);
@@ -365,24 +421,33 @@ pub(super) fn import_group(state: &App, dialog: &adw::Dialog, go: &gtk::Button) 
         }
     ));
     library_row.connect_selected_notify(glib::clone!(
-        #[strong] show,
+        #[strong]
+        show,
         move |row| show(row.selected() as usize)
     ));
 
     glib::spawn_future_local(glib::clone!(
-        #[strong] account,
-        #[strong] libraries,
-        #[weak] group,
-        #[weak] library_row,
+        #[strong]
+        account,
+        #[strong]
+        libraries,
+        #[weak]
+        group,
+        #[weak]
+        library_row,
         async move {
             let out = curl(sync::list_libraries(&account.address), account.header(), &Running::default()).await;
             group.set_header_suffix(gtk::Widget::NONE);
             match sync::libraries(&out) {
-                Ok(list) if list.is_empty() => group.set_description(Some("No libraries on Numa Home yet")),
+                Ok(list) if list.is_empty() => group.set_description(Some("No folders on Numa Home yet")),
                 Ok(list) => {
-                    let names: Vec<String> = list.iter().map(|library| format!("{} \u{b7} {}", library.name, photos(library.count as usize))).collect();
+                    let names: Vec<String> = list
+                        .iter()
+                        .map(|library| format!("{} \u{b7} {}", library.name, photos(library.count as usize)))
+                        .collect();
                     *libraries.borrow_mut() = list;
-                    library_row.set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
+                    library_row
+                        .set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
                     show(library_row.selected() as usize);
                 }
                 Err(failure) => group.set_description(Some(&said(failure, &account))),
@@ -391,20 +456,33 @@ pub(super) fn import_group(state: &App, dialog: &adw::Dialog, go: &gtk::Button) 
     ));
 
     go.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[weak] group,
-        #[weak] library_row,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[weak]
+        group,
+        #[weak]
+        library_row,
         move |_| {
 
             if group.parent().is_none() {
                 return;
             }
             let Some(library) = libraries.borrow().get(library_row.selected() as usize).cloned() else { return };
-            let keys: HashSet<String> = months.borrow().iter().filter(|(_, check, _)| check.is_active()).map(|(month, ..)| month.key.clone()).collect();
+            let keys: HashSet<String> = months
+                .borrow()
+                .iter()
+                .filter(|(_, check, _)| check.is_active())
+                .map(|(month, ..)| month.key.clone())
+                .collect();
             let all = listed.borrow().clone();
 
-            let ticked = all.iter().filter(|photo| keys.contains(&sync::month_of(photo))).map(|photo| photo.path.clone()).collect();
+            let ticked = all
+                .iter()
+                .filter(|photo| keys.contains(&sync::month_of(photo)))
+                .map(|photo| photo.path.clone())
+                .collect();
             let since = sync::next_since(0, &all);
             dialog.close();
             bring(&state, library, all, since, (ticked, None));
@@ -415,14 +493,15 @@ pub(super) fn import_group(state: &App, dialog: &adw::Dialog, go: &gtk::Button) 
 
 fn home_folder(state: &App, from: &sync::Library, account: &Account, at: &Path) -> Result<Library, String> {
     let known_by_link = state.catalog.libraries()?.into_iter().find(|library| {
-        linked(state, library.id).is_some_and(|link| link.library == from.id && api::same_server(&link.address, &account.address))
+        linked(state, library.id)
+            .is_some_and(|link| link.library == from.id && api::same_server(&link.address, &account.address))
     });
     if let Some(library) = known_by_link {
         let library = settle_here_if(state, library, at)?;
         std::fs::create_dir_all(&library.path).map_err(|err| format!("{}: {err}", library.path.display()))?;
         return Ok(library);
     }
-    let root = at.join(from.name.replace('/', "-"));
+    let root = at.join(sync::folder_name(&from.name));
     std::fs::create_dir_all(&root).map_err(|err| format!("{}: {err}", root.display()))?;
     let known = state.catalog.libraries()?.into_iter().find(|library| library.path == root);
     let library = known.map_or_else(|| state.catalog.add_library(&root), Ok)?;
@@ -435,7 +514,7 @@ fn home_folder(state: &App, from: &sync::Library, account: &Account, at: &Path) 
     });
 
     if link.library != from.id || !api::same_server(&link.address, &account.address) {
-        return Err(format!("{} is kept at {NUMA_HOME} as another library", root.display()));
+        return Err(format!("{} is kept at {NUMA_HOME} as another folder", root.display()));
     }
     keep(state, library.id, &link);
     Ok(library)
@@ -453,7 +532,14 @@ fn bring(state: &App, from: sync::Library, photos: Vec<Remote>, since: i64, then
     with_photos_root(&state.clone(), move |root| bring_into(&state, &root, from, photos, since, then));
 }
 
-fn bring_into(state: &App, root: &Path, from: sync::Library, photos: Vec<Remote>, since: i64, then: (Vec<String>, Option<String>)) {
+fn bring_into(
+    state: &App,
+    root: &Path,
+    from: sync::Library,
+    photos: Vec<Remote>,
+    since: i64,
+    then: (Vec<String>, Option<String>),
+) {
     let account = account(state);
     let library = match home_folder(state, &from, &account, root) {
         Ok(library) => library,
@@ -463,7 +549,7 @@ fn bring_into(state: &App, root: &Path, from: sync::Library, photos: Vec<Remote>
     let since = since.max(link.since);
 
     if ROUND.with(|round| round.replace(true)) {
-        return state.toast(&format!("{NUMA_HOME} is busy with this library; import again in a moment"));
+        return state.toast(&format!("{NUMA_HOME} is busy with this folder; import again in a moment"));
     }
     state.libraries.filter.borrow_mut().in_one_library();
     reload_libraries(state);
@@ -478,7 +564,9 @@ pub(super) fn adopt(state: &App, catch_up: bool) {
     }
     let state = state.clone();
     glib::spawn_future_local(async move {
-        let listed = match sync::libraries(&curl(sync::list_libraries(&account.address), account.header(), &Running::default()).await) {
+        let listed = match sync::libraries(
+            &curl(sync::list_libraries(&account.address), account.header(), &Running::default()).await,
+        ) {
             Ok(listed) => listed,
             Err(failure) => return log::info!("Numa Home: {}", said(failure, &account)),
         };
@@ -491,17 +579,35 @@ pub(super) fn adopt(state: &App, catch_up: bool) {
             .filter(|link| api::same_server(&link.address, &account.address))
             .collect();
 
-        let new = listed.into_iter().filter(|from| !links.iter().any(|link| link.library == from.id || (link.library.is_empty() && link.name == from.name)));
-        let made: Vec<Library> = new.filter_map(|from| home_folder(&state, &from, &account, &browse_root()).map_err(|err| log::info!("Numa Home: {err}")).ok()).collect();
+        let new = listed.into_iter().filter(|from| {
+            !links.iter().any(|link| link.library == from.id || (link.library.is_empty() && link.name == from.name))
+        });
+        let made: Vec<Library> = new
+            .filter_map(|from| {
+                home_folder(&state, &from, &account, &browse_root()).map_err(|err| log::info!("Numa Home: {err}")).ok()
+            })
+            .collect();
         if !made.is_empty() {
             reload_libraries(&state);
         }
 
         let all = state.catalog.libraries().unwrap_or_default();
         let stale = stale_rows(&all, &home_root(), &browse_root(), |path| path.exists());
-        let removed = stale.into_iter().filter(|library| state.catalog.remove_library(library.id).map_err(|err| log::warn!("Numa Home: {}: {err}", library.path.display())).is_ok()).count();
+        let removed = stale
+            .into_iter()
+            .filter(|library| {
+                state
+                    .catalog
+                    .remove_library(library.id)
+                    .map_err(|err| log::warn!("Numa Home: {}: {err}", library.path.display()))
+                    .is_ok()
+            })
+            .count();
         if removed > 0 {
-            log::info!("Numa Home: {removed} libraries of {} whose folders are gone were dropped, the cache has them", home_root().display());
+            log::info!(
+                "Numa Home: {removed} folders of {} whose folders are gone were dropped, the cache has them",
+                home_root().display()
+            );
             reload_libraries(&state);
         }
 
@@ -513,12 +619,20 @@ pub(super) fn adopt(state: &App, catch_up: bool) {
             state.catalog.reconnect(library.id);
             if let Some(link) = linked(&state, library.id) {
 
-                keep(&state, library.id, &Link { since: 0, everything: false, photos: BTreeMap::new(), gone: BTreeMap::new(), ..link });
+                keep(
+                    &state,
+                    library.id,
+                    &Link { since: 0, everything: false, photos: BTreeMap::new(), gone: BTreeMap::new(), ..link },
+                );
                 made.push(library);
             }
         }
         if catch_up {
-            let unfinished = |library: &Library| linked(&state, library.id).is_some_and(|link| api::same_server(&link.address, &account.address) && !link.library.is_empty() && !link.everything);
+            let unfinished = |library: &Library| {
+                linked(&state, library.id).is_some_and(|link| {
+                    api::same_server(&link.address, &account.address) && !link.library.is_empty() && !link.everything
+                })
+            };
             let all = state.catalog.libraries().unwrap_or_default().into_iter().filter(unfinished);
             for library in all {
                 if !made.iter().any(|it| it.id == library.id) {
@@ -550,10 +664,23 @@ fn remake_cache_folder(path: &Path, cache: &Path) -> bool {
     std::fs::create_dir_all(path).map_err(|err| log::info!("Numa Home: {}: {err}", path.display())).is_ok()
 }
 
-fn stale_rows<'a>(all: &'a [Library], old_root: &Path, cache: &Path, exists: impl Fn(&Path) -> bool) -> Vec<&'a Library> {
-    let cached: HashSet<&std::ffi::OsStr> = all.iter().filter(|library| library.path.starts_with(cache)).filter_map(|library| library.path.file_name()).collect();
+fn stale_rows<'a>(
+    all: &'a [Library],
+    old_root: &Path,
+    cache: &Path,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<&'a Library> {
+    let cached: HashSet<&std::ffi::OsStr> = all
+        .iter()
+        .filter(|library| library.path.starts_with(cache))
+        .filter_map(|library| library.path.file_name())
+        .collect();
     all.iter()
-        .filter(|library| library.path.starts_with(old_root) && !exists(&library.path) && library.path.file_name().is_some_and(|name| cached.contains(name)))
+        .filter(|library| {
+            library.path.starts_with(old_root)
+                && !exists(&library.path)
+                && library.path.file_name().is_some_and(|name| cached.contains(name))
+        })
         .collect()
 }
 
@@ -631,7 +758,10 @@ async fn find(account: &Account, photo: &str) -> Result<(sync::Library, String, 
     let ask = |argv| async move { curl(argv, account.header(), &Running::default()).await };
     let library = sync::library_of(&ask(sync::get_photo(&account.address, photo)).await)?;
     let missing = || Failure::Said(format!("{NUMA_HOME} did not list that photograph"));
-    let from = sync::libraries(&ask(sync::list_libraries(&account.address)).await)?.into_iter().find(|from| from.id == library).ok_or_else(missing)?;
+    let from = sync::libraries(&ask(sync::list_libraries(&account.address)).await)?
+        .into_iter()
+        .find(|from| from.id == library)
+        .ok_or_else(missing)?;
     let all = sync::photos(&ask(sync::list_photos(&account.address, &library, 0)).await)?;
     let path = all.iter().find(|theirs| theirs.id == photo).ok_or_else(missing)?.path.clone();
     Ok((from, path, all))
@@ -646,7 +776,8 @@ pub(super) fn keep_in_step(state: &App) {
     glib::timeout_add_seconds_local(
         EVERY,
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
 
                 adopt(&state, false);
@@ -657,10 +788,19 @@ pub(super) fn keep_in_step(state: &App) {
                         How::Light
                     }
                 };
-                let kept: Vec<Library> = state.catalog.libraries().unwrap_or_default().into_iter().filter(|library| is_linked(&state, library.id)).collect();
+                let kept: Vec<Library> = state
+                    .catalog
+                    .libraries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|library| is_linked(&state, library.id))
+                    .collect();
                 if !kept.is_empty() {
                     let at = TURN.with(|turn| turn.replace(turn.get() + 1)) % kept.len();
                     in_step(&state, kept[at].clone(), how);
+                } else if how == How::Quiet {
+
+                    super::album_round::after_a_round(&state);
                 }
                 glib::ControlFlow::Continue
             }
@@ -676,7 +816,7 @@ pub(super) fn set_pace(state: &App, pace: Pace) {
     state.catalog.remember(PACE, &pace);
 }
 
-fn allowed(state: &App) -> bool {
+pub(super) fn allowed(state: &App) -> bool {
     let hour = glib::DateTime::now_local().map_or(12, |now| now.hour());
     pace(state).allows(hour, gio::NetworkMonitor::default().is_network_metered())
 }
@@ -706,9 +846,12 @@ pub(super) fn edited(state: &App, library: i64) {
 pub(super) fn offer(state: &App) -> Option<Library> {
     let library = state.libraries.current.borrow().clone();
     let window = state.stack.root().and_downcast::<adw::ApplicationWindow>();
-    let action = |name: &str| window.as_ref().and_then(|window| window.lookup_action(name)).and_downcast::<gio::SimpleAction>();
+    let action =
+        |name: &str| window.as_ref().and_then(|window| window.lookup_action(name)).and_downcast::<gio::SimpleAction>();
     let commands = library.as_ref().map(|library| home_pair::commands(state, library)).unwrap_or_default();
-    for (name, on) in [("home-sync-here", commands.here), ("home-sync-home", commands.home), ("home-stop-sync", commands.stop)] {
+    for (name, on) in
+        [("home-sync-here", commands.here), ("home-sync-home", commands.home), ("home-stop-sync", commands.stop)]
+    {
         if let Some(action) = action(name) {
             action.set_enabled(on);
         }
@@ -739,7 +882,8 @@ pub(super) fn install(state: &App, window: &adw::ApplicationWindow) {
     let sync_now = gio::SimpleAction::new("home-sync", None);
     sync_now.set_enabled(false);
     sync_now.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             if let Some(library) = state.libraries.current.borrow().clone() {
                 in_step(&state, library, How::ByHand);
@@ -751,7 +895,8 @@ pub(super) fn install(state: &App, window: &adw::ApplicationWindow) {
         let action = gio::SimpleAction::new(name, None);
         action.set_enabled(false);
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |action, _| {
                 let Some(library) = state.libraries.current.borrow().clone() else { return };
                 match action.name().as_str() {
@@ -768,7 +913,11 @@ pub(super) fn keep_at_home(state: &App, libraries: &[Library]) {
     let account = account(state);
     let new: Vec<&Library> = libraries.iter().filter(|library| !is_linked(state, library.id)).collect();
     for library in &new {
-        keep(state, library.id, &Link { address: account.address.clone(), name: library.label(), way: Some(Way::Up), ..Link::default() });
+        keep(
+            state,
+            library.id,
+            &Link { address: account.address.clone(), name: library.label(), way: Some(Way::Up), ..Link::default() },
+        );
     }
     let Some(first) = new.first() else { return };
     match allowed(state) {
@@ -785,7 +934,11 @@ fn when(pace: Pace) -> &'static str {
 }
 
 fn trashed_here(state: &App, library: i64) -> BTreeMap<String, i64> {
-    state.catalog.library_setting(library, sync::TRASHED).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    state
+        .catalog
+        .library_setting(library, sync::TRASHED)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
 }
 
 fn keep_trashed(state: &App, library: i64, trashed: &BTreeMap<String, i64>) {
@@ -858,7 +1011,7 @@ fn in_step(state: &App, library: Library, how: How) {
     }
     if ROUND.with(|round| round.replace(true)) {
         if how == How::ByHand {
-            state.toast(&format!("{NUMA_HOME} is busy with a library; try again in a moment"));
+            state.toast(&format!("{NUMA_HOME} is busy with a folder; try again in a moment"));
         }
         return;
     }
@@ -868,7 +1021,9 @@ fn in_step(state: &App, library: Library, how: How) {
     let state = state.clone();
     glib::spawn_future_local(async move {
         if link.library.is_empty() {
-            match sync::made_library(&curl(sync::new_library(&account.address, &link.name), account.header(), &Running::default()).await) {
+            match sync::made_library(
+                &curl(sync::new_library(&account.address, &link.name), account.header(), &Running::default()).await,
+            ) {
                 Ok(made) => {
                     link.library = made.id;
                     keep(&state, library.id, &link);
@@ -876,7 +1031,13 @@ fn in_step(state: &App, library: Library, how: How) {
                 Err(failure) => return let_go(&state, failure, &account, Some(&library)),
             }
         }
-        let asked = sync::list_changes(&account.address, &link.library, sync::listed_after(&link), synced && !how.looks(), link.rules);
+        let asked = sync::list_changes(
+            &account.address,
+            &link.library,
+            sync::listed_after(&link),
+            synced && !how.looks(),
+            link.rules,
+        );
         match sync::photos(&curl(asked, account.header(), &Running::default()).await) {
             Ok(remote) => {
                 let since = sync::next_since(link.since, &remote);
@@ -899,7 +1060,9 @@ fn let_go(state: &App, failure: Failure, account: &Account, making: Option<&Libr
             forget_token(state);
             state.toast(&signed_out());
         }
-        Failure::Said(sentence) if making.is_some_and(|library| linked(state, library.id).is_some_and(|link| link.library.is_empty())) => {
+        Failure::Said(sentence)
+            if making.is_some_and(|library| linked(state, library.id).is_some_and(|link| link.library.is_empty())) =>
+        {
             let library = making.expect("checked above");
             unlink(state, library.id);
             reload_libraries(state);
@@ -918,6 +1081,7 @@ fn local_photos(state: &App, library: &Library) -> Vec<(i64, Local)> {
     let changed = state.catalog.changed_times(library.id).unwrap_or_default();
     let mut captions = state.catalog.captions(library.id).unwrap_or_default();
     let mut infos = state.catalog.infos(library.id).unwrap_or_default();
+    let mut times = state.catalog.times(library.id).unwrap_or_default();
     photos
         .into_iter()
         .map(|photo| {
@@ -938,6 +1102,7 @@ fn local_photos(state: &App, library: &Library) -> Vec<(i64, Local)> {
                 label: photo.label.name().to_string(),
                 info,
                 info_changed,
+                time: SetTime::text(times.remove(&photo.id).as_ref()),
             };
             (photo.id, local)
         })
@@ -966,10 +1131,19 @@ struct Done {
 }
 
 fn goes_up(step: &Step) -> bool {
-    matches!(step, Step::Send(_) | Step::Delete { .. } | Step::Restore(_)) || matches!(step, Step::Both { up, .. } if up.any())
+    matches!(step, Step::Send(_) | Step::Delete { .. } | Step::Restore(_))
+        || matches!(step, Step::Both { up, .. } if up.any())
 }
 
-fn round(state: &App, library: Library, mut link: Link, remote: Vec<Remote>, since: i64, how: How, then: (Vec<String>, Option<String>)) {
+fn round(
+    state: &App,
+    library: Library,
+    mut link: Link,
+    remote: Vec<Remote>,
+    since: i64,
+    how: How,
+    then: (Vec<String>, Option<String>),
+) {
     let local: Vec<Local> = local_photos(state, &library).into_iter().map(|(_, photo)| photo).collect();
     let mut steps = sync::plan(&link, &remote, &local, &trashed_here(state, library.id));
     let rules = sync::rules_after(&link, &remote);
@@ -992,7 +1166,8 @@ fn round(state: &App, library: Library, mut link: Link, remote: Vec<Remote>, sin
         _ => {
             let (toast, text, bar) = progress_toast(state, &cancel);
             toast.connect_button_clicked(glib::clone!(
-                #[strong] running,
+                #[strong]
+                running,
                 move |_| {
                     if let Some(process) = running.borrow().as_ref() {
                         process.force_exit();
@@ -1048,7 +1223,9 @@ fn round(state: &App, library: Library, mut link: Link, remote: Vec<Remote>, sin
         }
         QUIET.with(|quiet| quiet.replace(None));
         let left = held + to_send.saturating_sub(done.went + done.deleted);
-        say_state(&state, library.id, |shown| *shown = Shown { syncing: None, to_send: if finished { held } else { left }, waits: done.waits });
+        say_state(&state, library.id, |shown| {
+            *shown = Shown { syncing: None, to_send: if finished { held } else { left }, waits: done.waits }
+        });
         if let Some((toast, _, _)) = progress {
             toast.dismiss();
         }
@@ -1086,13 +1263,17 @@ fn round_said(done: &Done, how: How, cancel: &Cancel, to_send: usize, library: &
         left => format!("; {left} to send home"),
     };
     match (done, loud) {
-        (Done { cut: true, came, went, .. }, true) if cancel.stopped() => Some(format!("Stopped after {}{to_go}", came + went)),
+        (Done { cut: true, came, went, .. }, true) if cancel.stopped() => {
+            Some(format!("Stopped after {}{to_go}", came + went))
+        }
         (Done { failures, came, went, .. }, true) if !failures.is_empty() => {
             Some(format!("{} kept at {NUMA_HOME}, {} failed: {}{to_go}", came + went, failures.len(), failures[0]))
         }
 
         _ if how == How::Import => None,
-        (Done { came: 0, went: 0, changed: 0, brought: 0, trashed: 0, deleted: 0, .. }, true) => Some(format!("Kept at {NUMA_HOME} \u{b7} just now")),
+        (Done { came: 0, went: 0, changed: 0, brought: 0, trashed: 0, deleted: 0, .. }, true) => {
+            Some(format!("Kept at {NUMA_HOME} \u{b7} just now"))
+        }
         (Done { came, changed, went, brought, trashed, deleted, .. }, true) => {
             let moved: Vec<String> = [
                 (*came, "new"),
@@ -1111,7 +1292,9 @@ fn round_said(done: &Done, how: How, cancel: &Cancel, to_send: usize, library: &
 
         (Done { came: 0, .. }, false) => None,
         _ if how.looks() => None,
-        (Done { came, .. }, false) => Some(format!("{} new from {NUMA_HOME} in {}", photographs(*came), library.label())),
+        (Done { came, .. }, false) => {
+            Some(format!("{} new from {NUMA_HOME} in {}", photographs(*came), library.label()))
+        }
     }
 }
 
@@ -1151,15 +1334,24 @@ async fn carry_out(
     let account = account(state);
     let mut done = Done::default();
     let saying = Saying { state, library: library.id, shown, total: steps.len() };
-    let (first, rest): (Vec<Step>, Vec<Step>) = steps.into_iter().partition(|step| matches!(step, Step::Arrive(_) | Step::PutBack(_)));
-    let back: Vec<Remote> = first.iter().filter_map(|step| if let Step::PutBack(theirs) = step { Some(theirs.clone()) } else { None }).collect();
+    let (first, rest): (Vec<Step>, Vec<Step>) =
+        steps.into_iter().partition(|step| matches!(step, Step::Arrive(_) | Step::PutBack(_)));
+    let back: Vec<Remote> = first
+        .iter()
+        .filter_map(|step| if let Step::PutBack(theirs) = step { Some(theirs.clone()) } else { None })
+        .collect();
     let came_back = from_trash(library, &back).await;
-    let arrived: Vec<Remote> = first.into_iter().filter_map(|step| if let Step::Arrive(theirs) | Step::PutBack(theirs) = step { Some(theirs) } else { None }).collect();
+    let arrived: Vec<Remote> = first
+        .into_iter()
+        .filter_map(|step| if let Step::Arrive(theirs) | Step::PutBack(theirs) = step { Some(theirs) } else { None })
+        .collect();
     let later = arrive(state, library, link, &arrived, &mut done);
     forget_trashed(state, library.id, &back.iter().map(|theirs| theirs.path.clone()).collect::<Vec<_>>());
-    let here: HashMap<String, (i64, Local)> = local_photos(state, library).into_iter().map(|(id, photo)| (photo.path.clone(), (id, photo))).collect();
+    let here: HashMap<String, (i64, Local)> =
+        local_photos(state, library).into_iter().map(|(id, photo)| (photo.path.clone(), (id, photo))).collect();
     settle_arrivals(state, library, &arrived, &came_back, &here).await;
-    let (deletes, rest): (Vec<Step>, Vec<Step>) = rest.into_iter().partition(|step| matches!(step, Step::Delete { .. }));
+    let (deletes, rest): (Vec<Step>, Vec<Step>) =
+        rest.into_iter().partition(|step| matches!(step, Step::Delete { .. }));
     if let Err(failure) = delete_there(state, &account, library, link, deletes, &mut done, running).await {
         stop(state, failure, &account, cancel, &mut done);
     }
@@ -1167,16 +1359,27 @@ async fn carry_out(
     let albums_there = RefCell::new(None);
     let (brought, pulled) = (arrived.len(), later.len());
     let mut moved: HashSet<String> = HashSet::new();
-    let ctx = Ctx { state, account: &account, library, folder: &folder, albums_there: &albums_there, running, light: how == How::Light };
+    let ctx = Ctx {
+        state,
+        account: &account,
+        library,
+        folder: &folder,
+        albums_there: &albums_there,
+        running,
+        light: how == How::Light,
+    };
     for (turn, step) in later.into_iter().chain(rest).enumerate() {
         if done.cut {
             break;
         }
         let at = brought + done.deleted + turn.saturating_sub(pulled);
-        saying.say(at, match &step {
-            Step::Send(_) => format!("Sending {} of {} home", at + 1, saying.total),
-            _ => format!("Edits and marks with {NUMA_HOME}"),
-        });
+        saying.say(
+            at,
+            match &step {
+                Step::Send(_) => format!("Sending {} of {} home", at + 1, saying.total),
+                _ => format!("Edits and marks with {NUMA_HOME}"),
+            },
+        );
         let result = one(&ctx, link, &here, step, &mut done, &mut moved).await;
         if sync::keep_now(turn + 1) {
             keep_midway(state, library.id, link);
@@ -1189,7 +1392,12 @@ async fn carry_out(
     }
     let _ = std::fs::remove_dir_all(&folder);
     if !done.cut {
-        let saying = |at: usize, of: usize| saying.say(saying.total, format!("{} of {} photos from {NUMA_HOME}", places::grouped(at as i64), places::grouped(of as i64)));
+        let saying = |at: usize, of: usize| {
+            saying.say(
+                saying.total,
+                format!("{} of {} photos from {NUMA_HOME}", places::grouped(at as i64), places::grouped(of as i64)),
+            )
+        };
         match pictures(state, &account, library, (&here, how == How::Glance), &moved, running, saying).await {
             Ok(came) => done.pictures = came,
             Err(failure) => {
@@ -1213,7 +1421,14 @@ struct Ctx<'a> {
     light: bool,
 }
 
-async fn one(ctx: &Ctx<'_>, link: &mut Link, here: &HashMap<String, (i64, Local)>, step: Step, done: &mut Done, moved: &mut HashSet<String>) -> Result<(), Failure> {
+async fn one(
+    ctx: &Ctx<'_>,
+    link: &mut Link,
+    here: &HashMap<String, (i64, Local)>,
+    step: Step,
+    done: &mut Done,
+    moved: &mut HashSet<String>,
+) -> Result<(), Failure> {
     match step {
         Step::Trash { path, id } => {
             trash_here(ctx.state, ctx.library, here.get(&path).map(|(photo, _)| *photo), &path).await?;
@@ -1222,7 +1437,14 @@ async fn one(ctx: &Ctx<'_>, link: &mut Link, here: &HashMap<String, (i64, Local)
             done.trashed += 1;
         }
         Step::Restore(path) => {
-            let back = sync::restored(&curl(sync::restore(&ctx.account.address, &link.library, std::slice::from_ref(&path)), ctx.account.header(), ctx.running).await);
+            let back = sync::restored(
+                &curl(
+                    sync::restore(&ctx.account.address, &link.library, std::slice::from_ref(&path)),
+                    ctx.account.header(),
+                    ctx.running,
+                )
+                .await,
+            );
             match back {
                 Ok(back) if back.iter().any(|(_, at)| *at == path) => {
                     link.gone.entry(path).or_default().restored = true;
@@ -1244,7 +1466,11 @@ async fn one(ctx: &Ctx<'_>, link: &mut Link, here: &HashMap<String, (i64, Local)
         Step::Both { path, id, theirs, down, up, albums, caption, info } => {
             let Some((photo, ours)) = here.get(&path) else { return Ok(()) };
             let kept = link.photos.get(&path).cloned();
-            let theirs_albums = theirs.as_ref().and_then(|theirs| theirs.albums.clone()).or_else(|| kept.as_ref().and_then(|kept| kept.albums.clone())).unwrap_or_default();
+            let theirs_albums = theirs
+                .as_ref()
+                .and_then(|theirs| theirs.albums.clone())
+                .or_else(|| kept.as_ref().and_then(|kept| kept.albums.clone()))
+                .unwrap_or_default();
             let sides = Sides {
                 theirs: theirs.as_ref(),
                 kept: kept.as_ref(),
@@ -1279,14 +1505,30 @@ async fn trash_here(state: &App, library: &Library, photo: Option<i64>, path: &s
     let at_home = state.catalog.at_home(library.id).unwrap_or_default().contains_key(&photo);
     if let (false, Some(file)) = (at_home, sync::inside(&library.path, path).filter(|file| file.exists())) {
         let shown = file.display().to_string();
-        let trashed = gio::spawn_blocking(move || gio::File::for_path(&file).trash(gio::Cancellable::NONE).map_err(|err| err.to_string())).await;
-        trashed.unwrap_or_else(|_| Err("the trash did not answer".into())).map_err(|err| Failure::Said(format!("{shown}: {err}")))?;
+        let trashed = gio::spawn_blocking(move || {
+            gio::File::for_path(&file).trash(gio::Cancellable::NONE).map_err(|err| err.to_string())
+        })
+        .await;
+        trashed
+            .unwrap_or_else(|_| Err("the trash did not answer".into()))
+            .map_err(|err| Failure::Said(format!("{shown}: {err}")))?;
     }
     state.catalog.remove_photo(photo).map_err(Failure::Said)
 }
 
-async fn delete_there(state: &App, account: &Account, library: &Library, link: &mut Link, deletes: Vec<Step>, done: &mut Done, running: &Running) -> Result<(), Failure> {
-    let gone: Vec<(String, String)> = deletes.into_iter().filter_map(|step| if let Step::Delete { path, id } = step { Some((path, id)) } else { None }).collect();
+async fn delete_there(
+    state: &App,
+    account: &Account,
+    library: &Library,
+    link: &mut Link,
+    deletes: Vec<Step>,
+    done: &mut Done,
+    running: &Running,
+) -> Result<(), Failure> {
+    let gone: Vec<(String, String)> = deletes
+        .into_iter()
+        .filter_map(|step| if let Step::Delete { path, id } = step { Some((path, id)) } else { None })
+        .collect();
     if gone.is_empty() {
         return Ok(());
     }
@@ -1312,18 +1554,35 @@ async fn delete_there(state: &App, account: &Account, library: &Library, link: &
 }
 
 async fn from_trash(library: &Library, back: &[Remote]) -> HashSet<String> {
-    let wanted: HashMap<PathBuf, String> = back.iter().filter_map(|theirs| Some((sync::inside(&library.path, &theirs.path)?, theirs.path.clone()))).collect();
+    let wanted: HashMap<PathBuf, String> = back
+        .iter()
+        .filter_map(|theirs| Some((sync::inside(&library.path, &theirs.path)?, theirs.path.clone())))
+        .collect();
     if wanted.is_empty() {
         return HashSet::new();
     }
     let found = gio::spawn_blocking(move || {
         let trash = gio::File::for_uri("trash:///");
         let mut came = HashSet::new();
-        let Ok(items) = trash.enumerate_children("standard::name,trash::orig-path", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) else { return came };
+        let Ok(items) = trash.enumerate_children(
+            "standard::name,trash::orig-path",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        ) else {
+            return came;
+        };
         for info in items.flatten() {
-            let Some(orig) = info.attribute_byte_string("trash::orig-path").map(|orig| PathBuf::from(orig.as_str())) else { continue };
+            let Some(orig) = info.attribute_byte_string("trash::orig-path").map(|orig| PathBuf::from(orig.as_str()))
+            else {
+                continue;
+            };
             let Some(path) = wanted.get(&orig).filter(|path| !came.contains(*path) && !orig.exists()) else { continue };
-            let moved = trash.child(info.name()).move_(&gio::File::for_path(&orig), gio::FileCopyFlags::NONE, gio::Cancellable::NONE, None);
+            let moved = trash.child(info.name()).move_(
+                &gio::File::for_path(&orig),
+                gio::FileCopyFlags::NONE,
+                gio::Cancellable::NONE,
+                None,
+            );
             match moved {
                 Ok(()) => drop(came.insert(path.clone())),
                 Err(err) => log::info!("Numa Home: {}: {err}", orig.display()),
@@ -1334,7 +1593,13 @@ async fn from_trash(library: &Library, back: &[Remote]) -> HashSet<String> {
     found.await.unwrap_or_default()
 }
 
-async fn settle_arrivals(state: &App, library: &Library, arrived: &[Remote], came_back: &HashSet<String>, here: &HashMap<String, (i64, Local)>) {
+async fn settle_arrivals(
+    state: &App,
+    library: &Library,
+    arrived: &[Remote],
+    came_back: &HashSet<String>,
+    here: &HashMap<String, (i64, Local)>,
+) {
     for theirs in arrived {
         let Some((photo, _)) = here.get(&theirs.path) else { continue };
         if let Some(albums) = theirs.albums.as_deref().filter(|albums| !albums.is_empty()) {
@@ -1342,10 +1607,13 @@ async fn settle_arrivals(state: &App, library: &Library, arrived: &[Remote], cam
                 log::warn!("Numa Home: {}", said(failure, &account(state)));
             }
         }
-        let Some(file) = sync::inside(&library.path, &theirs.path).filter(|_| came_back.contains(&theirs.path)) else { continue };
+        let Some(file) = sync::inside(&library.path, &theirs.path).filter(|_| came_back.contains(&theirs.path)) else {
+            continue;
+        };
         let read = gio::spawn_blocking(move || {
             let mtime = std::fs::metadata(&file).and_then(|meta| meta.modified()).ok();
-            let mtime = mtime.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs() as i64);
+            let mtime =
+                mtime.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs() as i64);
             (mtime, numa::io::exif::stamp(&file))
         });
         let (mtime, stamp) = read.await.unwrap_or_default();
@@ -1398,7 +1666,11 @@ async fn pictures(
 ) -> Result<usize, Failure> {
     let at_home = state.catalog.at_home(library.id).unwrap_or_default();
     let covers: HashSet<PathBuf> = match covers_only {
-        true => state.catalog.glance(library.id, None, None).map(|glance| glance.covers.into_iter().take(places::FAN_SIZE).map(|(path, ..)| path).collect()).unwrap_or_default(),
+        true => state
+            .catalog
+            .glance(library.id, None, None)
+            .map(|glance| glance.covers.into_iter().take(places::FAN_SIZE).map(|(path, ..)| path).collect())
+            .unwrap_or_default(),
         false => HashSet::new(),
     };
     let ids: Vec<String> = here
@@ -1406,7 +1678,8 @@ async fn pictures(
         .filter(|(_, ours)| !covers_only || covers.contains(&library.path.join(&ours.path)))
         .filter_map(|(id, ours)| {
             let (server, _) = at_home.get(id)?;
-            (moved.contains(&ours.path) || !numa::io::catalog::home_thumb(&library.path, server).exists()).then(|| server.clone())
+            (moved.contains(&ours.path) || !numa::io::catalog::home_thumb(&library.path, server).exists())
+                .then(|| server.clone())
         })
         .collect();
     if ids.is_empty() {
@@ -1430,8 +1703,14 @@ fn stop(state: &App, failure: Failure, account: &Account, cancel: &Cancel, done:
     last
 }
 
-pub(super) async fn download(account: &Account, root: &Path, theirs: &Remote, running: &Running) -> Result<(), Failure> {
-    let to = sync::inside(root, &theirs.path).ok_or_else(|| Failure::Said(format!("{} is not a path inside the library", theirs.path)))?;
+pub(super) async fn download(
+    account: &Account,
+    root: &Path,
+    theirs: &Remote,
+    running: &Running,
+) -> Result<(), Failure> {
+    let to = sync::inside(root, &theirs.path)
+        .ok_or_else(|| Failure::Said(format!("{} is not a path inside the folder", theirs.path)))?;
     if to.exists() {
         return Ok(());
     }
@@ -1440,7 +1719,8 @@ pub(super) async fn download(account: &Account, root: &Path, theirs: &Remote, ru
     let mut part = to.clone().into_os_string();
     part.push(".part");
     let part = PathBuf::from(part);
-    let answer = api::taken(&curl(sync::original(&account.address, &theirs.id, &part), account.header(), running).await);
+    let answer =
+        api::taken(&curl(sync::original(&account.address, &theirs.id, &part), account.header(), running).await);
     let size = std::fs::metadata(&part).map_or(0, |meta| meta.len());
     if let Err(failure) = answer.and_then(|()| match theirs.size == 0 || size == theirs.size {
         true => Ok(()),
@@ -1467,15 +1747,22 @@ struct Sides<'a> {
     info: Option<&'a numa_io::catalog::Info>,
 }
 
-async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Sides<'_>, (down, up): (sync::Parts, sync::Parts)) -> Result<Kept, Failure> {
+async fn both(
+    ctx: &Ctx<'_>,
+    (photo, ours): (i64, &Local),
+    id: &str,
+    sides: Sides<'_>,
+    (down, up): (sync::Parts, sync::Parts),
+) -> Result<Kept, Failure> {
     let (state, account, running) = (ctx.state, ctx.account, ctx.running);
     let file = ctx.library.path.join(&ours.path);
     let mut now = ours.clone();
     let mut at = sides.theirs.map_or(0, |theirs| theirs.updated);
     let mut up_edits = up.edits;
-    let mut unagreed_label = false;
+    let (mut unagreed_label, mut unagreed_time) = (false, false);
     if let (true, Some(theirs)) = (down.edits, sides.theirs) {
-        let (stack, given) = sync::edits(&curl(sync::get_edits(&account.address, &theirs.id), account.header(), running).await)?;
+        let (stack, given) =
+            sync::edits(&curl(sync::get_edits(&account.address, &theirs.id), account.header(), running).await)?;
         at = at.max(given);
         let settled = match sides.kept {
             Some(kept) => sync::settle(kept, ours, stack.as_deref(), at),
@@ -1511,6 +1798,20 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
             }
             None => unagreed_label = theirs.label.is_some(),
         }
+
+        match sync::time_down(sides.kept, ours, theirs) {
+            Some(time) => {
+                match &time {
+                    Some(time) => {
+                        state.catalog.set_time(&[photo], time.seconds, Some(time.zone.as_deref().unwrap_or_default()))
+                    }
+                    None => state.catalog.reset_time(&[photo]),
+                }
+                .map_err(Failure::Said)?;
+                now.time = SetTime::text(time.as_ref());
+            }
+            None => unagreed_time = theirs.time.is_some(),
+        }
     }
     if let (true, Some(albums)) = (down.albums, sides.albums) {
         albums_here(state, photo, &ours.albums, albums)?;
@@ -1524,12 +1825,17 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
     }
     if up_edits {
         let stack = ctx.folder.join("edits.json");
-        std::fs::write(&stack, ours.edits.as_deref().unwrap_or_default()).map_err(|err| Failure::Said(err.to_string()))?;
+        std::fs::write(&stack, ours.edits.as_deref().unwrap_or_default())
+            .map_err(|err| Failure::Said(err.to_string()))?;
         let base = (at > 0).then_some(at);
-        let (updated, conflict) = sync::edits_put(&curl(api::edits(&account.address, id, &stack, base), account.header(), running).await)?;
+        let (updated, conflict) =
+            sync::edits_put(&curl(api::edits(&account.address, id, &stack, base), account.header(), running).await)?;
         at = at.max(updated);
         if conflict {
-            state.toast(&format!("{NUMA_HOME} had a newer edit of {}; it was kept as a version and this one is now current", ours.path));
+            state.toast(&format!(
+                "{NUMA_HOME} had a newer edit of {}; it was kept as a version and this one is now current",
+                ours.path
+            ));
         }
     }
     if up.marks {
@@ -1538,7 +1844,25 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
             state.catalog.set_labels(&[photo], Label::from_name(&label)).map_err(Failure::Said)?;
             now.label = label.clone();
         }
-        at = at.max(sync::updated(&curl(sync::put_marks(&account.address, id, ours.rating, &ours.flag, &label), account.header(), running).await)?);
+        let time = sync::time_up(sides.kept, &now, sides.theirs);
+        if time != now.time() {
+            match SetTime::parse(&time) {
+                Some(set) => {
+                    state.catalog.set_time(&[photo], set.seconds, Some(set.zone.as_deref().unwrap_or_default()))
+                }
+                None => state.catalog.reset_time(&[photo]),
+            }
+            .map_err(Failure::Said)?;
+            now.time = time.clone();
+        }
+        at = at.max(sync::updated(
+            &curl(
+                sync::put_marks(&account.address, id, ours.rating, &ours.flag, &label, &time),
+                account.header(),
+                running,
+            )
+            .await,
+        )?);
     }
     if let (true, Some(albums)) = (up.albums, sides.albums) {
         at = at.max(albums_there(ctx, id, sides.theirs_albums, albums).await?);
@@ -1546,7 +1870,9 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
 
     let mut agreed = sides.caption;
     if let (true, Some(caption)) = (up.caption, sides.caption) {
-        match sync::caption_put(&curl(sync::put_caption(&account.address, id, caption), account.header(), running).await)? {
+        match sync::caption_put(
+            &curl(sync::put_caption(&account.address, id, caption), account.header(), running).await,
+        )? {
             Some(updated) => at = at.max(updated),
             None => agreed = None,
         }
@@ -1564,15 +1890,26 @@ async fn both(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), id: &str, sides: Side
     kept.caption = agreed.map(str::to_string).or_else(|| sides.kept.and_then(|kept| kept.caption.clone()));
     kept.info = agreed_info.or_else(|| sides.kept.and_then(|kept| kept.info.clone()));
 
-    let home_labels = sides.theirs.is_some_and(|theirs| theirs.label.is_some()) || sides.kept.is_some_and(|kept| kept.label.is_some());
+    let home_labels = sides.theirs.is_some_and(|theirs| theirs.label.is_some())
+        || sides.kept.is_some_and(|kept| kept.label.is_some());
     kept.label = (home_labels && !unagreed_label).then(|| now.label.clone());
+
+    let home_times =
+        sides.theirs.is_some_and(|theirs| theirs.time.is_some()) || sides.kept.is_some_and(|kept| kept.time.is_some());
+    kept.time = (home_times && !unagreed_time).then(|| now.time());
     Ok(kept)
 }
 
 fn moment(at: i64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     match glib::DateTime::from_unix_local(at) {
-        Ok(when) => format!("{} {} {:02}:{:02}", when.day_of_month(), MONTHS[(when.month() as usize).clamp(1, 12) - 1], when.hour(), when.minute()),
+        Ok(when) => format!(
+            "{} {} {:02}:{:02}",
+            when.day_of_month(),
+            MONTHS[(when.month() as usize).clamp(1, 12) - 1],
+            when.hour(),
+            when.minute()
+        ),
         Err(_) => String::new(),
     }
 }
@@ -1580,7 +1917,8 @@ fn moment(at: i64) -> String {
 fn keep_aside(state: &App, photo: i64, file: &Path, stack: Option<&str>, name: &str) -> Result<(), Failure> {
     let file = file.to_string_lossy().to_string();
     let mut other = match stack {
-        Some(json) => serde_json::from_str::<Document>(json).map_err(|_| Failure::Said(format!("The edits of {file} could not be read")))?,
+        Some(json) => serde_json::from_str::<Document>(json)
+            .map_err(|_| Failure::Said(format!("The edits of {file} could not be read")))?,
         None => Document::new(file.clone()),
     };
     other.source.path = file;
@@ -1592,7 +1930,9 @@ fn keep_aside(state: &App, photo: i64, file: &Path, stack: Option<&str>, name: &
 
 fn albums_here(state: &App, photo: i64, from: &[String], to: &[String]) -> Result<(), Failure> {
     let mut known = state.catalog.albums().map_err(Failure::Said)?;
-    let key = |known: &[(String, String)], name: &str| known.iter().find(|(_, it)| it.eq_ignore_ascii_case(name)).map(|(key, _)| key.clone());
+    let key = |known: &[(String, String)], name: &str| {
+        known.iter().find(|(_, it)| it.eq_ignore_ascii_case(name)).map(|(key, _)| key.clone())
+    };
     let has = |names: &[String], name: &str| names.iter().any(|it| it.eq_ignore_ascii_case(name));
     for name in to.iter().filter(|name| !has(from, name)) {
         let key = match key(&known, name) {
@@ -1619,13 +1959,25 @@ async fn albums_there(ctx: &Ctx<'_>, id: &str, from: &[String], to: &[String]) -
         let listed = sync::albums_at_home(&curl(sync::list_albums(&account.address), account.header(), running).await)?;
         ctx.albums_there.replace(Some(listed));
     }
-    let key = |name: &str| ctx.albums_there.borrow().iter().flatten().find(|(_, it)| it.eq_ignore_ascii_case(name)).map(|(key, _)| key.clone());
+    let key = |name: &str| {
+        ctx.albums_there
+            .borrow()
+            .iter()
+            .flatten()
+            .find(|(_, it)| it.eq_ignore_ascii_case(name))
+            .map(|(key, _)| key.clone())
+    };
     let has = |names: &[String], name: &str| names.iter().any(|it| it.eq_ignore_ascii_case(name));
     let ids = [id.to_string()];
     let mut at = 0;
     for name in to.iter().filter(|name| !has(from, name)) {
         let known = key(name);
-        let out = curl(sync::put_in_album(&account.address, &ids, known.as_deref().ok_or(name.as_str()), true), account.header(), running).await;
+        let out = curl(
+            sync::put_in_album(&account.address, &ids, known.as_deref().ok_or(name.as_str()), true),
+            account.header(),
+            running,
+        )
+        .await;
         let made = sync::album_key(&out)?;
         if known.is_none() {
             ctx.albums_there.borrow_mut().get_or_insert_with(Vec::new).push((made, name.clone()));
@@ -1634,7 +1986,9 @@ async fn albums_there(ctx: &Ctx<'_>, id: &str, from: &[String], to: &[String]) -
     }
     for name in from.iter().filter(|name| !has(to, name)) {
         if let Some(known) = key(name) {
-            at = at.max(sync::updated(&curl(sync::put_in_album(&account.address, &ids, Ok(&known), false), account.header(), running).await)?);
+            at = at.max(sync::updated(
+                &curl(sync::put_in_album(&account.address, &ids, Ok(&known), false), account.header(), running).await,
+            )?);
         }
     }
     Ok(at)
@@ -1643,7 +1997,8 @@ async fn albums_there(ctx: &Ctx<'_>, id: &str, from: &[String], to: &[String]) -
 fn put_edits(state: &App, file: PathBuf, photo: i64, stack: Option<String>) -> Result<Option<String>, Failure> {
     let file = file.to_string_lossy().to_string();
     let mut document = match &stack {
-        Some(json) => serde_json::from_str::<Document>(json).map_err(|_| Failure::Said(format!("The edits of {file} could not be read")))?,
+        Some(json) => serde_json::from_str::<Document>(json)
+            .map_err(|_| Failure::Said(format!("The edits of {file} could not be read")))?,
         None => Document::new(file.clone()),
     };
 
@@ -1657,12 +2012,20 @@ async fn send(ctx: &Ctx<'_>, (photo, ours): (i64, &Local), library: &str) -> Res
     let file = ctx.library.path.join(&ours.path);
     let dir = Path::new(&ours.path).parent().map(|dir| dir.to_string_lossy().to_string()).unwrap_or_default();
     let sha256 = sha256(&file).await?;
-    let sent = api::sent(&curl(api::send_into(&account.address, &file, &sha256, library, &dir), account.header(), running).await)?;
+    let sent = api::sent(
+        &curl(api::send_into(&account.address, &file, &sha256, library, &dir), account.header(), running).await,
+    )?;
 
     let caption = Some(ours.caption.as_str()).filter(|caption| !caption.is_empty());
     let info = Some(&ours.info).filter(|info| !info.is_empty());
     let marks = ours.rating != 0 || ours.flag != "none" || ours.label() != "none";
-    let up = sync::Parts { edits: ours.edits.is_some(), marks, albums: !ours.albums.is_empty(), caption: caption.is_some(), info: info.is_some() };
+    let up = sync::Parts {
+        edits: ours.edits.is_some(),
+        marks,
+        albums: !ours.albums.is_empty(),
+        caption: caption.is_some(),
+        info: info.is_some(),
+    };
     let sides = Sides { theirs: None, kept: None, albums: Some(&ours.albums), theirs_albums: &[], caption, info };
     both(ctx, (photo, ours), &sent.id, sides, (sync::Parts::default(), up)).await
 }
@@ -1697,7 +2060,15 @@ mod tests {
             library(40, "/home/x/.cache/numa/home-libraries/Milaan"),
         ];
         let kept_on_disk = |path: &Path| path.ends_with("Milaan");
-        let ids: Vec<i64> = stale_rows(&all, Path::new("/home/x/Pictures/Numa Home"), Path::new("/home/x/.cache/numa/home-libraries"), kept_on_disk).iter().map(|library| library.id).collect();
+        let ids: Vec<i64> = stale_rows(
+            &all,
+            Path::new("/home/x/Pictures/Numa Home"),
+            Path::new("/home/x/.cache/numa/home-libraries"),
+            kept_on_disk,
+        )
+        .iter()
+        .map(|library| library.id)
+        .collect();
 
         assert_eq!(ids, vec![18]);
     }

@@ -1,6 +1,6 @@
+use crate::local::{self, Plane};
 use numa_core::beautify::{self, Beautify, Portrait};
 use rayon::prelude::*;
-use crate::local::{self, Plane};
 
 const SPOT_RADIUS: f32 = 0.0025;
 const SPOT_SURROUND: f32 = 0.030;
@@ -37,14 +37,7 @@ pub(crate) fn skin_like(rgb: [f32; 3]) -> f32 {
     warm * cool
 }
 
-pub fn apply(
-    settings: &Beautify,
-    faces: &[Portrait],
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    region: [f32; 4],
-) {
+pub fn apply(settings: &Beautify, faces: &[Portrait], data: &mut [f32], width: usize, height: usize, region: [f32; 4]) {
     if settings.is_identity() || faces.is_empty() || width == 0 || height == 0 {
         return;
     }
@@ -97,16 +90,10 @@ fn smooth_skin(
     let Some([left, top, right, bottom]) = covered(&skin, width) else { return };
 
     let long_edge = width.max(height) as f32;
-    let radius = |fraction: f32| {
-        ((biggest * long_edge * fraction) as usize).clamp(1, width.min(height).max(2) / 2)
-    };
+    let radius = |fraction: f32| ((biggest * long_edge * fraction) as usize).clamp(1, width.min(height).max(2) / 2);
 
-    let reach = 2 * [SPOT_SURROUND, SKIN_RADIUS, COLOUR_RADIUS, TEXTURE_RADIUS]
-        .into_iter()
-        .map(radius)
-        .max()
-        .unwrap_or(1)
-        + 2;
+    let reach =
+        2 * [SPOT_SURROUND, SKIN_RADIUS, COLOUR_RADIUS, TEXTURE_RADIUS].into_iter().map(radius).max().unwrap_or(1) + 2;
     let (x0, y0) = (left.saturating_sub(reach), top.saturating_sub(reach));
     let (x1, y1) = ((right + reach).min(width - 1), (bottom + reach).min(height - 1));
     let (w, h) = (x1 + 1 - x0, y1 + 1 - y0);
@@ -114,7 +101,8 @@ fn smooth_skin(
         treat_skin(settings, &skin, data, width, height, &radius);
         return;
     }
-    let mut part: Vec<f32> = (y0..=y1).flat_map(|y| data[(y * width + x0) * 3..(y * width + x1 + 1) * 3].iter().copied()).collect();
+    let mut part: Vec<f32> =
+        (y0..=y1).flat_map(|y| data[(y * width + x0) * 3..(y * width + x1 + 1) * 3].iter().copied()).collect();
     let part_skin: Vec<f32> = (y0..=y1).flat_map(|y| skin[y * width + x0..=y * width + x1].iter().copied()).collect();
     treat_skin(settings, &part_skin, &mut part, w, h, &radius);
     for (row, y) in (y0..=y1).enumerate() {
@@ -188,17 +176,13 @@ fn remove_spots(
             let plane = Plane::new(
                 width,
                 height,
-                (0..width * height)
-                    .map(|index| data[index * 3 + channel].max(0.0).sqrt())
-                    .collect(),
+                (0..width * height).map(|index| data[index * 3 + channel].max(0.0).sqrt()).collect(),
             );
             (local::blur(&plane, small), local::blur(&plane, wide))
         })
         .collect();
 
-    let luma = |at: &dyn Fn(usize) -> f32| {
-        0.2126 * at(0) + 0.7152 * at(1) + 0.0722 * at(2)
-    };
+    let luma = |at: &dyn Fn(usize) -> f32| 0.2126 * at(0) + 0.7152 * at(1) + 0.0722 * at(2);
 
     let (sum, weight_sum) = (0..width * height).fold((0.0f32, 0.0f32), |(sum, count), index| {
         let weight = skin[index];
@@ -221,25 +205,20 @@ fn remove_spots(
 
         let dark = (far - near) / ground;
 
-        let redness =
-            bands[0].0.data[index] / near.max(1e-4) - bands[0].1.data[index] / ground;
+        let redness = bands[0].0.data[index] / near.max(1e-4) - bands[0].1.data[index] / ground;
         let signal = (dark / SPOT_DEPTH).max(redness / SPOT_REDNESS);
         if signal <= 1.0 {
             return;
         }
 
         let found = ((signal - 1.0) * 0.8).clamp(0.0, 1.0)
-            * (1.0
-                - ((dark.abs() - SPOT_TOO_DEEP) / (SPOT_HOPELESS - SPOT_TOO_DEEP))
-                    .clamp(0.0, 1.0));
+            * (1.0 - ((dark.abs() - SPOT_TOO_DEEP) / (SPOT_HOPELESS - SPOT_TOO_DEEP)).clamp(0.0, 1.0));
 
-                for channel in 0..3 {
+        for channel in 0..3 {
 
             let ceiling = ground * SPOT_CEILING;
-            let band = (bands[channel].1.data[index] - bands[channel].0.data[index])
-                .clamp(-ceiling, ceiling);
-            let moved =
-                (pixel[channel].max(0.0).sqrt() + band * found * weight * lit).max(0.0);
+            let band = (bands[channel].1.data[index] - bands[channel].0.data[index]).clamp(-ceiling, ceiling);
+            let moved = (pixel[channel].max(0.0).sqrt() + band * found * weight * lit).max(0.0);
             pixel[channel] = moved * moved;
         }
     });
@@ -326,9 +305,7 @@ fn take_red_out(
     data.par_chunks_exact_mut(width * 3).enumerate().for_each(|(y, row)| {
         for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
             let (u, v) = (local_u(x), local_v(y));
-            let where_eyes = faces
-                .iter()
-                .fold(0.0f32, |most, face| most.max(beautify::eyes_at(face, u, v)));
+            let where_eyes = faces.iter().fold(0.0f32, |most, face| most.max(beautify::eyes_at(face, u, v)));
             if where_eyes <= 0.0 {
                 continue;
             }
@@ -357,9 +334,7 @@ fn whiten(
     data.par_chunks_exact_mut(width * 3).enumerate().for_each(|(y, row)| {
         for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
             let (u, v) = (local_u(x), local_v(y));
-            let where_mouth = faces
-                .iter()
-                .fold(0.0f32, |most, face| most.max(beautify::mouth_at(face, u, v)));
+            let where_mouth = faces.iter().fold(0.0f32, |most, face| most.max(beautify::mouth_at(face, u, v)));
             if where_mouth <= 0.0 {
                 continue;
             }
@@ -428,13 +403,10 @@ mod tests {
     fn spots_go_and_shading_and_hair_stay() {
         let (w, h) = (512usize, 512usize);
         let face = portrait();
-        let skin_at = |x: usize, y: usize| {
-            beautify::skin_at(&face, (x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32)
-        };
+        let skin_at =
+            |x: usize, y: usize| beautify::skin_at(&face, (x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
         let (pimple, highlight, shadow, hair) = ((200, 250), (200, 300), (300, 240), (332, 260));
-        for (name, at) in
-            [("pimple", pimple), ("highlight", highlight), ("shadow", shadow), ("hair", hair)]
-        {
+        for (name, at) in [("pimple", pimple), ("highlight", highlight), ("shadow", shadow), ("hair", hair)] {
             assert!(skin_at(at.0, at.1) > 0.5, "{name} has to be on skin to prove anything");
         }
 
@@ -467,14 +439,7 @@ mod tests {
         }
 
         let before = data.clone();
-        apply(
-            &Beautify { spots: 100.0, ..Default::default() },
-            &[face],
-            &mut data,
-            w,
-            h,
-            WHOLE,
-        );
+        apply(&Beautify { spots: 100.0, ..Default::default() }, &[face], &mut data, w, h, WHOLE);
 
         let cheek = |source: &[f32], channel: usize| source[(100 * w + 256) * 3 + channel];
         let gap = |source: &[f32], at: (usize, usize), channel: usize| {
@@ -487,9 +452,7 @@ mod tests {
             gap(&data, pimple, 0),
             gap(&before, pimple, 0),
         );
-        for (name, at, channel) in
-            [("the shadow", shadow, 0), ("the highlight", highlight, 1), ("the hair", hair, 1)]
-        {
+        for (name, at, channel) in [("the shadow", shadow, 0), ("the highlight", highlight, 1), ("the hair", hair, 1)] {
             assert!(
                 gap(&data, at, channel) > gap(&before, at, channel) * 0.9,
                 "{name} is still there: {} was {}",
@@ -507,9 +470,7 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let index = (y * w + x) * 3;
-                let blotch = (((x as f32 - 96.0) / 8.0).powi(2)
-                    + ((y as f32 - 124.0) / 8.0).powi(2))
-                .max(0.0);
+                let blotch = (((x as f32 - 96.0) / 8.0).powi(2) + ((y as f32 - 124.0) / 8.0).powi(2)).max(0.0);
                 if blotch < 1.0 {
                     data[index] += 0.05;
                 }
@@ -521,22 +482,12 @@ mod tests {
         }
 
         let before = data.clone();
-        apply(
-            &Beautify { skin: 100.0, ..Default::default() },
-            &[portrait()],
-            &mut data,
-            w,
-            h,
-            WHOLE,
-        );
+        apply(&Beautify { skin: 100.0, ..Default::default() }, &[portrait()], &mut data, w, h, WHOLE);
 
         let reading = |source: &[f32], x: usize, y: usize| source[(y * w + x) * 3];
         let gap_before = reading(&before, 96, 124) - reading(&before, 96, 90);
         let gap_after = reading(&data, 96, 124) - reading(&data, 96, 90);
-        assert!(
-            gap_after.abs() < gap_before.abs(),
-            "the blotch should flatten: {gap_before} to {gap_after}"
-        );
+        assert!(gap_after.abs() < gap_before.abs(), "the blotch should flatten: {gap_before} to {gap_after}");
 
         let grain = (reading(&data, 130, 140) - reading(&data, 131, 140)).abs();
         assert!(grain > 0.002, "the texture was smoothed away: {grain}");
@@ -560,10 +511,7 @@ mod tests {
             let after = at(&data, w, u, v, h);
             let was = at(&before, w, u, v, h);
             for channel in 0..3 {
-                assert!(
-                    (after[channel] - was[channel]).abs() < 1e-5,
-                    "{name} moved: {was:?} to {after:?}"
-                );
+                assert!((after[channel] - was[channel]).abs() < 1e-5, "{name} moved: {was:?} to {after:?}");
             }
         }
     }
@@ -576,8 +524,7 @@ mod tests {
         let mut red = frame(w, h);
         let mut brown = frame(w, h);
         for (data, colour) in [(&mut red, [0.9, 0.12, 0.10]), (&mut brown, [0.20, 0.13, 0.08])] {
-            let (x, y) = ((face.points[0][0] * w as f32) as usize,
-                          (face.points[0][1] * h as f32) as usize);
+            let (x, y) = ((face.points[0][0] * w as f32) as usize, (face.points[0][1] * h as f32) as usize);
             data[(y * w + x) * 3..][..3].copy_from_slice(&colour);
         }
 
@@ -605,10 +552,7 @@ mod tests {
 
         let after = at(&data, w, 0.50, 0.58, h);
         for channel in 0..3 {
-            assert!(
-                (after[channel] - before[channel]).abs() < 0.01,
-                "lips were whitened: {before:?} to {after:?}"
-            );
+            assert!((after[channel] - before[channel]).abs() < 0.01, "lips were whitened: {before:?} to {after:?}");
         }
     }
 }

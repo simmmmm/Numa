@@ -10,19 +10,18 @@ pub fn tidy_caption(caption: &str) -> String {
     caption.replace("\r\n", "\n").replace('\r', "\n").trim().to_string()
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
-}
-
 impl Catalog {
 
     pub fn caption(&self, photo_id: i64) -> Result<Option<String>, String> {
         let (open, local) = self.photo(photo_id)?;
-        open.conn.query_row("SELECT text FROM captions WHERE photo_id = ?1", [local], |row| row.get(0)).optional().map_err(text)
+        open.conn
+            .query_row("SELECT text FROM captions WHERE photo_id = ?1", [local], |row| row.get(0))
+            .optional()
+            .map_err(text)
     }
 
     pub fn set_caption(&self, photo_id: i64, caption: &str) -> Result<(), String> {
-        self.write_caption(photo_id, caption, now())
+        self.write_caption(photo_id, caption, super::now())
     }
 
     fn write_caption(&self, photo_id: i64, caption: &str, at: i64) -> Result<(), String> {
@@ -64,7 +63,9 @@ impl Catalog {
     pub fn captions(&self, library_id: i64) -> Result<HashMap<i64, (String, i64)>, String> {
         let open = self.library(library_id)?;
         let mut statement = open.conn.prepare("SELECT photo_id, text, changed FROM captions").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((global_id(library_id, row.get(0)?), (row.get(1)?, row.get(2)?)))).map_err(text)?;
+        let rows = statement
+            .query_map([], |row| Ok((global_id(library_id, row.get(0)?), (row.get(1)?, row.get(2)?))))
+            .map_err(text)?;
         rows.collect::<Result<_, _>>().map_err(text)
     }
 }
@@ -109,10 +110,16 @@ mod tests {
         drop(catalog);
         let catalog = Catalog::open(&dir.join("home.db")).unwrap();
         assert_eq!(catalog.caption(a).unwrap().as_deref(), Some("From the roof,\nthe first evening."));
-        assert_eq!(catalog.captions_of(&[a, b]).unwrap(), HashMap::from([(a, "From the roof,\nthe first evening.".to_string())]));
+        assert_eq!(
+            catalog.captions_of(&[a, b]).unwrap(),
+            HashMap::from([(a, "From the roof,\nthe first evening.".to_string())])
+        );
         assert!(dir.join("lib/.numa/catalog.db").is_file(), "in the library's own folder");
 
-        assert_eq!(catalog.descriptions(&[a, b]).unwrap()[&a].caption.as_deref(), Some("From the roof,\nthe first evening."));
+        assert_eq!(
+            catalog.descriptions(&[a, b]).unwrap()[&a].caption.as_deref(),
+            Some("From the roof,\nthe first evening.")
+        );
         assert_eq!(catalog.descriptions(&[b]).unwrap()[&b].caption, None);
 
         catalog.set_caption(a, "   ").unwrap();

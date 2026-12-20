@@ -13,7 +13,8 @@ thread_local! {
 pub(super) fn watch_cards(state: &App) {
     let monitor = gio::VolumeMonitor::get();
     monitor.connect_mount_added(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, mount| {
 
             rescan_in_background(&state, false);
@@ -24,7 +25,8 @@ pub(super) fn watch_cards(state: &App) {
     ));
 
     monitor.connect_mount_removed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             follow_drive(&state);
             if OFFERED.with(|offered| offered.borrow().as_ref().is_some_and(|root| !root.exists())) {
@@ -34,7 +36,8 @@ pub(super) fn watch_cards(state: &App) {
     ));
     state.grid.card_banner.set_button_label(Some("Import…"));
     state.grid.card_banner.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |banner| {
             banner.set_revealed(false);
             let root = OFFERED.with(|offered| offered.borrow_mut().take());
@@ -71,13 +74,21 @@ fn card_root(mount: &gio::Mount) -> Option<PathBuf> {
     let root = mount.root().path()?;
     let has = |dir: &Path| dir.join("DCIM").is_dir();
     let camera = matches!(mount.root().uri_scheme().as_deref(), Some("gphoto2" | "mtp"));
-    let slots = || std::fs::read_dir(&root).ok().is_some_and(|mut entries| entries.any(|entry| entry.is_ok_and(|entry| has(&entry.path()))));
+    let slots = || {
+        std::fs::read_dir(&root)
+            .ok()
+            .is_some_and(|mut entries| entries.any(|entry| entry.is_ok_and(|entry| has(&entry.path()))))
+    };
 
     (camera || has(&root) || slots()).then_some(root)
 }
 
 fn cards() -> Vec<(String, PathBuf)> {
-    gio::VolumeMonitor::get().mounts().iter().filter_map(|mount| Some((mount.name().to_string(), card_root(mount)?))).collect()
+    gio::VolumeMonitor::get()
+        .mounts()
+        .iter()
+        .filter_map(|mount| Some((mount.name().to_string(), card_root(mount)?)))
+        .collect()
 }
 
 pub(super) struct Card {
@@ -99,11 +110,19 @@ fn raws_row(state: &App) -> adw::SwitchRow {
     raws
 }
 
-fn read_again_for_raws<F: Fn(PathBuf) + 'static>(raws: &adw::SwitchRow, state: &App, read: &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>, choose: &Rc<F>) {
+fn read_again_for_raws<F: Fn(PathBuf) + 'static>(
+    raws: &adw::SwitchRow,
+    state: &App,
+    read: &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>,
+    choose: &Rc<F>,
+) {
     raws.connect_active_notify(glib::clone!(
-        #[strong] state,
-        #[strong] read,
-        #[strong] choose,
+        #[strong]
+        state,
+        #[strong]
+        read,
+        #[strong]
+        choose,
         move |row| {
             state.catalog.remember(RAWS_ONLY, &row.is_active());
             let path = read.borrow().as_ref().map(|(_, _, path)| path.clone());
@@ -159,19 +178,32 @@ pub(super) fn import_dialog(state: &App, window: &adw::ApplicationWindow, from: 
     let shown: Rc<RefCell<Vec<adw::PreferencesGroup>>> = Rc::new(RefCell::new(vec![body]));
     let count = import_count(&read, &marks, &go);
     let choose = glib::clone!(
-        #[strong] state,
-        #[strong] read,
-        #[strong] shown,
-        #[strong] page,
-        #[strong] marks,
-        #[strong] count,
-        #[strong] copies,
-        #[strong] names_group,
-        #[strong] jpegs_on,
-        #[strong] placed,
-        #[weak] go,
-        #[weak] dialog,
-        #[weak] raws,
+        #[strong]
+        state,
+        #[strong]
+        read,
+        #[strong]
+        shown,
+        #[strong]
+        page,
+        #[strong]
+        marks,
+        #[strong]
+        count,
+        #[strong]
+        copies,
+        #[strong]
+        names_group,
+        #[strong]
+        jpegs_on,
+        #[strong]
+        placed,
+        #[weak]
+        go,
+        #[weak]
+        dialog,
+        #[weak]
+        raws,
         move |path: PathBuf| {
             go.set_sensitive(false);
 
@@ -190,8 +222,10 @@ pub(super) fn import_dialog(state: &App, window: &adw::ApplicationWindow, from: 
             }
             add_above(&page, &[&fresh], &[&copies.group, &names_group]);
             *shown.borrow_mut() = vec![fresh.clone()];
-            let (state, read, shown, page, marks, count) = (state.clone(), read.clone(), shown.clone(), page.clone(), marks.clone(), count.clone());
-            let (copies, names_group, jpegs_on, placed) = (copies.clone(), names_group.clone(), jpegs_on.clone(), placed.clone());
+            let (state, read, shown, page, marks, count) =
+                (state.clone(), read.clone(), shown.clone(), page.clone(), marks.clone(), count.clone());
+            let (copies, names_group, jpegs_on, placed) =
+                (copies.clone(), names_group.clone(), jpegs_on.clone(), placed.clone());
             glib::spawn_future_local(async move {
                 let card = read_card(&state, path.clone()).await;
                 fresh.set_header_suffix(gtk::Widget::NONE);
@@ -216,20 +250,32 @@ pub(super) fn import_dialog(state: &App, window: &adw::ApplicationWindow, from: 
     let choose = Rc::new(choose);
     read_again_for_raws(&raws, state, &read, &choose);
 
-    let pick_home = home.then(|| home_source(state, (&dialog, &go, &page), (&shown, &read), [copies.group.clone(), names_group.clone()], &raws));
+    let pick_home = home.then(|| {
+        home_source(state, (&dialog, &go, &page), (&shown, &read), [copies.group.clone(), names_group.clone()], &raws)
+    });
     follow_source(&source, sources.clone(), choose.clone(), pick_home, window);
 
     go.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] read,
-        #[strong] marks,
-        #[strong] sources,
-        #[strong] copies,
-        #[strong] jpegs_on,
-        #[strong] placed,
-        #[weak] source,
-        #[weak] dialog,
-        #[weak] rename,
+        #[strong]
+        state,
+        #[strong]
+        read,
+        #[strong]
+        marks,
+        #[strong]
+        sources,
+        #[strong]
+        copies,
+        #[strong]
+        jpegs_on,
+        #[strong]
+        placed,
+        #[weak]
+        source,
+        #[weak]
+        dialog,
+        #[weak]
+        rename,
         move |_| {
             let Some(read) = read.borrow_mut().take() else { return };
             dialog.close();
@@ -256,7 +302,8 @@ fn follow_source<F: Fn(PathBuf) + 'static>(
     window: &adw::ApplicationWindow,
 ) {
     source.connect_selected_notify(glib::clone!(
-        #[weak] window,
+        #[weak]
+        window,
         move |row| match (sources.get(row.selected() as usize), &home) {
             (Some((_, path)), _) => choose(path.clone()),
             (None, Some(home)) if row.selected() as usize == sources.len() => home(),
@@ -265,7 +312,9 @@ fn follow_source<F: Fn(PathBuf) + 'static>(
                 chooser.set_title("Import from this folder");
                 let choose = choose.clone();
                 glib::spawn_future_local(async move {
-                    if let Some(path) = chooser.select_folder_future(Some(&window)).await.ok().and_then(|file| file.path()) {
+                    if let Some(path) =
+                        chooser.select_folder_future(Some(&window)).await.ok().and_then(|file| file.path())
+                    {
                         choose(path);
                     }
                 });
@@ -277,18 +326,28 @@ fn follow_source<F: Fn(PathBuf) + 'static>(
 fn home_source(
     state: &App,
     (dialog, go, page): (&adw::Dialog, &gtk::Button, &adw::PreferencesPage),
-    (shown, read): (&Rc<RefCell<Vec<adw::PreferencesGroup>>>, &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>),
+    (shown, read): (
+        &Rc<RefCell<Vec<adw::PreferencesGroup>>>,
+        &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>,
+    ),
     after: [adw::PreferencesGroup; 2],
     raws: &adw::SwitchRow,
 ) -> impl Fn() + 'static {
     glib::clone!(
-        #[strong] state,
-        #[strong] shown,
-        #[strong] read,
-        #[weak] dialog,
-        #[weak] go,
-        #[weak] page,
-        #[weak] raws,
+        #[strong]
+        state,
+        #[strong]
+        shown,
+        #[strong]
+        read,
+        #[weak]
+        dialog,
+        #[weak]
+        go,
+        #[weak]
+        page,
+        #[weak]
+        raws,
         move || {
             read.borrow_mut().take();
             for group in shown.borrow().iter() {
@@ -308,12 +367,16 @@ fn sources_row(from: Option<PathBuf>, home: bool) -> (Vec<(String, PathBuf)>, ad
     let mut sources = cards();
     if let Some(from) = from {
         if !sources.iter().any(|(_, path)| *path == from) {
-            sources.insert(0, (from.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(), from));
+            sources.insert(
+                0,
+                (from.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(), from),
+            );
         }
     }
 
     let home = home.then(|| home::NUMA_HOME.to_string());
-    let names: Vec<String> = sources.iter().map(|(name, _)| name.clone()).chain(home).chain(["Another folder…".to_string()]).collect();
+    let names: Vec<String> =
+        sources.iter().map(|(name, _)| name.clone()).chain(home).chain(["Another folder…".to_string()]).collect();
     let source = adw::ComboRow::new();
     source.set_title("Card or camera");
     source.set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
@@ -329,7 +392,11 @@ fn add_above(page: &adw::PreferencesPage, groups: &[&adw::PreferencesGroup], aft
     }
 }
 
-fn later_groups(card: &Card, jpegs_on: &Rc<Cell<bool>>, placed: Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>) -> Vec<adw::PreferencesGroup> {
+fn later_groups(
+    card: &Card,
+    jpegs_on: &Rc<Cell<bool>>,
+    placed: Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>,
+) -> Vec<adw::PreferencesGroup> {
     let frames: Vec<PathBuf> = import_look::new_frames(card).iter().map(|at| card.found[*at].path.clone()).collect();
     let mut groups = Vec::new();
     if !card.stand_ins.is_empty() {
@@ -355,11 +422,18 @@ pub(super) fn import_label(count: usize) -> String {
     }
 }
 
-fn import_count(read: &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>, marks: &import_look::Marks, go: &gtk::Button) -> Rc<dyn Fn()> {
+fn import_count(
+    read: &Rc<RefCell<Option<(Card, Rc<RefCell<Vec<Place>>>, PathBuf)>>>,
+    marks: &import_look::Marks,
+    go: &gtk::Button,
+) -> Rc<dyn Fn()> {
     Rc::new(glib::clone!(
-        #[strong] read,
-        #[strong] marks,
-        #[weak] go,
+        #[strong]
+        read,
+        #[strong]
+        marks,
+        #[weak]
+        go,
         move || {
             let new = read.borrow().as_ref().map_or(0, |(card, _, _)| import_look::new_frames(card).len());
             let coming = new.saturating_sub(import_look::left_on_card(&marks));
@@ -379,19 +453,29 @@ fn begin(
     (jpegs, positions): (bool, HashMap<PathBuf, (f64, f64)>),
 ) {
     let places = places.borrow().clone();
-    let marks: HashMap<PathBuf, (u8, Flag)> = marks.borrow().iter().map(|(at, mark)| (card.found[*at].path.clone(), *mark)).collect();
+    let marks: HashMap<PathBuf, (u8, Flag)> =
+        marks.borrow().iter().map(|(at, mark)| (card.found[*at].path.clone(), *mark)).collect();
     let second = copies.second();
     let items = import_done::plan(&card, &places, pattern, &marks, second.as_deref());
     let run = import_done::Run {
         card_name: name.unwrap_or_else(|| root.file_name().unwrap_or_default().to_string_lossy().into_owned()),
         card_root: root,
-        older: card.found.iter().zip(&card.already).filter_map(|(photo, there)| Some((photo.path.clone(), there.clone()?, photo.size))).collect(),
+        older: card
+            .found
+            .iter()
+            .zip(&card.already)
+            .filter_map(|(photo, there)| Some((photo.path.clone(), there.clone()?, photo.size)))
+            .collect(),
         second,
         check: copies.check(),
         marks: Rc::new(marks),
         places,
         stand_ins: Rc::new(match jpegs {
-            true => card.stand_ins.iter().map(|stand_in| (card.found[stand_in.raw].path.clone(), stand_in.jpeg.clone())).collect(),
+            true => card
+                .stand_ins
+                .iter()
+                .map(|stand_in| (card.found[stand_in.raw].path.clone(), stand_in.jpeg.clone()))
+                .collect(),
             false => HashMap::new(),
         }),
         positions: Rc::new(positions),
@@ -423,7 +507,7 @@ impl Copies {
                 false => "while Numa is open",
             };
             row.set_subtitle(&format!(
-                "The library it goes into, Original and Edits, to a new one of the same name at {}, then updated {pace} (Preferences)",
+                "The folder it goes into, Original and Edits, to a new one of the same name at {}, then updated {pace} (Preferences)",
                 home::NUMA_HOME
             ));
             row
@@ -462,7 +546,8 @@ impl Copies {
                 add.add_prefix(&gtk::Image::from_icon_name("list-add-symbolic"));
                 add.set_activatable(true);
                 add.connect_activated(glib::clone!(
-                    #[strong(rename_to = copies)] self,
+                    #[strong(rename_to = copies)]
+                    self,
                     move |row| copies.choose(row)
                 ));
                 rows.push(add.upcast());
@@ -477,7 +562,8 @@ impl Copies {
                 change.set_valign(gtk::Align::Center);
                 change.add_css_class("flat");
                 change.connect_clicked(glib::clone!(
-                    #[strong(rename_to = copies)] self,
+                    #[strong(rename_to = copies)]
+                    self,
                     move |button| copies.choose(button)
                 ));
                 row.add_suffix(&change);
@@ -486,9 +572,13 @@ impl Copies {
                 switch.set_active(there && state.catalog.setting(import_done::SECOND_ON).as_deref() != Some("no"));
                 switch.set_sensitive(there);
                 switch.connect_active_notify(glib::clone!(
-                    #[strong(rename_to = copies)] self,
+                    #[strong(rename_to = copies)]
+                    self,
                     move |switch| {
-                        let _ = copies.state.catalog.set_setting(import_done::SECOND_ON, if switch.is_active() { "yes" } else { "no" });
+                        let _ = copies
+                            .state
+                            .catalog
+                            .set_setting(import_done::SECOND_ON, if switch.is_active() { "yes" } else { "no" });
                         copies.build();
                     }
                 ));
@@ -510,7 +600,8 @@ impl Copies {
         check.set_subtitle(&format!("Every file read back and compared{cost}"));
         check.set_active(self.check());
         check.connect_active_notify(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |row| {
                 let _ = state.catalog.set_setting(import_done::CHECK, if row.is_active() { "yes" } else { "no" });
             }
@@ -529,7 +620,10 @@ impl Copies {
         let window = from.root().and_downcast::<gtk::Window>();
         let copies = self.clone();
         glib::spawn_future_local(async move {
-            let Some(path) = chooser.select_folder_future(window.as_ref()).await.ok().and_then(|file| file.path()) else { return };
+            let Some(path) = chooser.select_folder_future(window.as_ref()).await.ok().and_then(|file| file.path())
+            else {
+                return;
+            };
             let _ = copies.state.catalog.set_setting(import_done::SECOND_COPY, &path.to_string_lossy());
             let _ = copies.state.catalog.set_setting(import_done::SECOND_ON, "yes");
 
@@ -550,8 +644,12 @@ async fn read_card(state: &App, path: PathBuf) -> Card {
         let found = if raws_only { import::raws_only(found) } else { found };
         let already = import::already(&found, &import::by_name(known.iter().cloned()));
 
-        let raws: Vec<(usize, PathBuf)> =
-            found.iter().enumerate().filter(|(at, photo)| already[*at].is_none() && raw::is_raw(&photo.path)).map(|(at, photo)| (at, photo.path.clone())).collect();
+        let raws: Vec<(usize, PathBuf)> = found
+            .iter()
+            .enumerate()
+            .filter(|(at, photo)| already[*at].is_none() && raw::is_raw(&photo.path))
+            .map(|(at, photo)| (at, photo.path.clone()))
+            .collect();
         let stand_ins = stand_in::find(&raws, &known);
         (found, already, stand_ins)
     })
@@ -572,9 +670,12 @@ fn tether_row(state: &App, dialog: &adw::Dialog, window: &adw::ApplicationWindow
     tether.set_activatable(true);
     tether.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     tether.connect_activated(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[weak]
+        window,
         move |_| {
             dialog.close();
             tether_dialog(&state, &window);
@@ -590,7 +691,10 @@ pub(super) fn import_offset() -> i64 {
 pub(super) fn days(first: i64, last: i64) -> String {
     let date = |when: i64| glib::DateTime::from_unix_local(when).ok();
     let (Some(from), Some(to)) = (date(first), date(last)) else { return String::new() };
-    let month = |at: &glib::DateTime| ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(at.month() as usize).clamp(1, 12) - 1];
+    let month = |at: &glib::DateTime| {
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            [(at.month() as usize).clamp(1, 12) - 1]
+    };
     let whole = |at: &glib::DateTime| format!("{} {} {}", at.day_of_month(), month(at), at.year());
     match (from.year() == to.year(), from.month() == to.month(), from.day_of_month() == to.day_of_month()) {
         (true, true, true) => whole(&from),
@@ -616,7 +720,9 @@ pub(super) fn import_spans(state: &App) -> Vec<import::Span> {
 fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: &Card) -> Rc<RefCell<Vec<Place>>> {
     let libraries = state.libraries.all.borrow().clone();
     let spans = import_spans(state);
-    let places = Rc::new(RefCell::new(card.shoots.iter().map(|shoot| import::suggest(shoot, &spans, import_offset())).collect::<Vec<_>>()));
+    let places = Rc::new(RefCell::new(
+        card.shoots.iter().map(|shoot| import::suggest(shoot, &spans, import_offset())).collect::<Vec<_>>(),
+    ));
 
     group.set_title(&match card.found.len() {
         0 => "No photos on it".to_string(),
@@ -628,7 +734,9 @@ fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: 
             .already
             .iter()
             .flatten()
-            .filter_map(|path| libraries.iter().find(|library| path.starts_with(&library.path)).map(|library| library.label()))
+            .filter_map(|path| {
+                libraries.iter().find(|library| path.starts_with(&library.path)).map(|library| library.label())
+            })
             .collect();
         let row = adw::ActionRow::new();
         row.set_title(&format!("{old} already in {}", held.into_iter().collect::<Vec<_>>().join(", ")));
@@ -643,16 +751,20 @@ fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: 
                 let row = adw::ActionRow::new();
                 row.set_title(&title);
 
-                libraries::set_row_subtitle(&row, &format!("Into {}, which has photographs from these days", library.label()));
+                libraries::set_row_subtitle(
+                    &row,
+                    &format!("Into {}, which has photographs from these days", library.label()),
+                );
                 row.upcast()
             }
             Place::New(path) => {
                 let row = adw::EntryRow::new();
                 let parent = path.parent().map(|parent| parent.display().to_string()).unwrap_or_default();
-                libraries::set_row_title(&row, &format!("{title} — a new library in {parent}"));
+                libraries::set_row_title(&row, &format!("{title} — a new folder in {parent}"));
                 row.set_text(&path.file_name().unwrap_or_default().to_string_lossy());
                 row.connect_changed(glib::clone!(
-                    #[strong] places,
+                    #[strong]
+                    places,
                     move |row| {
                         if let Place::New(path) = &mut places.borrow_mut()[at] {
                             let name = row.text().replace('/', "-");
@@ -669,10 +781,14 @@ fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: 
         change.set_valign(gtk::Align::Center);
         change.add_css_class("flat");
         change.connect_clicked(glib::clone!(
-            #[strong] places,
-            #[strong] libraries,
-            #[weak] dialog,
-            #[weak] row,
+            #[strong]
+            places,
+            #[strong]
+            libraries,
+            #[weak]
+            dialog,
+            #[weak]
+            row,
             move |_| {
                 let chooser = gtk::FileDialog::new();
                 chooser.set_title("Import these into this folder");
@@ -680,14 +796,18 @@ fn fill(state: &App, dialog: &adw::Dialog, group: &adw::PreferencesGroup, card: 
                 let libraries = libraries.clone();
                 glib::spawn_future_local(async move {
                     let window = dialog.root().and_downcast::<gtk::Window>();
-                    let Some(path) = chooser.select_folder_future(window.as_ref()).await.ok().and_then(|file| file.path()) else { return };
+                    let Some(path) =
+                        chooser.select_folder_future(window.as_ref()).await.ok().and_then(|file| file.path())
+                    else {
+                        return;
+                    };
                     let place = match libraries.iter().find(|library| library.path == path) {
                         Some(library) => Place::Library(library.clone()),
                         None => Place::New(path.clone()),
                     };
                     let said = match &place {
                         Place::Library(library) => format!("Into {}", library.label()),
-                        Place::New(path) => format!("Into {}, as a new library", path.display()),
+                        Place::New(path) => format!("Into {}, as a new folder", path.display()),
                     };
                     places.borrow_mut()[at] = place;
                     match row.downcast_ref::<adw::ActionRow>() {

@@ -114,7 +114,10 @@ fn gpx(text: &str) -> Result<(Option<String>, Vec<Fix>), String> {
     let document = roxmltree::Document::parse(text).map_err(|err| format!("it is not a GPX file: {err}"))?;
     let name = document
         .descendants()
-        .find(|node| node.has_tag_name("name") && node.parent().is_some_and(|parent| parent.has_tag_name("trk") || parent.has_tag_name("metadata")))
+        .find(|node| {
+            node.has_tag_name("name")
+                && node.parent().is_some_and(|parent| parent.has_tag_name("trk") || parent.has_tag_name("metadata"))
+        })
         .and_then(|node| node.text())
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty());
@@ -123,14 +126,19 @@ fn gpx(text: &str) -> Result<(Option<String>, Vec<Fix>), String> {
         .filter(|node| matches!(node.tag_name().name(), "trkpt" | "rtept" | "wpt"))
         .filter_map(|node| {
             let at = node.children().find(|child| child.has_tag_name("time"))?.text().and_then(iso)?;
-            Some(Fix { at, lat: node.attribute("lat")?.trim().parse().ok()?, lon: node.attribute("lon")?.trim().parse().ok()? })
+            Some(Fix {
+                at,
+                lat: node.attribute("lat")?.trim().parse().ok()?,
+                lon: node.attribute("lon")?.trim().parse().ok()?,
+            })
         })
         .collect();
     Ok((name, fixes))
 }
 
 fn timeline(text: &str) -> Result<Vec<Fix>, String> {
-    let json: Value = serde_json::from_str(text).map_err(|err| format!("it is neither GPX nor a Timeline export: {err}"))?;
+    let json: Value =
+        serde_json::from_str(text).map_err(|err| format!("it is neither GPX nor a Timeline export: {err}"))?;
     let mut fixes = Vec::new();
     walk(&json, None, &mut fixes);
     Ok(fixes)
@@ -144,8 +152,10 @@ fn walk(value: &Value, start: Option<i64>, fixes: &mut Vec<Fix>) {
             let time = |key: &str| get(key).and_then(Value::as_str).and_then(iso);
 
             let duration = get("duration");
-            let from = time("startTime").or_else(|| duration.and_then(|d| d.get("startTimestamp")).and_then(Value::as_str).and_then(iso));
-            let to = time("endTime").or_else(|| duration.and_then(|d| d.get("endTimestamp")).and_then(Value::as_str).and_then(iso));
+            let from = time("startTime")
+                .or_else(|| duration.and_then(|d| d.get("startTimestamp")).and_then(Value::as_str).and_then(iso));
+            let to = time("endTime")
+                .or_else(|| duration.and_then(|d| d.get("endTimestamp")).and_then(Value::as_str).and_then(iso));
             let mut push = |at: Option<i64>, place: Option<(f64, f64)>| {
                 if let (Some(at), Some((lat, lon))) = (at, place) {
                     fixes.push(Fix { at, lat, lon });
@@ -154,13 +164,21 @@ fn walk(value: &Value, start: Option<i64>, fixes: &mut Vec<Fix>) {
 
             let own = time("timestamp")
                 .or_else(|| time("time"))
-                .or_else(|| get("timestampMs").and_then(|ms| ms.as_str().and_then(|text| text.parse().ok()).or_else(|| ms.as_i64())).map(|ms: i64| ms / 1000))
+                .or_else(|| {
+                    get("timestampMs")
+                        .and_then(|ms| ms.as_str().and_then(|text| text.parse().ok()).or_else(|| ms.as_i64()))
+                        .map(|ms: i64| ms / 1000)
+                })
                 .or_else(|| {
                     let minutes = get("durationMinutesOffsetFromStartTime")?;
-                    let minutes = minutes.as_str().and_then(|text| text.parse::<f64>().ok()).or_else(|| minutes.as_f64())?;
+                    let minutes =
+                        minutes.as_str().and_then(|text| text.parse::<f64>().ok()).or_else(|| minutes.as_f64())?;
                     Some(start? + (minutes * 60.0) as i64)
                 });
-            push(own, e7(map).or_else(|| ["point", "LatLng", "latLng"].iter().find_map(|key| get(key).and_then(lat_lng))));
+            push(
+                own,
+                e7(map).or_else(|| ["point", "LatLng", "latLng"].iter().find_map(|key| get(key).and_then(lat_lng))),
+            );
 
             let visit = get("visit")
                 .and_then(|visit| visit.get("topCandidate")?.get("placeLocation"))
@@ -172,7 +190,11 @@ fn walk(value: &Value, start: Option<i64>, fixes: &mut Vec<Fix>) {
             }
 
             let ends = get("activity").unwrap_or(value);
-            let end = |keys: [&str; 2]| keys.iter().find_map(|key| ends.get(key)).and_then(|end| lat_lng(end).or_else(|| end.as_object().and_then(e7)));
+            let end = |keys: [&str; 2]| {
+                keys.iter()
+                    .find_map(|key| ends.get(key))
+                    .and_then(|end| lat_lng(end).or_else(|| end.as_object().and_then(e7)))
+            };
             push(from, end(["start", "startLocation"]));
             push(to, end(["end", "endLocation"]));
             for (key, child) in map {
@@ -221,7 +243,8 @@ mod tests {
 
     #[test]
     fn a_moment_is_placed_between_its_fixes() {
-        let fixes = [fix(0, 52.0, 4.0), fix(100, 52.001, 4.001), fix(100 + 3600, 52.5, 4.5), fix(100 + 7200, 52.5005, 4.5)];
+        let fixes =
+            [fix(0, 52.0, 4.0), fix(100, 52.001, 4.001), fix(100 + 3600, 52.5, 4.5), fix(100 + 7200, 52.5005, 4.5)];
         assert_eq!(place(&fixes, 0), Some((52.0, 4.0)));
         let (lat, lon) = place(&fixes, 50).unwrap();
         assert!((lat - 52.0005).abs() < 1e-9 && (lon - 4.0005).abs() < 1e-9);
@@ -256,7 +279,10 @@ mod tests {
             {"latitudeE7": 520000000, "longitudeE7": 40000000, "timestamp": "2026-10-04T08:00:00.000Z"},
             {"latitudeE7": 520010000, "longitudeE7": 40010000, "timestampMs": "1791100000000"}]}"#;
         let fixes = timeline(json).unwrap();
-        assert_eq!(fixes, vec![fix(iso("2026-10-04T08:00:00Z").unwrap(), 52.0, 4.0), fix(1_791_100_000, 52.001, 4.001)]);
+        assert_eq!(
+            fixes,
+            vec![fix(iso("2026-10-04T08:00:00Z").unwrap(), 52.0, 4.0), fix(1_791_100_000, 52.001, 4.001)]
+        );
     }
 
     #[test]
@@ -315,9 +341,14 @@ mod tests {
     #[test]
     fn photographs_are_placed_by_their_zone() {
         let wall = crate::exif::unix_seconds("2026-10-04 10:00:00").unwrap();
-        let track = Track { name: "t".into(), fixes: vec![fix(wall - 7200, 52.0, 4.0), fix(wall - 7200 + 60, 52.0, 4.0)] };
+        let track =
+            Track { name: "t".into(), fixes: vec![fix(wall - 7200, 52.0, 4.0), fix(wall - 7200 + 60, 52.0, 4.0)] };
         let shot = |zone, placed| Capture { taken: Some(wall), zone, placed, ..Capture::default() };
-        let placing = place_all(&track, &[shot(Some(7200), false), shot(Some(7200), true), shot(None, false), Capture::default()], 0);
+        let placing = place_all(
+            &track,
+            &[shot(Some(7200), false), shot(Some(7200), true), shot(None, false), Capture::default()],
+            0,
+        );
         assert_eq!(placing.placed, vec![(0, 52.0, 4.0)]);
         assert_eq!((placing.by_camera, placing.outside), (1, 2));
 

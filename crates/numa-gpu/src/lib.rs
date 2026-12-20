@@ -5,7 +5,7 @@ pub mod display;
 pub mod render;
 
 pub use develop::{develop, developed, Developed, Job, Mosaic};
-pub use render::{forget_proxies, render, render_enabled, Output, Pixels, Rendered};
+pub use render::{forget_frame, forget_proxies, render, render_enabled, Output, Pixels, Rendered};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,14 +26,12 @@ pub fn warm_up(frugal: bool, marker: Option<std::path::PathBuf>) {
             return;
         }
     }
-    let _ = std::thread::Builder::new()
-        .name("numa-gpu".into())
-        .spawn(move || {
-            made(frugal);
-            if let Some(marker) = marker {
-                let _ = std::fs::remove_file(marker);
-            }
-        });
+    let _ = std::thread::Builder::new().name("numa-gpu".into()).spawn(move || {
+        made(frugal);
+        if let Some(marker) = marker {
+            let _ = std::fs::remove_file(marker);
+        }
+    });
 }
 
 pub fn open_now(frugal: bool) -> bool {
@@ -147,8 +145,10 @@ struct Gpu {
 
     render: Option<render::State>,
 
+    #[cfg(target_os = "linux")]
     dmabuf: bool,
 
+    #[cfg(target_os = "linux")]
     pci: (u32, u32),
 
     discrete: bool,
@@ -173,8 +173,23 @@ impl Gpu {
 }
 
 const ENTRIES: &[&str] = &[
-    "scale", "rcd_direction", "rcd_green", "rcd_colour", "rcd_out", "mk_green", "mk_solitary", "mk_rb", "mk_blocks", "mk_drv", "mk_homo", "mk_final",
-    "geometry", "false_colour", "samples", "proxy", "full",
+    "scale",
+    "rcd_direction",
+    "rcd_green",
+    "rcd_colour",
+    "rcd_out",
+    "mk_green",
+    "mk_solitary",
+    "mk_rb",
+    "mk_blocks",
+    "mk_drv",
+    "mk_homo",
+    "mk_final",
+    "geometry",
+    "false_colour",
+    "samples",
+    "proxy",
+    "full",
 ];
 
 const BINDINGS: u32 = 16;
@@ -205,7 +220,8 @@ fn open(frugal: bool) -> Option<Gpu> {
             (false, false) => wgpu::Features::empty(),
         };
     let mapped = features.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
-    let max_binding = u64::from(limits.max_storage_buffer_binding_size)
+    let max_binding = limits
+        .max_storage_buffer_binding_size
         .min(limits.max_buffer_size)
         .min(env_bytes("NUMA_GPU_MAX_BUFFER").unwrap_or(u64::MAX));
     let described = format!(
@@ -214,7 +230,7 @@ fn open(frugal: bool) -> Option<Gpu> {
         info.device_type,
         info.backend,
         limits.max_buffer_size >> 20,
-        u64::from(limits.max_storage_buffer_binding_size) >> 20,
+        limits.max_storage_buffer_binding_size >> 20,
         limits.max_storage_buffers_per_shader_stage,
         if mapped { ", unified memory" } else { "" },
         if features.contains(wgpu::Features::SHADER_F16) { ", f16" } else { "" },
@@ -227,7 +243,8 @@ fn open(frugal: bool) -> Option<Gpu> {
         && adapter.features().contains(wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF);
     let (device, queue) = match block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("numa develop"),
-        required_features: features | if dmabuf { wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF } else { wgpu::Features::empty() },
+        required_features: features
+            | if dmabuf { wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF } else { wgpu::Features::empty() },
         required_limits: limits.clone(),
         experimental_features: wgpu::ExperimentalFeatures::default(),
 
@@ -287,7 +304,9 @@ fn open(frugal: bool) -> Option<Gpu> {
             |pixels| pixels as usize,
         ),
         render,
+        #[cfg(target_os = "linux")]
         dmabuf,
+        #[cfg(target_os = "linux")]
         pci: (info.vendor, info.device),
         discrete: info.device_type == wgpu::DeviceType::DiscreteGpu && !mapped,
     })
@@ -328,7 +347,10 @@ fn compile(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, half: bool) ->
         })
         .collect();
     if let Some(error) = block_on(scope.pop()) {
-        log::warn!("GPU: the shaders did not build{} ({error}); decoding on the processor", if half { " in f16" } else { "" });
+        log::warn!(
+            "GPU: the shaders did not build{} ({error}); decoding on the processor",
+            if half { " in f16" } else { "" }
+        );
         return None;
     }
     Some(pipelines)
@@ -345,9 +367,8 @@ fn env_bytes(name: &str) -> Option<u64> {
 fn choose(adapters: Vec<wgpu::Adapter>, frugal: bool) -> Option<wgpu::Adapter> {
     use wgpu::DeviceType::{DiscreteGpu, IntegratedGpu};
     let wanted: &[wgpu::DeviceType] = if frugal { &[IntegratedGpu] } else { &[DiscreteGpu, IntegratedGpu] };
-    let found = wanted
-        .iter()
-        .find_map(|kind| adapters.iter().find(|adapter| adapter.get_info().device_type == *kind).cloned());
+    let found =
+        wanted.iter().find_map(|kind| adapters.iter().find(|adapter| adapter.get_info().device_type == *kind).cloned());
     if found.is_none() {
         log::info!("GPU: no {} card; decoding on the processor", if frugal { "integrated" } else { "suitable" });
     }

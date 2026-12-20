@@ -1,0 +1,8 @@
+The reading face
+================
+
+The serif of a trip's and an album's page, in the apps and on a link's page.
+
+  Source Serif 4 — SIL Open Font License 1.1 (OFL.txt) — https://github.com/adobe-fonts/source-serif
+    SourceSerif4.ttf and SourceSerif4-Italic.ttf: the variable fonts (opsz, wght) as google/fonts ships them,
+    cut to Latin, Latin Extended and punctuation with fontTools' pyftsubset. The Reserved Font Name is not used.

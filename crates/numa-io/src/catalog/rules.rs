@@ -22,9 +22,9 @@ impl FolderRule {
 
     pub fn caption(self) -> &'static str {
         match self {
-            FolderRule::One => "One library. Your folders stay as they are, as its folder tree.",
-            FolderRule::EachTop => "One library for each top folder. Their subfolders stay as each one's folder tree.",
-            FolderRule::Every => "One library for each folder with photographs.",
+            FolderRule::One => "One folder. Its subfolders stay as they are.",
+            FolderRule::EachTop => "One folder for each top folder. Subfolders stay inside them.",
+            FolderRule::Every => "One folder for each folder with photographs.",
         }
     }
 }
@@ -56,7 +56,9 @@ pub fn asks(root: &Path, folders: &[(PathBuf, usize)]) -> bool {
 pub fn made(root: &Path, folders: &[(PathBuf, usize)], rule: FolderRule) -> Made {
     let loose = folders.iter().find(|(folder, _)| folder == root).map_or(0, |(_, count)| *count);
     match rule {
-        FolderRule::One => Made { libraries: vec![(root.to_path_buf(), folders.iter().map(|(_, count)| count).sum())], loose: 0 },
+        FolderRule::One => {
+            Made { libraries: vec![(root.to_path_buf(), folders.iter().map(|(_, count)| count).sum())], loose: 0 }
+        }
         FolderRule::EachTop => Made { libraries: each_top(root, folders), loose },
         FolderRule::Every => Made { libraries: first_with_photographs(root, folders), loose: 0 },
     }
@@ -83,7 +85,8 @@ pub fn first_with_photographs(root: &Path, folders: &[(PathBuf, usize)]) -> Vec<
             Some(held) => held.1 += count,
             None => {
 
-                let inside: usize = libraries.iter().filter(|(held, _)| held.starts_with(library)).map(|(_, count)| count).sum();
+                let inside: usize =
+                    libraries.iter().filter(|(held, _)| held.starts_with(library)).map(|(_, count)| count).sum();
                 libraries.retain(|(held, _)| !held.starts_with(library));
                 libraries.push((library.to_path_buf(), count + inside));
             }
@@ -94,19 +97,24 @@ pub fn first_with_photographs(root: &Path, folders: &[(PathBuf, usize)]) -> Vec<
 
 pub fn unnamed(name: &str) -> bool {
     let chars: Vec<char> = name.chars().collect();
-    let digits = |range: std::ops::Range<usize>| chars.get(range).is_some_and(|part| part.iter().all(char::is_ascii_digit));
+    let digits =
+        |range: std::ops::Range<usize>| chars.get(range).is_some_and(|part| part.iter().all(char::is_ascii_digit));
     let year = digits(0..4) && matches!(&name[..2], "19" | "20");
     let dashed = year && digits(5..7) && digits(8..10) && matches!(chars[4], '-' | '_' | '.') && chars[4] == chars[7];
     let packed = year && digits(4..8) && !chars.get(8).is_some_and(char::is_ascii_digit);
     let hash = chars.len() == 32 && chars.iter().all(char::is_ascii_hexdigit);
-    let camera = chars.len() == 8 && digits(0..3) && !chars[3].is_ascii_digit() && chars[3..].iter().all(|c| c.is_ascii_alphanumeric() || *c == '_');
+    let camera = chars.len() == 8
+        && digits(0..3)
+        && !chars[3].is_ascii_digit()
+        && chars[3..].iter().all(|c| c.is_ascii_alphanumeric() || *c == '_');
     dashed || packed || hash || camera || name.eq_ignore_ascii_case("DCIM")
 }
 
 pub fn made_in(roots: &[PathBuf], folders: &[(PathBuf, usize)], rule: FolderRule) -> Made {
     let mut all = Made::default();
     for root in roots {
-        let inside: Vec<(PathBuf, usize)> = folders.iter().filter(|(folder, _)| folder.starts_with(root)).cloned().collect();
+        let inside: Vec<(PathBuf, usize)> =
+            folders.iter().filter(|(folder, _)| folder.starts_with(root)).cloned().collect();
         let made = made(root, &inside, rule);
         if made.libraries.is_empty() && made.loose > 0 {
 
@@ -136,7 +144,9 @@ impl Kept {
             .libraries
             .into_iter()
             .filter(|(folder, _)| !self.added.contains(folder) && !self.excluded.contains(folder))
-            .filter(|(folder, _)| !libraries.iter().any(|library| library.starts_with(folder) || folder.starts_with(library)))
+            .filter(|(folder, _)| {
+                !libraries.iter().any(|library| library.starts_with(folder) || folder.starts_with(library))
+            })
             .collect()
     }
 }
@@ -161,7 +171,10 @@ mod tests {
     }
 
     fn names(root: &Path, made: &Made) -> Vec<(String, usize)> {
-        made.libraries.iter().map(|(folder, count)| (folder.strip_prefix(root).unwrap().to_string_lossy().into_owned(), *count)).collect()
+        made.libraries
+            .iter()
+            .map(|(folder, count)| (folder.strip_prefix(root).unwrap().to_string_lossy().into_owned(), *count))
+            .collect()
     }
 
     fn of(list: &[(&str, usize)]) -> Vec<(String, usize)> {
@@ -182,7 +195,15 @@ mod tests {
 
     #[test]
     fn a_kept_rule_offers_only_folders_it_never_made_nor_was_refused() {
-        let (root, folders) = tree(&[("", 0), ("2024", 0), ("2024/Japan", 3), ("2024/Rome", 1), ("2025", 0), ("2025/Wales", 5), ("2025/Oslo", 2)]);
+        let (root, folders) = tree(&[
+            ("", 0),
+            ("2024", 0),
+            ("2024/Japan", 3),
+            ("2024/Rome", 1),
+            ("2025", 0),
+            ("2025/Wales", 5),
+            ("2025/Oslo", 2),
+        ]);
         let kept = Kept {
             root: root.clone(),
             rule: FolderRule::Every,
@@ -207,12 +228,16 @@ mod tests {
 
         assert_eq!(names(&root, &made(&root, &folders, FolderRule::Every)), of(&[("", 11)]));
         let (root, folders) = tree(&[("", 0), ("Japan", 3), ("Rome", 1), ("Wales", 5)]);
-        assert_eq!(names(&root, &made(&root, &folders, FolderRule::Every)), of(&[("Japan", 3), ("Rome", 1), ("Wales", 5)]));
+        assert_eq!(
+            names(&root, &made(&root, &folders, FolderRule::Every)),
+            of(&[("Japan", 3), ("Rome", 1), ("Wales", 5)])
+        );
     }
 
     #[test]
     fn years_with_trips() {
-        let (root, folders) = tree(&[("", 0), ("2024", 0), ("2024/Japan", 3), ("2024/Rome", 1), ("2025", 0), ("2025/Wales", 5)]);
+        let (root, folders) =
+            tree(&[("", 0), ("2024", 0), ("2024/Japan", 3), ("2024/Rome", 1), ("2025", 0), ("2025/Wales", 5)]);
         assert_eq!(names(&root, &made(&root, &folders, FolderRule::One)), of(&[("", 9)]));
         assert_eq!(names(&root, &made(&root, &folders, FolderRule::EachTop)), of(&[("2024", 4), ("2025", 5)]));
         assert_eq!(
@@ -255,7 +280,10 @@ mod tests {
             ("Camera/DCIM/101_FUJI", 1),
         ]);
         assert_eq!(
-            first_with_photographs(&root, &folders).iter().map(|(path, count)| (path.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), *count)).collect::<Vec<_>>(),
+            first_with_photographs(&root, &folders)
+                .iter()
+                .map(|(path, count)| (path.strip_prefix(&root).unwrap().to_string_lossy().into_owned(), *count))
+                .collect::<Vec<_>>(),
             of(&[("2024", 5), ("2025", 5), ("Camera", 3), ("Japan", 10)])
         );
         for name in ["2024-03-15", "2024_03_15", "20240315", "20240315_job", "100MSDCF", "101_FUJI", "DCIM", hash] {
@@ -276,13 +304,23 @@ mod tests {
         let one = made_in(&roots, &folders, FolderRule::One);
         assert_eq!(one.libraries, vec![(root.join("Trips"), 9), (card.clone(), 2)]);
         let each = made_in(&roots, &folders, FolderRule::EachTop);
-        assert_eq!(each.libraries, vec![(root.join("Trips/2024"), 3), (root.join("Trips/2025"), 6), (card.join("DCIM"), 2)]);
+        assert_eq!(
+            each.libraries,
+            vec![(root.join("Trips/2024"), 3), (root.join("Trips/2025"), 6), (card.join("DCIM"), 2)]
+        );
         let every = made_in(&roots, &folders, FolderRule::Every);
-        assert_eq!(every.libraries, vec![(root.join("Trips/2024/Japan"), 3), (root.join("Trips/2025"), 6), (card.join("DCIM/100"), 2)]);
+        assert_eq!(
+            every.libraries,
+            vec![(root.join("Trips/2024/Japan"), 3), (root.join("Trips/2025"), 6), (card.join("DCIM/100"), 2)]
+        );
 
         let leaf = [(card.clone(), 5)];
         for rule in [FolderRule::One, FolderRule::EachTop, FolderRule::Every] {
-            assert_eq!(made_in(&[card.clone()], &leaf, rule).libraries, vec![(card.clone(), 5)], "{rule:?}");
+            assert_eq!(
+                made_in(std::slice::from_ref(&card), &leaf, rule).libraries,
+                vec![(card.clone(), 5)],
+                "{rule:?}"
+            );
         }
     }
 }

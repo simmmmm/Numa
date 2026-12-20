@@ -3,9 +3,9 @@ use std::path::Path;
 
 use image::{DynamicImage, RgbImage};
 use numa_core::image::LinearImage;
+use rawler::cfa::CFALayout;
 use rawler::decoders::{Orientation, RawDecodeParams, WellKnownIFD};
 use rawler::dng::writer::DngWriter;
-use rawler::cfa::CFALayout;
 use rawler::dng::{CompressionParams, CropMode, DngCompression, DngPhotometricConversion, DNG_VERSION_V1_4};
 use rawler::rawimage::RawPhotometricInterpretation;
 use rawler::rawsource::RawSource;
@@ -18,9 +18,12 @@ pub fn write(source: &Path, path: &Path, preview: &RgbImage, xmp: &str) -> Resul
     let rawfile = RawSource::new(source).map_err(|err| fail(err.to_string()))?;
     let decoder = rawler::get_decoder(&rawfile).map_err(say(path))?;
     let params = RawDecodeParams { image_index: 0, ..Default::default() };
-    let rawimage = decoder.raw_image(&rawfile, &params, false).map_err(|err| fail(crate::raw::high_efficiency::explained(source, err)))?;
+    let rawimage = decoder
+        .raw_image(&rawfile, &params, false)
+        .map_err(|err| fail(crate::raw::high_efficiency::explained(source, err)))?;
 
-    if matches!(&rawimage.photometric, RawPhotometricInterpretation::Cfa(config) if config.layout != CFALayout::Rectangular) {
+    if matches!(&rawimage.photometric, RawPhotometricInterpretation::Cfa(config) if config.layout != CFALayout::Rectangular)
+    {
         return Err(fail("this camera's sensor layout cannot go into a DNG".to_string()));
     }
     let metadata = decoder.raw_metadata(&rawfile, &params).map_err(say(path))?;
@@ -28,14 +31,21 @@ pub fn write(source: &Path, path: &Path, preview: &RgbImage, xmp: &str) -> Resul
     let mut out = Cursor::new(Vec::new());
     let mut dng = DngWriter::new(&mut out, DNG_VERSION_V1_4).map_err(say(path))?;
     let mut raw = dng.subframe(0);
-    raw.raw_image(&rawimage, CropMode::Best, DngCompression::Lossless, DngPhotometricConversion::Original, &CompressionParams::default())
-        .map_err(say(path))?;
+    raw.raw_image(
+        &rawimage,
+        CropMode::Best,
+        DngCompression::Lossless,
+        DngPhotometricConversion::Original,
+        &CompressionParams::default(),
+    )
+    .map_err(say(path))?;
     if let Some(tags) = decoder.ifd(&rawfile, &params, WellKnownIFD::VirtualDngRawTags).map_err(say(path))? {
         raw.ifd_mut().copy(tags.value_iter());
     }
     raw.finalize().map_err(say(path))?;
 
-    let preview = DynamicImage::ImageRgb8(as_the_sensor_lay(preview, rawimage.orientation.unwrap_or(Orientation::Normal)));
+    let preview =
+        DynamicImage::ImageRgb8(as_the_sensor_lay(preview, rawimage.orientation.unwrap_or(Orientation::Normal)));
     let mut frame = dng.subframe(1);
     frame.preview(&preview, 0.85, None).map_err(say(path))?;
     frame.finalize().map_err(say(path))?;
@@ -56,7 +66,13 @@ pub fn write(source: &Path, path: &Path, preview: &RgbImage, xmp: &str) -> Resul
     std::fs::write(path, out.into_inner()).map_err(|err| fail(err.to_string()))
 }
 
-pub fn write_linear(frame: &Path, merged: &LinearImage, path: &Path, preview: &RgbImage, xmp: &str) -> Result<(), String> {
+pub fn write_linear(
+    frame: &Path,
+    merged: &LinearImage,
+    path: &Path,
+    preview: &RgbImage,
+    xmp: &str,
+) -> Result<(), String> {
     let fail = |err: &str| format!("{}: {err}", path.display());
     let profile = merged.profile.as_ref().ok_or_else(|| fail("a linear DNG is made from raw frames in colour"))?;
     let rawfile = RawSource::new(frame).map_err(|err| fail(&err.to_string()))?;
@@ -81,7 +97,14 @@ pub fn write_linear(frame: &Path, merged: &LinearImage, path: &Path, preview: &R
         let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|err| err.to_string())?);
         let mut dng = DngWriter::new(&mut out, DNG_VERSION_V1_4).map_err(say(path))?;
         let mut raw = dng.subframe(0);
-        raw.raw_image(&rawimage, CropMode::None, DngCompression::Deflate, DngPhotometricConversion::Original, &CompressionParams::default()).map_err(say(path))?;
+        raw.raw_image(
+            &rawimage,
+            CropMode::None,
+            DngCompression::Deflate,
+            DngPhotometricConversion::Original,
+            &CompressionParams::default(),
+        )
+        .map_err(say(path))?;
         raw.finalize().map_err(say(path))?;
         let preview = DynamicImage::ImageRgb8(preview.clone());
         let mut shown = dng.subframe(1);
@@ -107,7 +130,8 @@ fn as_linear(rawimage: &mut rawler::RawImage, merged: &LinearImage, as_shot: [f3
     use rawler::imgop::blacklevel::BlackLevel;
     use rawler::rawimage::{RawImageData, WhiteLevel};
 
-    let brightest = merged.data.iter().fold(merged.clip.unwrap_or(0.0), |high, value| high.max(*value)).max(f32::MIN_POSITIVE);
+    let brightest =
+        merged.data.iter().fold(merged.clip.unwrap_or(0.0), |high, value| high.max(*value)).max(f32::MIN_POSITIVE);
     rawimage.data = RawImageData::Float(merged.data.iter().map(|value| (value / brightest).max(0.0)).collect());
     rawimage.width = merged.width as usize;
     rawimage.height = merged.height as usize;

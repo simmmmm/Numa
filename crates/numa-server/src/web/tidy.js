@@ -66,6 +66,15 @@ function tidyCard(card, accounts, scope) {
   const box = h('section', { class: 'set ' + card.kind });
   const frames = h('div', { class: 'frames' });
   const section = { photos: card.photos.map(photo => ({ id: photo.id, rating: 0 })) };
+
+  if (card.kind !== 'who') section.tidy = {
+    has: id => keep.has(id),
+    toggle: id => {
+      if (keep.has(id)) keep.delete(id); else keep.add(id);
+      frames.querySelector(`.frame[data-id="${id}"] .pick`)?.setAttribute('aria-pressed', String(keep.has(id)));
+      paint();
+    },
+  };
   const act = h('div', { class: 'act' });
   const done = (text, action) => { toast(text, action); box.remove(); if (!document.querySelector('.set')) render(); };
   const send = async body => {
@@ -118,3 +127,23 @@ function openFrame(section, at) {
   state.sections = [section];
   openViewer(section, at);
 }
+
+function spaceOpens() {
+  const focused = document.activeElement?.closest?.('.tidy-page .frame');
+  const hovered = [...document.querySelectorAll('.tidy-page .frame:hover')].pop();
+  const set = [...document.querySelectorAll('.tidy-page .set:hover')].pop();
+  return focused || hovered || set?.querySelector('.frame') || document.querySelector('.tidy-page .frame');
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key !== ' ' || event.repeat || state.viewer || document.querySelector('dialog[open]') || !document.querySelector('.tidy-page')) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const target = event.target;
+  if (target.matches?.('input, select, textarea, [contenteditable]')) return;
+  if (target.closest?.('button, a') && !target.closest('.frame')) return;
+  const frame = spaceOpens();
+  const look = frame?.querySelector('.look');
+  if (!look) return;
+  event.preventDefault();
+  look.click();
+});

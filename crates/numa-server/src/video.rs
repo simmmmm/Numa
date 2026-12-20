@@ -24,7 +24,11 @@ const CHUNK: u64 = 8 << 20;
 pub fn ffmpeg() -> Option<&'static Path> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     FOUND
-        .get_or_init(|| std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join("ffmpeg")).find(|tool| tool.is_file())))
+        .get_or_init(|| {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths).map(|dir| dir.join("ffmpeg")).find(|tool| tool.is_file())
+            })
+        })
         .as_deref()
 }
 
@@ -57,20 +61,27 @@ pub fn range(asked: Option<&str>, length: u64) -> Result<Option<(u64, u64)>, ()>
 }
 
 fn etag(meta: &std::fs::Metadata) -> String {
-    let nanos = meta.modified().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_nanos());
+    let nanos = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
     format!("\"{:x}-{nanos:x}\"", meta.len())
 }
 
 fn range_still_holds(if_range: Option<&str>, tag: &str) -> bool {
-    if_range.map_or(true, |asked| asked.trim() == tag)
+    if_range.is_none_or(|asked| asked.trim() == tag)
 }
 
 async fn stream(path: &Path, headers: &HeaderMap) -> Result<Response, Fail> {
-    let mut file = tokio::fs::File::open(path).await.map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
     let length = file.metadata().await.map_err(Fail::internal)?.len();
     let tag = etag(&file.metadata().await.map_err(Fail::internal)?);
     let asked = headers.get(header::RANGE).and_then(|value| value.to_str().ok());
-    let asked = asked.filter(|_| range_still_holds(headers.get(header::IF_RANGE).and_then(|value| value.to_str().ok()), &tag));
+    let asked =
+        asked.filter(|_| range_still_holds(headers.get(header::IF_RANGE).and_then(|value| value.to_str().ok()), &tag));
     let kind = HeaderValue::from_static(content_type(path));
     let range = match range(asked, length) {
         Ok(range) => range,
@@ -101,7 +112,12 @@ async fn stream(path: &Path, headers: &HeaderMap) -> Result<Response, Fail> {
     Ok(response)
 }
 
-pub async fn play(State(server): State<Arc<Server>>, Signed(me): Signed, Route(id): Route<i64>, headers: HeaderMap) -> Result<Response, Fail> {
+pub async fn play(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Route(id): Route<i64>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
     let photo = server.home.photo(&me, id, Level::View)?;
     if !is_video(&photo.path) {
         return Err(Fail(StatusCode::NOT_FOUND, "That is not a video.".into()));
@@ -109,7 +125,12 @@ pub async fn play(State(server): State<Arc<Server>>, Signed(me): Signed, Route(i
     stream(&photo.path, &headers).await
 }
 
-pub async fn live(State(server): State<Arc<Server>>, Signed(me): Signed, Route(id): Route<i64>, headers: HeaderMap) -> Result<Response, Fail> {
+pub async fn live(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Route(id): Route<i64>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
     server.home.photo(&me, id, Level::View)?;
     let hold = server.home.hold_of(id).and_then(|hold| server.home.any_photo(hold));
     match hold {
@@ -157,9 +178,11 @@ fn failed(key: Attempt) {
 }
 
 pub fn placeholder(path: &Path, edge: u32) -> RgbImage {
-    let (width, height) = numa_io::video::probe(path).and_then(|film| film.size).filter(|(w, h)| *w > 0 && *h > 0).unwrap_or((16, 9));
+    let (width, height) =
+        numa_io::video::probe(path).and_then(|film| film.size).filter(|(w, h)| *w > 0 && *h > 0).unwrap_or((16, 9));
     let scale = edge as f32 / width.max(height) as f32;
-    let (width, height) = (((width as f32 * scale).round() as u32).max(2), ((height as f32 * scale).round() as u32).max(2));
+    let (width, height) =
+        (((width as f32 * scale).round() as u32).max(2), ((height as f32 * scale).round() as u32).max(2));
     let (cx, cy, r) = (width as f32 / 2.0, height as f32 / 2.0, width.min(height) as f32 * 0.1);
     RgbImage::from_fn(width, height, |x, y| {
         let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
@@ -185,9 +208,36 @@ fn frame(tool: &Path, path: &Path, edge: u32) -> Result<RgbImage, String> {
     let fit = format!("scale='if(gt(iw,ih),min({edge},iw),-2)':'if(gt(iw,ih),-2,min({edge},ih))'");
     for second in ["1", "0"] {
         let mut child = Command::new(tool)
-            .args(["-nostdin", "-loglevel", "error", "-protocol_whitelist", "file", "-threads", "1", "-f", demuxer(path), "-ss", second, "-i"])
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-threads",
+                "1",
+                "-f",
+                demuxer(path),
+                "-ss",
+                second,
+                "-i",
+            ])
             .arg(path)
-            .args(["-frames:v", "1", "-fs", "8388608", "-vf", &fit, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "3", "-"])
+            .args([
+                "-frames:v",
+                "1",
+                "-fs",
+                "8388608",
+                "-vf",
+                &fit,
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "mjpeg",
+                "-q:v",
+                "3",
+                "-",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

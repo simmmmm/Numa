@@ -2,6 +2,17 @@
   "note": "What is new, in plain words, for people who just updated. One list per version, newest first, at most six lines, each one sentence. Every client shows the same lines (Linux, Mac, iPad, iPhone, Numa Home) and numa.photo shows them on its download and What's New pages.",
   "versions": [
     {
+      "version": "0.56.0",
+      "date": "2026-12-12",
+      "lines": [
+        "Export for print: a paper size and its resolution, sharpened for the print.",
+        "Adjust Date and Time… corrects a photo's time when the camera's clock was wrong; the file keeps its own.",
+        "Each folder's card shows four of its best photos, its dates and its count.",
+        "A Numa Home library opens in the same grid and loupe as a folder on your device, and share links open again.",
+        "AVIF export is about four times faster."
+      ]
+    },
+    {
       "version": "0.55.0",
       "date": "2026-12-11",
       "lines": [

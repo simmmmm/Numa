@@ -122,13 +122,17 @@ mod tests {
         let field = vec![1.0; width * height];
         let flat: Vec<f32> = (0..width * height * 3).map(|_| 0.5).collect();
 
-        let checked: Vec<f32> = (0..width * height * 3).map(|i| if ((i / 3) % width + (i / 3) / width) % 2 == 0 { 0.25 } else { 0.75 }).collect();
+        let checked: Vec<f32> = (0..width * height * 3)
+            .map(|i| if ((i / 3) % width + (i / 3) / width) % 2 == 0 { 0.25 } else { 0.75 })
+            .collect();
         for amount in [-100.0, -1.0, 1.0, 100.0] {
             let (mut a, mut b) = (flat.clone(), checked.clone());
             apply(&mut a, width, height, [0.0, 0.0, 1.0, 1.0], amount, &field);
             apply(&mut b, width, height, [0.0, 0.0, 1.0, 1.0], amount, &field);
 
-            let inside = |i: &usize| (40..width - 40).contains(&((i / 3) % width)) && (40..height - 40).contains(&((i / 3) / width));
+            let inside = |i: &usize| {
+                (40..width - 40).contains(&((i / 3) % width)) && (40..height - 40).contains(&((i / 3) / width))
+            };
             let worst = (0..a.len()).filter(inside).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);
             assert!(worst < 0.02, "{amount}: {worst} left of the detail");
         }

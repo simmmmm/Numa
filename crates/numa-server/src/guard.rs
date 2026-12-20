@@ -18,7 +18,9 @@ pub async fn guarded(State(server): State<Arc<Server>>, request: Request, next: 
     let https = peer.is_some_and(|peer| auth::client(peer, request.headers()).1);
     let refused = match changes(request.method()) && !same_origin(request.headers()) {
         true => Some(Fail(StatusCode::FORBIDDEN, "That request came from another site.".into()).into_response()),
-        false => peer.and_then(|peer| crate::reach::gate(&server, peer, request.headers(), request.uri().path())).or_else(|| paced(&server, &request)),
+        false => peer
+            .and_then(|peer| crate::reach::gate(&server, peer, request.headers(), request.uri().path()))
+            .or_else(|| paced(&server, &request)),
     };
     let (started, zipped) = (Instant::now(), crate::pages::takes_gzip(request.headers()));
     let asked = timed().then(|| format!("{} {}", request.method(), request.uri().path()));
@@ -26,7 +28,9 @@ pub async fn guarded(State(server): State<Arc<Server>>, request: Request, next: 
         Some(refused) => refused,
         None => next.run(request).await,
     };
-    tell(response.headers_mut(), https);
+
+    let reach = server.store.setting("reach:address").filter(|text| !text.is_empty());
+    tell(response.headers_mut(), https, reach.as_deref());
     keep_private(api, response.headers_mut());
     let mut response = if zipped { packed(response).await } else { response };
     took(response.headers_mut(), started, asked);
@@ -76,13 +80,17 @@ fn keep_private(api: bool, headers: &mut HeaderMap) {
     }
 }
 
-fn tell(headers: &mut HeaderMap, https: bool) {
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(POLICY));
+fn tell(headers: &mut HeaderMap, https: bool, reach: Option<&str>) {
+    let policy =
+        reach.and_then(|address| HeaderValue::from_str(&format!("{POLICY}; connect-src 'self' {address}")).ok());
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy.unwrap_or(HeaderValue::from_static(POLICY)));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
 
-    headers.entry(HeaderName::from_static("x-robots-tag")).or_insert(HeaderValue::from_static("noindex, noai, noimageai"));
-    headers.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    headers
+        .entry(HeaderName::from_static("x-robots-tag"))
+        .or_insert(HeaderValue::from_static("noindex, noai, noimageai"));
+    headers.entry("cross-origin-resource-policy").or_insert(HeaderValue::from_static("same-origin"));
 
     if https {
         headers.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000"));
@@ -96,7 +104,9 @@ fn changes(method: &Method) -> bool {
 fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else { return true };
     let Some((_, asked)) = origin.split_once("://") else { return false };
-    let here = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).is_some_and(|host| host.eq_ignore_ascii_case(asked));
+    let here = |name: &str| {
+        headers.get(name).and_then(|value| value.to_str().ok()).is_some_and(|host| host.eq_ignore_ascii_case(asked))
+    };
     here("host") || here("x-forwarded-host")
 }
 
@@ -134,6 +144,10 @@ fn cost(path: &str, query: Option<&str>) -> Option<f64> {
     if path.starts_with("/api/v1/albums/") && path.ends_with("/export") {
         return Some(25.0);
     }
+
+    if path.starts_with("/api/v1/albums/") && path.ends_with("/card") {
+        return Some(20.0);
+    }
     let rest = path.strip_prefix("/api/v1/photos/")?;
     match rest.rsplit_once('/')?.1 {
         "thumb" => Some(1.0),
@@ -154,7 +168,11 @@ fn paced(server: &Server, request: &Request) -> Option<Response> {
     static START: OnceLock<Instant> = OnceLock::new();
     let now = START.get_or_init(Instant::now).elapsed().as_secs_f64();
     let wait = server.pace.take(&session, cost, now).err()?;
-    let mut refused = Fail(StatusCode::TOO_MANY_REQUESTS, format!("Too many photographs asked for at once. {}", auth::try_again(wait as i64))).into_response();
+    let mut refused = Fail(
+        StatusCode::TOO_MANY_REQUESTS,
+        format!("Too many photographs asked for at once. {}", auth::try_again(wait as i64)),
+    )
+    .into_response();
     refused.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(wait));
     Some(refused)
 }
@@ -188,15 +206,22 @@ mod tests {
     #[test]
     fn what_every_answer_says() {
         let mut headers = HeaderMap::new();
-        tell(&mut headers, false);
+        tell(&mut headers, false, None);
         assert!(!headers.contains_key(header::STRICT_TRANSPORT_SECURITY), "plain http must not pin https");
         assert_eq!(headers["x-robots-tag"], "noindex, noai, noimageai");
         assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
-        tell(&mut headers, true);
+        tell(&mut headers, true, None);
         assert_eq!(headers[header::STRICT_TRANSPORT_SECURITY], "max-age=31536000");
+        assert_eq!(headers[header::CONTENT_SECURITY_POLICY], POLICY);
+        tell(&mut headers, true, Some("https://photos.example.com"));
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY],
+            format!("{POLICY}; connect-src 'self' https://photos.example.com"),
+            "the check of the saved address"
+        );
         let mut headers = HeaderMap::new();
         headers.insert("x-robots-tag", HeaderValue::from_static("noindex, noimageindex"));
-        tell(&mut headers, false);
+        tell(&mut headers, false, None);
         assert_eq!(headers["x-robots-tag"], "noindex, noimageindex");
     }
 
@@ -226,9 +251,16 @@ mod tests {
         };
         assert!(same_origin(&headers(&[("host", "nas.local:8283"), ("origin", "http://nas.local:8283")])));
         assert!(same_origin(&headers(&[("host", "nas.local:8283")])), "an app sends none");
-        assert!(!same_origin(&headers(&[("host", "nas.local:8283"), ("origin", "http://nas.local:5000")])), "another service on the NAS");
+        assert!(
+            !same_origin(&headers(&[("host", "nas.local:8283"), ("origin", "http://nas.local:5000")])),
+            "another service on the NAS"
+        );
         assert!(!same_origin(&headers(&[("host", "nas.local:8283"), ("origin", "null")])));
-        assert!(same_origin(&headers(&[("host", "127.0.0.1:8283"), ("x-forwarded-host", "photos.example.org"), ("origin", "https://photos.example.org")])));
+        assert!(same_origin(&headers(&[
+            ("host", "127.0.0.1:8283"),
+            ("x-forwarded-host", "photos.example.org"),
+            ("origin", "https://photos.example.org")
+        ])));
         assert!(changes(&Method::POST) && changes(&Method::DELETE) && !changes(&Method::GET));
     }
 
@@ -237,9 +269,15 @@ mod tests {
         use crate::share::tests::http::{ask, fixture};
         let fixture = fixture();
         let held = |token: &str| fixture.server.pace.0.lock().unwrap().contains_key(&auth::digest(token));
-        assert_eq!(ask("GET", &format!("/api/v1/photos/{}/thumb", fixture.ids[0]), Some("made-up"), "", "").status, 401);
+        assert_eq!(
+            ask("GET", &format!("/api/v1/photos/{}/thumb", fixture.ids[0]), Some("made-up"), "", "").status,
+            401
+        );
         assert!(!held("made-up"));
-        assert_eq!(ask("GET", &format!("/api/v1/photos/{}/thumb", fixture.ids[0]), Some(&fixture.sam), "", "").status, 200);
+        assert_eq!(
+            ask("GET", &format!("/api/v1/photos/{}/thumb", fixture.ids[0]), Some(&fixture.sam), "", "").status,
+            200
+        );
         assert!(held(&fixture.sam));
     }
 }

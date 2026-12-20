@@ -23,7 +23,10 @@ fn recognised(catalog: &Catalog, library: i64) -> (Vec<StoredFace>, Vec<Option<S
     let faces = catalog.faces(library).unwrap_or_default();
     let named = catalog.named_faces().unwrap_or_default();
     let known = catalog.known_from(&named).unwrap_or_default();
-    let names = faces.iter().map(|face| cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string())).collect();
+    let names = faces
+        .iter()
+        .map(|face| cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string()))
+        .collect();
     (faces, names)
 }
 
@@ -58,11 +61,15 @@ async fn groups(server: &Arc<Server>, me: &Account) -> Result<Vec<Value>, Fail> 
                 let (groups, _) = numa_io::analysis::unnamed_groups(&faces, &names);
                 for (members, photos) in groups {
                     let ids: Vec<i64> = members.iter().map(|&at| faces[at].id).collect();
-                    let shown: Vec<Value> = members.iter().take(3).map(|&at| json!({ "face": faces[at].id, "photo": faces[at].photo_id })).collect();
+                    let shown: Vec<Value> = members
+                        .iter()
+                        .take(3)
+                        .map(|&at| json!({ "face": faces[at].id, "photo": faces[at].photo_id }))
+                        .collect();
                     rows.push((photos.len(), json!({ "faces": ids, "photos": photos.len(), "portraits": shown })));
                 }
             }
-            rows.sort_by(|a, b| b.0.cmp(&a.0));
+            rows.sort_by_key(|row| std::cmp::Reverse(row.0));
             rows.into_iter().map(|(_, row)| row).collect::<Vec<Value>>()
         })
         .await?;
@@ -72,13 +79,23 @@ async fn groups(server: &Arc<Server>, me: &Account) -> Result<Vec<Value>, Fail> 
     Ok(groups)
 }
 
-pub async fn portrait(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Response, Fail> {
+pub async fn portrait(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Response, Fail> {
     if !seen(&server, &me).contains(&library_of(id)) {
         return Err(Fail(StatusCode::NOT_FOUND, "There is no such face.".into()));
     }
-    let face = server.home.ask(move |catalog| catalog.faces(library_of(id)).unwrap_or_default().into_iter().find(|face| face.id == id)).await?;
+    let face = server
+        .home
+        .ask(move |catalog| catalog.faces(library_of(id)).unwrap_or_default().into_iter().find(|face| face.id == id))
+        .await?;
     match face {
-        Some(StoredFace { portrait: Some(bytes), .. }) => Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=86400")], bytes).into_response()),
+        Some(StoredFace { portrait: Some(bytes), .. }) => {
+            Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=86400")], bytes)
+                .into_response())
+        }
         _ => Err(Fail(StatusCode::NOT_FOUND, "This face has no picture of its own.".into())),
     }
 }
@@ -90,7 +107,11 @@ pub struct Named {
     name: String,
 }
 
-async fn chosen(server: &Arc<Server>, me: &Account, ids: Vec<i64>) -> Result<Vec<(i64, [f32; cull::people::LENGTH])>, Fail> {
+async fn chosen(
+    server: &Arc<Server>,
+    me: &Account,
+    ids: Vec<i64>,
+) -> Result<Vec<(i64, [f32; cull::people::LENGTH])>, Fail> {
     let libraries: HashSet<i64> = ids.iter().map(|id| library_of(*id)).collect();
     let seen = seen(server, me);
     if ids.is_empty() || !libraries.iter().all(|library| seen.contains(library)) {
@@ -110,7 +131,11 @@ async fn chosen(server: &Arc<Server>, me: &Account, ids: Vec<i64>) -> Result<Vec
         .await
 }
 
-pub async fn name(State(server): State<Arc<Server>>, Signed(me): Signed, Json(named): Json<Named>) -> Result<StatusCode, Fail> {
+pub async fn name(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(named): Json<Named>,
+) -> Result<StatusCode, Fail> {
     let name = named.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(Fail::bad("A name, please, of at most 80 characters."));
@@ -124,7 +149,11 @@ pub async fn name(State(server): State<Arc<Server>>, Signed(me): Signed, Json(na
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn ignore(State(server): State<Arc<Server>>, Signed(me): Signed, Json(named): Json<Named>) -> Result<StatusCode, Fail> {
+pub async fn ignore(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(named): Json<Named>,
+) -> Result<StatusCode, Fail> {
     let faces = chosen(&server, &me, named.faces).await?;
     server.home.ask(move |catalog| catalog.ignore_faces(&faces)).await?.map_err(Fail::internal)?;
     Ok(StatusCode::NO_CONTENT)

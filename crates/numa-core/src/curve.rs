@@ -33,10 +33,8 @@ impl Curve {
     }
 
     pub fn new(points: impl IntoIterator<Item = [f32; 2]>) -> Self {
-        let mut points: Vec<[f32; 2]> = points
-            .into_iter()
-            .map(|[x, y]| [x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)])
-            .collect();
+        let mut points: Vec<[f32; 2]> =
+            points.into_iter().map(|[x, y]| [x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]).collect();
         points.sort_by(|a, b| a[0].total_cmp(&b[0]));
         points.dedup_by(|a, b| (a[0] - b[0]).abs() < f32::EPSILON);
 
@@ -60,11 +58,8 @@ impl Curve {
     pub fn place(&mut self, point: [f32; 2], grab: f32) -> usize {
         let [x, y] = [point[0].clamp(0.0, 1.0), point[1].clamp(0.0, 1.0)];
 
-        let nearest = self
-            .points
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()));
+        let nearest =
+            self.points.iter().enumerate().min_by(|(_, a), (_, b)| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()));
 
         match nearest {
             Some((index, near)) if (near[0] - x).abs() <= grab => {
@@ -130,8 +125,7 @@ impl Curve {
         let h01 = -2.0 * t3 + 3.0 * t2;
         let h11 = t3 - t2;
 
-        (h00 * y0 + h10 * width * slopes[index] + h01 * y1 + h11 * width * slopes[index + 1])
-            .clamp(0.0, 1.0)
+        (h00 * y0 + h10 * width * slopes[index] + h01 * y1 + h11 * width * slopes[index + 1]).clamp(0.0, 1.0)
     }
 
     pub fn lookup(&self) -> [f32; LOOKUP] {
@@ -144,11 +138,8 @@ impl Curve {
 
     fn slopes(&self) -> Vec<f32> {
         let count = self.points.len();
-        let secants: Vec<f32> = self
-            .points
-            .windows(2)
-            .map(|pair| (pair[1][1] - pair[0][1]) / (pair[1][0] - pair[0][0]))
-            .collect();
+        let secants: Vec<f32> =
+            self.points.windows(2).map(|pair| (pair[1][1] - pair[0][1]) / (pair[1][0] - pair[0][0])).collect();
 
         let mut slopes = vec![0.0f32; count];
         slopes[0] = secants[0];
@@ -198,8 +189,7 @@ mod tests {
         assert_eq!(empty, Curve::identity());
         let one: Curve = serde_json::from_str(r#"{"points":[[0.5,0.5]]}"#).unwrap();
         assert_eq!(one, Curve::identity());
-        let backwards: Curve =
-            serde_json::from_str(r#"{"points":[[1.0,1.0],[0.5,0.7],[0.5,0.2],[0.0,0.0]]}"#).unwrap();
+        let backwards: Curve = serde_json::from_str(r#"{"points":[[1.0,1.0],[0.5,0.7],[0.5,0.2],[0.0,0.0]]}"#).unwrap();
         assert_eq!(backwards.points(), &[[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]);
         let _ = backwards.lookup();
     }
@@ -232,10 +222,7 @@ mod tests {
         for step in 0..=1000 {
             let x = step as f32 / 1000.0;
             let y = curve.value_at(x);
-            assert!(
-                y >= previous - 1e-5,
-                "the curve turns back at {x}: {previous} then {y}"
-            );
+            assert!(y >= previous - 1e-5, "the curve turns back at {x}: {previous} then {y}");
             assert!((0.0..=1.0).contains(&y), "out of range at {x}: {y}");
             previous = y;
         }

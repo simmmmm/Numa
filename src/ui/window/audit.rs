@@ -72,10 +72,7 @@ fn isolated(state: &App) -> Result<(), String> {
     let home = std::env::var_os("XDG_DATA_HOME").ok_or("XDG_DATA_HOME is not set")?;
     match path.starts_with(&home) {
         true => Ok(()),
-        false => Err(format!(
-            "{} is not inside XDG_DATA_HOME; its library's catalog is the real one",
-            path.display()
-        )),
+        false => Err(format!("{} is not inside XDG_DATA_HOME; its folder's catalog is the real one", path.display())),
     }
 }
 
@@ -84,7 +81,8 @@ fn settle(ms: u64) {
     glib::timeout_add_local_once(
         Duration::from_millis(ms),
         glib::clone!(
-            #[strong] done,
+            #[strong]
+            done,
             move || done.set(true)
         ),
     );
@@ -276,7 +274,9 @@ fn label_of(widget: &gtk::Widget) -> String {
         widget
             .tooltip_text()
             .map(|tip| tip.to_string())
-            .or_else(|| widget.downcast_ref::<gtk::Button>().and_then(|button| button.icon_name()).map(|icon| icon.to_string()))
+            .or_else(|| {
+                widget.downcast_ref::<gtk::Button>().and_then(|button| button.icon_name()).map(|icon| icon.to_string())
+            })
             .unwrap_or_else(|| widget.type_().name().to_string())
     };
     let is_button = widget.is::<gtk::ToggleButton>() || widget.is::<gtk::CheckButton>();
@@ -495,7 +495,9 @@ fn audit_control(
     nudge(&control.widget);
     let moved_to = value_of(&control.widget);
     if moved_to.as_ref() == Some(&original) {
-        println!("AUDIT {scope} | {tab} | {name} | skipped: a click leaves it where it is (the chosen one of its group)");
+        println!(
+            "AUDIT {scope} | {tab} | {name} | skipped: a click leaves it where it is (the chosen one of its group)"
+        );
         return false;
     }
     settle(SETTLE_MS);
@@ -602,9 +604,10 @@ fn learn(
 fn asks_a_model(document: &Document) -> bool {
     document.ai_denoise > 0.0
         || document.ai_sharpen > 0.0
-        || document.masks().iter().any(|mask| {
-            mask.shape.is_found() || !mask.points.is_empty() || mask.matte || mask.fine
-        })
+        || document
+            .masks()
+            .iter()
+            .any(|mask| mask.shape.is_found() || !mask.points.is_empty() || mask.matte || mask.fine)
 }
 
 pub(super) fn open_id(state: &App) -> Option<i64> {
@@ -632,10 +635,7 @@ fn check_steps(state: &App, learned: &[Learned]) {
         }
     }
     let registered = REGISTERED.with(|registered| registered.borrow().len());
-    println!(
-        "AUDIT step | {} of {registered} registered sliders have one field to check against",
-        learned.len()
-    );
+    println!("AUDIT step | {} of {registered} registered sliders have one field to check against", learned.len());
     if !step_to(state, true, route[0]) {
         return;
     }

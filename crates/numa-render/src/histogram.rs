@@ -24,13 +24,7 @@ impl Histogram {
     }
 
     pub fn scale(&self) -> u32 {
-        let mut occupied: Vec<u32> = self
-            .channels
-            .iter()
-            .flatten()
-            .copied()
-            .filter(|count| *count > 0)
-            .collect();
+        let mut occupied: Vec<u32> = self.channels.iter().flatten().copied().filter(|count| *count > 0).collect();
 
         if occupied.is_empty() {
             return 1;
@@ -67,7 +61,9 @@ pub fn of(image: &RgbImage) -> Histogram {
     }
 
     Histogram {
-        channels: std::array::from_fn(|channel| std::array::from_fn(|bin| bins[0][channel][bin] + bins[1][channel][bin])),
+        channels: std::array::from_fn(|channel| {
+            std::array::from_fn(|bin| bins[0][channel][bin] + bins[1][channel][bin])
+        }),
         shadow_clipped: ends[0],
         highlight_clipped: ends[1],
         total,
@@ -92,9 +88,9 @@ pub fn mark_clipping(image: &mut RgbImage, overlay: ClippingOverlay) {
     }
 
     for pixel in image.pixels_mut() {
-        if overlay.highlights && pixel.0.iter().any(|value| *value == 255) {
+        if overlay.highlights && pixel.0.contains(&255) {
             pixel.0 = [255, 40, 40];
-        } else if overlay.shadows && pixel.0.iter().any(|value| *value == 0) {
+        } else if overlay.shadows && pixel.0.contains(&0) {
             pixel.0 = [40, 90, 255];
         }
     }
@@ -162,23 +158,14 @@ mod tests {
         let histogram = of(&image_of(&pixels));
         let peak = histogram.channels[0].iter().copied().max().unwrap();
 
-        assert!(
-            histogram.scale() < peak / 4,
-            "scale {} is dominated by the spike {peak}",
-            histogram.scale()
-        );
+        assert!(histogram.scale() < peak / 4, "scale {} is dominated by the spike {peak}", histogram.scale());
         assert!(histogram.scale() > 0);
     }
 
     #[test]
     fn an_empty_histogram_has_a_usable_scale() {
 
-        let empty = Histogram {
-            channels: [[0; BINS]; 3],
-            shadow_clipped: 0,
-            highlight_clipped: 0,
-            total: 0,
-        };
+        let empty = Histogram { channels: [[0; BINS]; 3], shadow_clipped: 0, highlight_clipped: 0, total: 0 };
         assert_eq!(empty.scale(), 1);
         assert!(!empty.is_shadow_clipped() && !empty.is_highlight_clipped());
     }
@@ -186,10 +173,7 @@ mod tests {
     #[test]
     fn the_overlay_marks_only_what_clips() {
         let mut image = image_of(&[[255, 10, 10], [0, 10, 10], [128, 128, 128]]);
-        mark_clipping(
-            &mut image,
-            ClippingOverlay { shadows: true, highlights: true },
-        );
+        mark_clipping(&mut image, ClippingOverlay { shadows: true, highlights: true });
 
         assert_eq!(image.get_pixel(0, 0).0, [255, 40, 40], "blown");
         assert_eq!(image.get_pixel(1, 0).0, [40, 90, 255], "crushed");

@@ -19,7 +19,10 @@ thread_local! {
 
 pub(super) fn before(fix: &str) -> bool {
     static ASKED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    ASKED.get_or_init(|| std::env::var("NUMA_FEEL_BEFORE").ok().filter(|_| timing())).as_deref().is_some_and(|asked| asked == "1" || asked == fix)
+    ASKED
+        .get_or_init(|| std::env::var("NUMA_FEEL_BEFORE").ok().filter(|_| timing()))
+        .as_deref()
+        .is_some_and(|asked| asked == "1" || asked == fix)
 }
 
 fn thread_ms() -> f64 {
@@ -117,7 +120,8 @@ pub(super) fn watch_frames(clock: &gtk::gdk::FrameClock) {
     };
     let busy = Rc::new(Cell::new(0.0));
     clock.connect_before_paint(glib::clone!(
-        #[strong] busy,
+        #[strong]
+        busy,
         move |_| busy.set(thread_ms())
     ));
     clock.connect_before_paint(lap("before-paint"));
@@ -130,8 +134,16 @@ pub(super) fn watch_frames(clock: &gtk::gdk::FrameClock) {
         if now - began < Duration::from_millis(12) {
             return;
         }
-        let parts: Vec<String> = laps.windows(2).map(|lap| format!("{} {:.1}", lap[1].0, (lap[1].1 - lap[0].1).as_secs_f64() * 1000.0)).collect();
-        eprintln!("timing: frame {:.1} ms, {:.1} of it this thread at work: {}", (now - began).as_secs_f64() * 1000.0, thread_ms() - busy.get(), parts.join(", "));
+        let parts: Vec<String> = laps
+            .windows(2)
+            .map(|lap| format!("{} {:.1}", lap[1].0, (lap[1].1 - lap[0].1).as_secs_f64() * 1000.0))
+            .collect();
+        eprintln!(
+            "timing: frame {:.1} ms, {:.1} of it this thread at work: {}",
+            (now - began).as_secs_f64() * 1000.0,
+            thread_ms() - busy.get(),
+            parts.join(", ")
+        );
     });
 }
 
@@ -139,14 +151,23 @@ type Act = (Option<&'static str>, Box<dyn Fn(&App)>);
 
 pub(super) fn drive(state: &App) {
     let Ok(scenario) = std::env::var("NUMA_FEEL") else { return };
-    let (name, count) = scenario.split_once(':').map_or((scenario.as_str(), 5), |(name, n)| (name, n.parse().unwrap_or(5)));
+    let (name, count) =
+        scenario.split_once(':').map_or((scenario.as_str(), 5), |(name, n)| (name, n.parse().unwrap_or(5)));
     let both_ways = |there: fn(&App), back: fn(&App)| -> Vec<Act> {
         let acts = |act: fn(&App)| (0..count).map(move |_| (None, Box::new(act) as Box<dyn Fn(&App)>));
         acts(there).chain(acts(back)).collect()
     };
     let turns = |on: (&'static str, fn(&App)), off: (&'static str, fn(&App))| -> Vec<Act> {
-        (0..count * 2).map(|turn| if turn % 2 == 0 { on } else { off }).map(|(what, act)| (Some(what), Box::new(act) as Box<dyn Fn(&App)>)).collect()
+        (0..count * 2)
+            .map(|turn| if turn % 2 == 0 { on } else { off })
+            .map(|(what, act)| (Some(what), Box::new(act) as Box<dyn Fn(&App)>))
+            .collect()
     };
+    if name == "glass" {
+        let state = state.clone();
+        glib::timeout_add_local_once(Duration::from_secs(count as u64), move || glass(&state));
+        return;
+    }
     let (in_editor, mut acts): (bool, Vec<Act>) = match name {
         "step" => (true, both_ways(|state| step_photo(state, true), |state| step_photo(state, false))),
         "loupe" => {
@@ -156,10 +177,19 @@ pub(super) fn drive(state: &App) {
         }
         "mask" => {
             let mut acts: Vec<Act> = vec![(Some("mask-add"), Box::new(|state| add_mask_now(state, MaskKind::Radial)))];
-            acts.extend(turns(("mask-off", |state| select_mask_now(state, None)), ("mask-on", |state| select_mask_now(state, Some(0)))));
+            acts.extend(turns(
+                ("mask-off", |state| select_mask_now(state, None)),
+                ("mask-on", |state| select_mask_now(state, Some(0))),
+            ));
             (true, acts)
         }
-        "crop" => (true, turns(("crop-on", |state| show_panel_tab(state, "crop")), ("crop-off", |state| show_panel_tab(state, "light")))),
+        "crop" => (
+            true,
+            turns(
+                ("crop-on", |state| show_panel_tab(state, "crop")),
+                ("crop-off", |state| show_panel_tab(state, "light")),
+            ),
+        ),
         "drag" => (true, vec![(None, Box::new(move |state| drag(state, count)))]),
 
         "spot" | "clone" | "remove" => {
@@ -182,7 +212,12 @@ pub(super) fn drive(state: &App) {
         "scroll" => {
 
             let step = if scenario.contains(':') { count as f64 } else { 80.0 };
-            (false, (0..3).map(|pass| (None, Box::new(move |state: &App| scroll(state, pass, step)) as Box<dyn Fn(&App)>)).collect())
+            (
+                false,
+                (0..3)
+                    .map(|pass| (None, Box::new(move |state: &App| scroll(state, pass, step)) as Box<dyn Fn(&App)>))
+                    .collect(),
+            )
         }
         _ => (false, Vec::new()),
     };
@@ -208,7 +243,8 @@ pub(super) fn drive(state: &App) {
         if !ready || (quiet.get() < rest && waited.get() < rest + 50) || SCROLLING.get() {
             return glib::ControlFlow::Continue;
         }
-        (quiet.set(0), waited.set(0));
+        quiet.set(0);
+        waited.set(0);
         WAITING.with_borrow_mut(Vec::clear);
         LOUPE.set(None);
         let Some((what, act)) = acts.pop() else {
@@ -257,17 +293,20 @@ fn scroll(state: &App, pass: u32, step: f64) {
     let Some(clock) = state.grid.scroller.frame_clock() else { return };
     let adjustment = state.grid.scroller.vadjustment();
     let what = ["scroll-down", "scroll-up", "scroll-down-again"][pass as usize % 3];
-    let down = pass % 2 == 0;
+    let down = pass.is_multiple_of(2);
     let (gaps, work) = (RefCell::new(Vec::<f64>::new()), Rc::new(RefCell::new(Vec::<f64>::new())));
     let busy = Rc::new(RefCell::new(Vec::<f64>::new()));
     let began = Rc::new(Cell::new(None::<(Instant, f64)>));
     let before = clock.connect_before_paint(glib::clone!(
-        #[strong] began,
+        #[strong]
+        began,
         move |_| began.set(Some((Instant::now(), thread_ms())))
     ));
     let after = clock.connect_after_paint(glib::clone!(
-        #[strong] work,
-        #[strong] busy,
+        #[strong]
+        work,
+        #[strong]
+        busy,
         move |_| {
             let Some((began, cpu)) = began.take() else { return };
             work.borrow_mut().push(began.elapsed().as_secs_f64() * 1000.0);
@@ -296,5 +335,53 @@ fn scroll(state: &App, pass: u32, step: f64) {
         eprintln!("FEEL {what} cpu {:.0} ms, cpu {:.0} ms", raw::cpu_ms() - cpu, raw::cpu_ms() - cpu);
         SCROLLING.set(false);
         glib::ControlFlow::Break
+    });
+}
+
+fn glass(state: &App) {
+    let Some(glass) = state.libraries.side.split.sidebar() else { return };
+    let Some(clock) = glass.frame_clock() else { return };
+    let (work, began) = (Rc::new(RefCell::new(Vec::<f64>::new())), Rc::new(Cell::new(None::<Instant>)));
+    clock.connect_before_paint(glib::clone!(
+        #[strong]
+        began,
+        move |_| began.set(Some(Instant::now()))
+    ));
+    clock.connect_after_paint(glib::clone!(
+        #[strong]
+        work,
+        move |_| {
+            if let Some(began) = began.take() {
+                work.borrow_mut().push(began.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    ));
+
+    let page = state.libraries.today.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>();
+    let (gaps, last) = (RefCell::new(Vec::<f64>::new()), Cell::new(None::<i64>));
+    glass.add_tick_callback(move |glass, clock| {
+        let now = clock.frame_time();
+        gaps.borrow_mut().extend(last.replace(Some(now)).map(|last| (now - last) as f64 / 1000.0));
+        if let Some(page) = &page {
+            let at = page.vadjustment();
+            at.set_value(if at.value() > 0.0 { 0.0 } else { 2.0 });
+        }
+        glass.queue_draw();
+        let mut done = work.borrow().clone();
+        if done.len() < 300 {
+            return glib::ControlFlow::Continue;
+        }
+        done.sort_by(f64::total_cmp);
+        let mut gaps = gaps.borrow().clone();
+        gaps.sort_by(f64::total_cmp);
+        eprintln!(
+            "FEELS glass work median {:.1} ms, p95 {:.1} ms, max {:.1} ms; gap median {:.1} ms, p95 {:.1} ms",
+            done[done.len() / 2],
+            done[done.len() * 19 / 20],
+            done[done.len() - 1],
+            gaps[gaps.len() / 2],
+            gaps[gaps.len() * 19 / 20]
+        );
+        std::process::exit(0);
     });
 }

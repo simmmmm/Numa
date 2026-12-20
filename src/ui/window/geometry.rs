@@ -67,8 +67,7 @@ pub(super) fn forget_model_frames(state: &App) {
 }
 
 pub(super) fn carry_masks(state: &App, was: Option<([f32; 4], f32, f32)>) {
-    let (Some((old_rect, old_angle, old_rotation)), Some((rect, angle, rotation))) = (was, geometry_now(state))
-    else {
+    let (Some((old_rect, old_angle, old_rotation)), Some((rect, angle, rotation))) = (was, geometry_now(state)) else {
         return remake_masks(state);
     };
     if old_rotation != rotation {
@@ -168,7 +167,10 @@ pub(super) fn auto_perspective(state: &App) {
         if !still_framed(&state, generation, was) {
             return;
         }
-        let Some((document, scene)) = state.open.borrow().as_ref().map(|photo| photo.document.clone()).zip(scene) else { return };
+        let Some((document, scene)) = state.open.borrow().as_ref().map(|photo| photo.document.clone()).zip(scene)
+        else {
+            return;
+        };
 
         if !document.masks().is_empty() || !document.retouch().is_identity() {
             state.toast("Verticals not corrected — your masks or spots would move");
@@ -200,7 +202,8 @@ pub(super) fn auto_level(state: &App) {
         if !still_framed(&state, generation, was) {
             return;
         }
-        let Some((document, scene)) = state.open.borrow().as_ref().map(|photo| photo.document.clone()).zip(scene) else {
+        let Some((document, scene)) = state.open.borrow().as_ref().map(|photo| photo.document.clone()).zip(scene)
+        else {
             state.toast("Not levelled: a merged photograph");
             return;
         };
@@ -268,7 +271,14 @@ pub(super) fn auto_tone_then(
                         .map(|point| {
                             let (pw, ph) = (working.width as f32, working.height as f32);
                             let (rect, angle) = document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
-                            numa::core::image::into_crop(pw, ph, rect, angle, document.perspective(), [point.x, point.y])
+                            numa::core::image::into_crop(
+                                pw,
+                                ph,
+                                rect,
+                                angle,
+                                document.perspective(),
+                                [point.x, point.y],
+                            )
                         });
                     render::auto::lit_part(&stored.to_alpha(), &faces, animal, focus)
                 });
@@ -438,19 +448,12 @@ pub(super) fn apply_perspective(state: &App, perspective: Perspective) {
 }
 
 pub(super) fn write_perspective(state: &App) {
-    let perspective = state
-        .open
-        .borrow()
-        .as_ref()
-        .map(|photo| photo.document.perspective())
-        .unwrap_or_default();
+    let perspective = state.open.borrow().as_ref().map(|photo| photo.document.perspective()).unwrap_or_default();
 
     state.applying.set(true);
-    for (slider, value) in state.crop.perspective.iter().zip([
-        perspective.vertical,
-        perspective.horizontal,
-        perspective.aspect,
-    ]) {
+    for (slider, value) in
+        state.crop.perspective.iter().zip([perspective.vertical, perspective.horizontal, perspective.aspect])
+    {
         slider.set_value(value as f64);
     }
     state.applying.set(false);

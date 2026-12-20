@@ -8,9 +8,19 @@ use super::scene::Scene;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Level {
 
-    Apply { rect: [f32; 4], angle: f32, by: Source, keeps: f32 },
+    Apply {
+        rect: [f32; 4],
+        angle: f32,
+        by: Source,
+        keeps: f32,
+    },
 
-    Offer { rect: [f32; 4], angle: f32, by: Source, why: Offer },
+    Offer {
+        rect: [f32; 4],
+        angle: f32,
+        by: Source,
+        why: Offer,
+    },
     Leave(Leave),
 }
 
@@ -83,8 +93,12 @@ impl Level {
             Level::Apply { angle, by, keeps, .. } => {
                 format!("{:.1}° by {} · keeps {:.0} %", angle.abs(), by.name(), keeps * 100.0)
             }
-            Level::Offer { angle, why: Offer::Tilted, .. } => format!("The sea is tilted {:.0}° — level it?", angle.abs()),
-            Level::Offer { angle, by, why: Offer::Unsure, .. } => format!("{:.1}° by {} alone — level it?", angle.abs(), by.name()),
+            Level::Offer { angle, why: Offer::Tilted, .. } => {
+                format!("The sea is tilted {:.0}° — level it?", angle.abs())
+            }
+            Level::Offer { angle, by, why: Offer::Unsure, .. } => {
+                format!("{:.1}° by {} alone — level it?", angle.abs(), by.name())
+            }
             Level::Offer { angle, by, why: Offer::Cuts(cut), .. } => {
                 let cost = match cut {
                     Cut::Face => "would cut a face at the edge".to_string(),

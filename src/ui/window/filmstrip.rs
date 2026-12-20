@@ -24,15 +24,21 @@ pub(super) fn build_filmstrip(state: &App) {
     let model = &state.filmstrip.model;
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     model.splice(0, model.n_items(), &ids);
+    show_strip(state, state.masks.toolbar.bin.is_visible());
     if timing() {
         eprintln!("x-data: build_filmstrip {} frames in {:?}", ids.len(), timed.elapsed());
     }
 }
 
+pub(super) fn show_strip(state: &App, masked: bool) {
+    state.filmstrip.scroller.set_visible(!masked && state.filmstrip.model.n_items() > 1);
+}
+
 pub(super) fn install_filmstrip(state: &App) {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             item.set_activatable(false);
@@ -43,7 +49,8 @@ pub(super) fn install_filmstrip(state: &App) {
         }
     ));
     factory.connect_bind(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let (Some(frame), index) = (item.child().and_downcast::<gtk::Button>(), item.position() as usize) else {
@@ -56,7 +63,8 @@ pub(super) fn install_filmstrip(state: &App) {
         }
     ));
     factory.connect_unbind(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
             let Some(frame) = item.child().and_downcast::<gtk::Button>() else { return };
@@ -69,7 +77,8 @@ pub(super) fn install_filmstrip(state: &App) {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, _| {
             if state.stack.visible_child_name().as_deref() != Some("editor") {
                 return glib::Propagation::Proceed;
@@ -118,13 +127,21 @@ fn make_frame(state: &App) -> gtk::Button {
     hint.append(&count);
     stacked.add_overlay(&hint);
 
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&stacked);
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    bar.add_css_class("strip-current");
+    bar.set_halign(gtk::Align::Center);
+    column.append(&bar);
+
     let frame = gtk::Button::new();
 
     frame.set_focus_on_click(false);
-    frame.set_child(Some(&stacked));
+    frame.set_child(Some(&column));
     frame.add_css_class("filmstrip-frame");
     frame.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |frame| {
             let Ok(id) = frame.widget_name().parse::<i64>() else { return };
             state.filmstrip.clicked.set(true);
@@ -144,7 +161,9 @@ fn make_frame(state: &App) -> gtk::Button {
 }
 
 fn bind_frame(state: &App, frame: &gtk::Button, index: usize) {
-    let Some(stacked) = frame.child().and_downcast::<gtk::Overlay>() else { return };
+    let Some(stacked) = frame.child().and_then(|column| column.first_child()).and_downcast::<gtk::Overlay>() else {
+        return;
+    };
     let Some(picture) = stacked.child().and_downcast::<gtk::Picture>() else { return };
     let Some(mark) = picture.next_sibling() else { return };
     let Some(badge) = mark.next_sibling().and_downcast::<gtk::Label>() else { return };
@@ -157,7 +176,8 @@ fn bind_frame(state: &App, frame: &gtk::Button, index: usize) {
     picture.set_paintable(thumb.texture.as_ref());
 
     let cards = state.grid.cards.borrow();
-    let marks = cards.get(&thumb.id).map_or((0, Flag::None, thumb.edited), |photo| (photo.rating, photo.flag, photo.edited));
+    let marks =
+        cards.get(&thumb.id).map_or((0, Flag::None, thumb.edited), |photo| (photo.rating, photo.flag, photo.edited));
     let (rating, flag, edited) = marks;
     mark.set_visible(edited);
 
@@ -204,7 +224,11 @@ fn group_burst(state: &App, frame: &gtk::Button, hint: &gtk::Box, index: usize) 
     let picked = {
         let lazy = state.filmstrip.lazy.borrow();
         let cards = state.grid.cards.borrow();
-        run.iter().filter(|at| lazy.get(**at).and_then(|thumb| cards.get(&thumb.id)).is_some_and(|photo| photo.flag == Flag::Picked)).count()
+        run.iter()
+            .filter(|at| {
+                lazy.get(**at).and_then(|thumb| cards.get(&thumb.id)).is_some_and(|photo| photo.flag == Flag::Picked)
+            })
+            .count()
     };
     let Some(count) = hint.last_child().and_downcast::<gtk::Label>() else { return };
     count.set_text(&match picked {
@@ -294,7 +318,8 @@ pub(super) fn mark_filmstrip(state: &App, current: i64) {
             earlier.pause();
         }
         let Some(bounds) = frame.compute_bounds(strip) else { return glib::ControlFlow::Break };
-        let (x, width, page) = (bounds.x() as f64, bounds.width() as f64, state.filmstrip.scroller.hadjustment().page_size());
+        let (x, width, page) =
+            (bounds.x() as f64, bounds.width() as f64, state.filmstrip.scroller.hadjustment().page_size());
 
         let to = match clicked {
             true if x >= 0.0 && x + width <= page => return glib::ControlFlow::Break,
@@ -315,7 +340,8 @@ thread_local! {
 fn glide_frame(state: &App, index: usize, from: f64, to: f64) {
     let strip = state.filmstrip.strip.clone();
     let target = adw::CallbackAnimationTarget::new(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |progress| {
             let Some((x, _)) = frame_place(&state, index) else { return };
             let want = from + (to - from) * progress;
@@ -374,7 +400,8 @@ fn check_after_step(state: &App, index: usize, clicked: bool) {
     let last = Cell::new(start);
     let watched = lurch.clone();
     state.filmstrip.strip.add_tick_callback(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             if let Some((x, _)) = frame_place(&state, index) {
                 if let Some(was) = last.get() {
@@ -394,7 +421,10 @@ fn check_after_step(state: &App, index: usize, clicked: bool) {
         let page = late.filmstrip.scroller.hadjustment().page_size();
         let place = frame_place(&late, index);
         let inside = place.is_some_and(|(x, w)| x >= -0.5 && x + w <= page + 0.5);
-        eprintln!("strip-late step={step} index={index} current={} inside={inside}", late.filmstrip.current.get() == late.filmstrip.lazy.borrow().get(index).map(|card| card.id));
+        eprintln!(
+            "strip-late step={step} index={index} current={} inside={inside}",
+            late.filmstrip.current.get() == late.filmstrip.lazy.borrow().get(index).map(|card| card.id)
+        );
     });
     let state = state.clone();
     glib::timeout_add_local_once(std::time::Duration::from_millis(450), move || {
@@ -407,7 +437,8 @@ fn check_after_step(state: &App, index: usize, clicked: bool) {
 
         let height = state.filmstrip.height.get();
         let aspects = state.filmstrip.aspects.borrow();
-        let live: Vec<(usize, gtk::Button)> = state.filmstrip.live.borrow().iter().map(|(i, f)| (*i, f.clone())).collect();
+        let live: Vec<(usize, gtk::Button)> =
+            state.filmstrip.live.borrow().iter().map(|(i, f)| (*i, f.clone())).collect();
         let off: Vec<String> = live
             .iter()
             .filter(|(_, frame)| frame.is_mapped())
@@ -488,8 +519,10 @@ pub(super) fn install_strip_resize(state: &App, handle: &gtk::Widget) {
         widget.compute_point(&root, &gtk::graphene::Point::new(0.0, y as f32)).map(|point| point.y())
     };
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] start,
+        #[strong]
+        state,
+        #[strong]
+        start,
         move |gesture, _, y| {
             if let Some(at) = window_y(gesture, y) {
                 start.set((state.filmstrip.height.get(), at));
@@ -497,8 +530,10 @@ pub(super) fn install_strip_resize(state: &App, handle: &gtk::Widget) {
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] start,
+        #[strong]
+        state,
+        #[strong]
+        start,
         move |gesture, _, _| {
             let Some((_, y)) = gesture.point(None) else { return };
             let Some(at) = window_y(gesture, y) else { return };
@@ -509,14 +544,16 @@ pub(super) fn install_strip_resize(state: &App, handle: &gtk::Widget) {
             }
             state.filmstrip.height.set(height);
 
-            let live: Vec<(usize, gtk::Button)> = state.filmstrip.live.borrow().iter().map(|(index, frame)| (*index, frame.clone())).collect();
+            let live: Vec<(usize, gtk::Button)> =
+                state.filmstrip.live.borrow().iter().map(|(index, frame)| (*index, frame.clone())).collect();
             for (index, frame) in live {
                 bind_frame(&state, &frame, index);
             }
         }
     ));
     drag.connect_drag_end(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, _| {
             let _ = state.catalog.set_setting(HEIGHT_SETTING, &state.filmstrip.height.get().to_string());
         }

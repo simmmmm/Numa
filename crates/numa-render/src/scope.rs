@@ -104,7 +104,8 @@ mod tests {
     fn a_flat_grey_is_one_line() {
         let grey = RgbImage::from_pixel(100, 10, image::Rgb([128, 128, 128]));
         let counts = counts(&grey, false);
-        let rows: Vec<usize> = (0..LEVELS).filter(|row| counts[row * COLUMNS..(row + 1) * COLUMNS].iter().any(|c| c[0] > 0)).collect();
+        let rows: Vec<usize> =
+            (0..LEVELS).filter(|row| counts[row * COLUMNS..(row + 1) * COLUMNS].iter().any(|c| c[0] > 0)).collect();
         assert_eq!(rows, vec![LEVELS - 1 - 64], "one level, halfway up");
 
         assert!((0..COLUMNS).all(|column| counts[rows[0] * COLUMNS + column][0] > 0));
@@ -113,7 +114,8 @@ mod tests {
     #[test]
     fn across_is_the_photographs_own_columns() {
 
-        let image = RgbImage::from_fn(200, 4, |x, _| if x < 100 { image::Rgb([0, 0, 0]) } else { image::Rgb([255, 255, 255]) });
+        let image =
+            RgbImage::from_fn(200, 4, |x, _| if x < 100 { image::Rgb([0, 0, 0]) } else { image::Rgb([255, 255, 255]) });
         let counts = counts(&image, false);
         assert_eq!(column_levels(&counts, 0, 0), vec![LEVELS - 1], "the left at the bottom");
         assert_eq!(column_levels(&counts, COLUMNS - 1, 0), vec![0], "the right at the top");

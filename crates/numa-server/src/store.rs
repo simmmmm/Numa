@@ -53,6 +53,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS sent (
                  name TEXT NOT NULL COLLATE NOCASE, sha256 TEXT NOT NULL, library INTEGER NOT NULL, path TEXT NOT NULL,
                  PRIMARY KEY (name, sha256, library));
+             CREATE TABLE IF NOT EXISTS stand_ins (hash TEXT PRIMARY KEY, photo INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS updated (photo INTEGER PRIMARY KEY, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS edited (photo INTEGER PRIMARY KEY, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS edit_versions (photo INTEGER NOT NULL, at INTEGER NOT NULL, edits TEXT NOT NULL);
@@ -104,7 +105,8 @@ impl Store {
     }
 
     pub fn set_manage(&self, name: &str, manage: bool) -> Result<bool, String> {
-        self.with(|conn| conn.execute("UPDATE accounts SET manage = ?2 WHERE name = ?1", params![name, manage])).map(|changed| changed == 1)
+        self.with(|conn| conn.execute("UPDATE accounts SET manage = ?2 WHERE name = ?1", params![name, manage]))
+            .map(|changed| changed == 1)
     }
 
     pub fn has_accounts(&self) -> bool {
@@ -113,8 +115,17 @@ impl Store {
 
     pub fn accounts(&self) -> Result<Vec<Account>, String> {
         self.with(|conn| {
-            let mut statement = conn.prepare("SELECT name, admin, manage, must_change FROM accounts ORDER BY name COLLATE NOCASE")?;
-            let rows = statement.query_map([], |row| Ok(Account { name: row.get(0)?, admin: row.get(1)?, manage: row.get(2)?, must_change: row.get(3)?, ..Account::default() }))?;
+            let mut statement =
+                conn.prepare("SELECT name, admin, manage, must_change FROM accounts ORDER BY name COLLATE NOCASE")?;
+            let rows = statement.query_map([], |row| {
+                Ok(Account {
+                    name: row.get(0)?,
+                    admin: row.get(1)?,
+                    manage: row.get(2)?,
+                    must_change: row.get(3)?,
+                    ..Account::default()
+                })
+            })?;
             rows.collect()
         })
     }
@@ -130,10 +141,13 @@ impl Store {
 
     pub fn grants(&self, name: &str) -> Result<Grants, String> {
         self.with(|conn| {
-            let access: Option<i64> = conn.query_row("SELECT access FROM accounts WHERE name = ?1", [name], |row| row.get(0)).optional()?;
+            let access: Option<i64> =
+                conn.query_row("SELECT access FROM accounts WHERE name = ?1", [name], |row| row.get(0)).optional()?;
             let mut grants = Grants { access: Level::from_number(access.unwrap_or(0)), ..Grants::default() };
             let mut statement = conn.prepare("SELECT kind, target, level FROM grants WHERE account = ?1")?;
-            let rows = statement.query_map([name], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))?;
+            let rows = statement.query_map([name], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+            })?;
             for row in rows {
                 let (kind, target, level) = row?;
                 match (kind.as_str(), target.parse::<i64>()) {
@@ -149,13 +163,20 @@ impl Store {
     pub fn set_grants(&self, name: &str, grants: &Grants) -> Result<bool, String> {
         let mut conn = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let work = conn.transaction().and_then(|tx| {
-            if tx.execute("UPDATE accounts SET access = ?2 WHERE name = ?1", params![name, grants.access.number()])? == 0 {
+            if tx.execute("UPDATE accounts SET access = ?2 WHERE name = ?1", params![name, grants.access.number()])?
+                == 0
+            {
                 return Ok(false);
             }
             tx.execute("DELETE FROM grants WHERE account = ?1", [name])?;
             let libraries = grants.libraries.iter().map(|(id, level)| ("library", id.to_string(), level));
-            for (kind, target, level) in libraries.chain(grants.albums.iter().map(|(key, level)| ("album", key.clone(), level))) {
-                tx.execute("INSERT INTO grants (account, kind, target, level) VALUES (?1, ?2, ?3, ?4)", params![name, kind, target, level.number()])?;
+            for (kind, target, level) in
+                libraries.chain(grants.albums.iter().map(|(key, level)| ("album", key.clone(), level)))
+            {
+                tx.execute(
+                    "INSERT INTO grants (account, kind, target, level) VALUES (?1, ?2, ?3, ?4)",
+                    params![name, kind, target, level.number()],
+                )?;
             }
             tx.commit().map(|()| true)
         });
@@ -164,8 +185,10 @@ impl Store {
 
     pub fn account(&self, name: &str) -> Option<(String, String, bool)> {
         self.with(|conn| {
-            conn.query_row("SELECT name, hash, admin FROM accounts WHERE name = ?1", [name], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                .optional()
+            conn.query_row("SELECT name, hash, admin FROM accounts WHERE name = ?1", [name], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()
         })
         .ok()
         .flatten()
@@ -229,31 +252,48 @@ impl Store {
     }
 
     pub fn end_session_id(&self, id: i64, account: Option<&str>) -> bool {
-        self.with(|conn| conn.execute("DELETE FROM sessions WHERE rowid = ?1 AND (?2 IS NULL OR name = ?2)", params![id, account]))
-            .is_ok_and(|ended| ended == 1)
+        self.with(|conn| {
+            conn.execute("DELETE FROM sessions WHERE rowid = ?1 AND (?2 IS NULL OR name = ?2)", params![id, account])
+        })
+        .is_ok_and(|ended| ended == 1)
     }
 
     pub fn end_sessions(&self, account: &str, keep: Option<&str>) -> usize {
-        self.with(|conn| conn.execute("DELETE FROM sessions WHERE name = ?1 AND token IS NOT ?2", params![account, keep])).unwrap_or(0)
+        self.with(|conn| {
+            conn.execute("DELETE FROM sessions WHERE name = ?1 AND token IS NOT ?2", params![account, keep])
+        })
+        .unwrap_or(0)
     }
 
     pub fn set_password(&self, name: &str, hash: &str, must_change: bool) -> Result<bool, String> {
-        self.with(|conn| conn.execute("UPDATE accounts SET hash = ?2, must_change = ?3 WHERE name = ?1", params![name, hash, must_change]))
-            .map(|changed| changed == 1)
+        self.with(|conn| {
+            conn.execute(
+                "UPDATE accounts SET hash = ?2, must_change = ?3 WHERE name = ?1",
+                params![name, hash, must_change],
+            )
+        })
+        .map(|changed| changed == 1)
     }
 
     pub fn note_arrival(&self, digest: &str) {
-        let _ = self.with(|conn| conn.execute("UPDATE sessions SET sent = ?2 WHERE token = ?1", params![digest, now()]));
+        let _ =
+            self.with(|conn| conn.execute("UPDATE sessions SET sent = ?2 WHERE token = ?1", params![digest, now()]));
     }
 
     pub fn has_session(&self, digest: &str) -> bool {
-        self.with(|conn| conn.query_row("SELECT 1 FROM sessions WHERE token = ?1", [digest], |_| Ok(())).optional()).ok().flatten().is_some()
+        self.with(|conn| conn.query_row("SELECT 1 FROM sessions WHERE token = ?1", [digest], |_| Ok(())).optional())
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     pub fn session_device(&self, digest: &str) -> Option<String> {
-        self.with(|conn| conn.query_row("SELECT COALESCE(device, '') FROM sessions WHERE token = ?1", [digest], |row| row.get(0)).optional())
-            .ok()
-            .flatten()
+        self.with(|conn| {
+            conn.query_row("SELECT COALESCE(device, '') FROM sessions WHERE token = ?1", [digest], |row| row.get(0))
+                .optional()
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn devices(&self) -> Vec<(String, String, i64)> {
@@ -272,7 +312,24 @@ impl Store {
 
     pub fn sent(&self, name: &str, sha256: &str, library: i64) -> Option<String> {
         let sql = "SELECT path FROM sent WHERE name = ?1 AND sha256 = ?2 AND library = ?3";
-        self.with(|conn| conn.query_row(sql, params![name, sha256, library], |row| row.get(0)).optional()).ok().flatten()
+        self.with(|conn| conn.query_row(sql, params![name, sha256, library], |row| row.get(0)).optional())
+            .ok()
+            .flatten()
+    }
+
+    pub fn stand_in(&self, hash: &str) -> Option<i64> {
+        let sql = "SELECT photo FROM stand_ins WHERE hash = ?1";
+        self.with(|conn| conn.query_row(sql, params![hash], |row| row.get(0)).optional()).ok().flatten()
+    }
+
+    pub fn note_stand_in(&self, hash: &str, photo: Option<i64>) -> Result<(), String> {
+        match photo {
+            Some(photo) => self.with(|conn| {
+                conn.execute("INSERT OR REPLACE INTO stand_ins (hash, photo) VALUES (?1, ?2)", params![hash, photo])
+            }),
+            None => self.with(|conn| conn.execute("DELETE FROM stand_ins WHERE hash = ?1", params![hash])),
+        }
+        .map(drop)
     }
 
     pub fn note_sent(&self, name: &str, sha256: &str, library: i64, path: &str) -> Result<(), String> {
@@ -309,18 +366,26 @@ impl Store {
 
     pub fn touch(&self, id: i64) -> i64 {
         let now = now();
-        let _ = self.with(|conn| conn.execute("INSERT OR REPLACE INTO updated (photo, at) VALUES (?1, ?2)", params![id, now]));
+        let _ = self
+            .with(|conn| conn.execute("INSERT OR REPLACE INTO updated (photo, at) VALUES (?1, ?2)", params![id, now]));
         now
     }
 
     pub fn put_edits(&self, photo: i64, base: Option<i64>, kept: Option<&str>, incoming: &str) -> bool {
-        let stale = base.is_some_and(|base| self.with(|c| c.query_row("SELECT at FROM edited WHERE photo = ?1", [photo], |r| r.get::<_, i64>(0))).unwrap_or(0) > base);
+        let stale = base.is_some_and(|base| {
+            self.with(|c| c.query_row("SELECT at FROM edited WHERE photo = ?1", [photo], |r| r.get::<_, i64>(0)))
+                .unwrap_or(0)
+                > base
+        });
         let stale = stale && kept.is_some_and(|kept| !kept.is_empty() && kept != incoming);
         let at = now();
         if let (true, Some(kept)) = (stale, kept) {
-            let _ = self.with(|c| c.execute("INSERT INTO edit_versions (photo, at, edits) VALUES (?1, ?2, ?3)", params![photo, at, kept]));
+            let _ = self.with(|c| {
+                c.execute("INSERT INTO edit_versions (photo, at, edits) VALUES (?1, ?2, ?3)", params![photo, at, kept])
+            });
         }
-        let _ = self.with(|c| c.execute("INSERT OR REPLACE INTO edited (photo, at) VALUES (?1, ?2)", params![photo, at]));
+        let _ =
+            self.with(|c| c.execute("INSERT OR REPLACE INTO edited (photo, at) VALUES (?1, ?2)", params![photo, at]));
         stale
     }
 
@@ -346,12 +411,16 @@ impl Store {
     pub fn note_synced(&self, library: i64, account: &str, device: &str) {
         let sql = "INSERT INTO synced (library, account, device, at) VALUES (?1, ?2, ?3, ?4)
                    ON CONFLICT (library, account, device) DO UPDATE SET at = excluded.at";
-        let _ = self.with(|conn| conn.execute(Self::SYNCED, []).and_then(|_| conn.execute(sql, params![library, account, device, now()])));
+        let _ = self.with(|conn| {
+            conn.execute(Self::SYNCED, []).and_then(|_| conn.execute(sql, params![library, account, device, now()]))
+        });
     }
 
     pub fn unsynced(&self, library: i64, account: &str, device: &str) {
         let sql = "DELETE FROM synced WHERE library = ?1 AND account = ?2 AND device = ?3";
-        let _ = self.with(|conn| conn.execute(Self::SYNCED, []).and_then(|_| conn.execute(sql, params![library, account, device])));
+        let _ = self.with(|conn| {
+            conn.execute(Self::SYNCED, []).and_then(|_| conn.execute(sql, params![library, account, device]))
+        });
     }
 
     pub fn synced(&self, after: i64) -> Vec<(i64, String, String)> {
@@ -368,7 +437,11 @@ impl Store {
 impl Store {
 
     pub fn setting(&self, key: &str) -> Option<String> {
-        self.with(|conn| conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional()).ok().flatten()
+        self.with(|conn| {
+            conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0)).optional()
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn cameras(&self) -> HashMap<String, String> {
@@ -382,7 +455,8 @@ impl Store {
 
     pub fn link_camera(&self, camera: &str, account: Option<&str>) -> Result<(), String> {
         self.with(|conn| match account {
-            Some(account) => conn.execute("INSERT OR REPLACE INTO cameras (camera, account) VALUES (?1, ?2)", params![camera, account]),
+            Some(account) => conn
+                .execute("INSERT OR REPLACE INTO cameras (camera, account) VALUES (?1, ?2)", params![camera, account]),
             None => conn.execute("DELETE FROM cameras WHERE camera = ?1", [camera]),
         })
         .map(drop)
@@ -399,7 +473,9 @@ impl Store {
 
     pub fn settings_under(&self, prefix: &str) -> Vec<(String, String)> {
         self.with(|conn| {
-            let mut statement = conn.prepare("SELECT substr(key, length(?1) + 1), value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?;
+            let mut statement = conn.prepare(
+                "SELECT substr(key, length(?1) + 1), value FROM settings WHERE substr(key, 1, length(?1)) = ?1",
+            )?;
             let rows = statement.query_map([prefix], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect()
         })
@@ -409,22 +485,30 @@ impl Store {
     pub fn log_sign_in(&self, name: &str, address: &str, outside: bool, result: &str) {
         let name: String = name.trim().chars().take(40).collect();
         let _ = self.with(|conn| {
-            conn.execute("INSERT INTO sign_ins (at, name, address, outside, result) VALUES (?1, ?2, ?3, ?4, ?5)", params![now(), name, address, outside, result])?;
+            conn.execute(
+                "INSERT INTO sign_ins (at, name, address, outside, result) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![now(), name, address, outside, result],
+            )?;
             conn.execute("DELETE FROM sign_ins WHERE id <= (SELECT MAX(id) FROM sign_ins) - 500", [])
         });
     }
 
     pub fn sign_ins(&self, most: i64) -> Vec<(i64, String, String, bool, String)> {
         self.with(|conn| {
-            let mut statement = conn.prepare("SELECT at, name, address, outside, result FROM sign_ins ORDER BY id DESC LIMIT ?1")?;
-            let rows = statement.query_map([most], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
+            let mut statement =
+                conn.prepare("SELECT at, name, address, outside, result FROM sign_ins ORDER BY id DESC LIMIT ?1")?;
+            let rows = statement
+                .query_map([most], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
             rows.collect()
         })
         .unwrap_or_default()
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
-        self.with(|conn| conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", params![key, value])).map(drop)
+        self.with(|conn| {
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)", params![key, value])
+        })
+        .map(drop)
     }
 }
 
@@ -447,21 +531,36 @@ impl Store {
     }
 
     pub fn remove(&self, library: i64, path: &str) -> Result<(), String> {
-        self.with(|conn| conn.execute("INSERT OR IGNORE INTO removed (library, path) VALUES (?1, ?2)", params![library, path])).map(drop)
+        self.with(|conn| {
+            conn.execute("INSERT OR IGNORE INTO removed (library, path) VALUES (?1, ?2)", params![library, path])
+        })
+        .map(drop)
     }
 
     pub fn trash(&self, library: i64, path: &str, kept: &str) -> Result<i64, String> {
         let now = now();
         self.with(|conn| {
-            conn.execute("INSERT INTO trash (library, path, kept, at) VALUES (?1, ?2, ?3, ?4)", params![library, path, kept, now])?;
+            conn.execute(
+                "INSERT INTO trash (library, path, kept, at) VALUES (?1, ?2, ?3, ?4)",
+                params![library, path, kept, now],
+            )?;
             Ok(conn.last_insert_rowid())
         })
     }
 
     pub fn trashed(&self) -> Vec<Trashed> {
         self.with(|conn| {
-            let mut statement = conn.prepare("SELECT id, library, path, kept, at FROM trash ORDER BY at DESC, id DESC")?;
-            let rows = statement.query_map([], |row| Ok(Trashed { id: row.get(0)?, library: row.get(1)?, path: row.get(2)?, kept: row.get(3)?, at: row.get(4)? }))?;
+            let mut statement =
+                conn.prepare("SELECT id, library, path, kept, at FROM trash ORDER BY at DESC, id DESC")?;
+            let rows = statement.query_map([], |row| {
+                Ok(Trashed {
+                    id: row.get(0)?,
+                    library: row.get(1)?,
+                    path: row.get(2)?,
+                    kept: row.get(3)?,
+                    at: row.get(4)?,
+                })
+            })?;
             rows.collect()
         })
         .unwrap_or_default()
@@ -481,7 +580,11 @@ impl Store {
     }
 
     pub fn leave_out(&self, folder: &str, out: bool) -> Result<(), String> {
-        let sql = if out { "INSERT OR IGNORE INTO left_out (folder) VALUES (?1)" } else { "DELETE FROM left_out WHERE folder = ?1" };
+        let sql = if out {
+            "INSERT OR IGNORE INTO left_out (folder) VALUES (?1)"
+        } else {
+            "DELETE FROM left_out WHERE folder = ?1"
+        };
         self.with(|conn| conn.execute(sql, [folder])).map(drop)
     }
 
@@ -516,13 +619,22 @@ impl Store {
     }
 
     pub fn author(&self, library: i64, path: &str) -> Option<String> {
-        self.with(|conn| conn.query_row("SELECT account FROM authors WHERE library = ?1 AND path = ?2", params![library, path], |row| row.get(0)))
-            .ok()
+        self.with(|conn| {
+            conn.query_row(
+                "SELECT account FROM authors WHERE library = ?1 AND path = ?2",
+                params![library, path],
+                |row| row.get(0),
+            )
+        })
+        .ok()
     }
 
     pub fn set_author(&self, library: i64, path: &str, account: Option<&str>) -> Result<(), String> {
         self.with(|conn| match account {
-            Some(account) => conn.execute("INSERT OR REPLACE INTO authors (library, path, account) VALUES (?1, ?2, ?3)", params![library, path, account]),
+            Some(account) => conn.execute(
+                "INSERT OR REPLACE INTO authors (library, path, account) VALUES (?1, ?2, ?3)",
+                params![library, path, account],
+            ),
             None => conn.execute("DELETE FROM authors WHERE library = ?1 AND path = ?2", params![library, path]),
         })
         .map(drop)
@@ -552,7 +664,8 @@ impl numa_io::tidy::Ledger for Store {
     fn hashes(&self) -> HashMap<String, (i64, u64, String)> {
         self.with(|conn| {
             let mut statement = conn.prepare("SELECT path, mtime, size, hash FROM hashes")?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get::<_, i64>(2)? as u64, row.get(3)?))))?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get::<_, i64>(2)? as u64, row.get(3)?))))?;
             rows.collect()
         })
         .unwrap_or_default()
@@ -590,7 +703,8 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         assert!(!store.put_edits(1, Some(now()), Some("a"), "b"), "based on the latest: not stale");
         assert!(store.put_edits(1, Some(0), Some("b"), "c"), "based on an older state: stale");
-        let kept: String = store.with(|c| c.query_row("SELECT edits FROM edit_versions WHERE photo = 1", [], |r| r.get(0))).unwrap();
+        let kept: String =
+            store.with(|c| c.query_row("SELECT edits FROM edit_versions WHERE photo = 1", [], |r| r.get(0))).unwrap();
         assert_eq!(kept, "b", "the older edit is kept, not overwritten");
     }
 
@@ -612,14 +726,21 @@ mod tests {
         let file = std::env::temp_dir().join(format!("numa-home-grants-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let old = Connection::open(&file).unwrap();
-        old.execute_batch("CREATE TABLE accounts (name TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL, admin INTEGER NOT NULL);
-                           INSERT INTO accounts VALUES ('Sam', 'hash', 0);").unwrap();
+        old.execute_batch(
+            "CREATE TABLE accounts (name TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL, admin INTEGER NOT NULL);
+                           INSERT INTO accounts VALUES ('Sam', 'hash', 0);",
+        )
+        .unwrap();
         drop(old);
         let store = Store::open(&file).unwrap();
         assert_eq!(store.grants("sam").unwrap().access, Level::Edit, "nothing changes for a household");
         assert!(store.add_account("Alex", "hash", false, false).unwrap());
         assert_eq!(store.grants("Alex").unwrap(), Grants::default(), "a new account starts with none");
-        let given = Grants { access: Level::None, libraries: HashMap::from([(3, Level::View)]), albums: HashMap::from([("1a".into(), Level::Edit)]) };
+        let given = Grants {
+            access: Level::None,
+            libraries: HashMap::from([(3, Level::View)]),
+            albums: HashMap::from([("1a".into(), Level::Edit)]),
+        };
         assert!(store.set_grants("alex", &given).unwrap());
         assert_eq!(store.grants("Alex").unwrap(), given);
         assert!(!store.set_grants("Nobody", &given).unwrap());
@@ -636,8 +757,18 @@ mod tests {
         for digest in ["laptop", "phone", "old"] {
             store.add_session(digest, "Anna", Some(digest), "192.168.1.20").unwrap();
         }
-        let set_seen = |digest: &str, seen: i64| store.with(|conn| conn.execute("UPDATE sessions SET seen = ?2 WHERE token = ?1", params![digest, seen])).unwrap();
-        let seen = |digest: &str| store.with(|conn| conn.query_row("SELECT seen FROM sessions WHERE token = ?1", [digest], |row| row.get::<_, i64>(0))).unwrap();
+        let set_seen = |digest: &str, seen: i64| {
+            store
+                .with(|conn| conn.execute("UPDATE sessions SET seen = ?2 WHERE token = ?1", params![digest, seen]))
+                .unwrap()
+        };
+        let seen = |digest: &str| {
+            store
+                .with(|conn| {
+                    conn.query_row("SELECT seen FROM sessions WHERE token = ?1", [digest], |row| row.get::<_, i64>(0))
+                })
+                .unwrap()
+        };
 
         set_seen("old", now() - IDLE - 10);
         assert!(store.session("old").is_none(), "90 days unseen is signed out");

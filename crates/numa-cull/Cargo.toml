@@ -12,8 +12,11 @@ numa-infer = { path = "../numa-infer" }
 image.workspace = true
 log.workspace = true
 ndarray.workspace = true
-rayon.workspace = true
-rusqlite.workspace = true
 
 [dev-dependencies]
 numa-io = { path = "../numa-io" }
+rayon.workspace = true
+rusqlite.workspace = true
+
+[lints]
+workspace = true

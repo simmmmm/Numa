@@ -42,7 +42,9 @@ pub fn find(raw: &RawImage, ratio: f32, margin: f32) -> Option<Vec<(usize, u16)>
     }
     let (margin, hush) = (margin * range, HUSH * range);
 
-    let colour = |row: usize, col: usize, dy: isize, dx: isize| cfa.color_at((row + 48).wrapping_add_signed(dy), (col + 48).wrapping_add_signed(dx));
+    let colour = |row: usize, col: usize, dy: isize, dx: isize| {
+        cfa.color_at((row + 48).wrapping_add_signed(dy), (col + 48).wrapping_add_signed(dx))
+    };
     let same: Vec<Vec<isize>> = (0..pw * ph)
         .map(|phase| {
             let (row, col) = (phase / pw, phase % pw);
@@ -59,7 +61,11 @@ pub fn find(raw: &RawImage, ratio: f32, margin: f32) -> Option<Vec<(usize, u16)>
         .collect();
 
     let ring = |r: isize| -> Vec<isize> {
-        (-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (dy, dx))).filter(|&(dy, dx)| dy.abs().max(dx.abs()) == r).map(|(dy, dx)| dy * width as isize + dx).collect()
+        (-r..=r)
+            .flat_map(|dy| (-r..=r).map(move |dx| (dy, dx)))
+            .filter(|&(dy, dx)| dy.abs().max(dx.abs()) == r)
+            .map(|(dy, dx)| dy * width as isize + dx)
+            .collect()
     };
     let (touching, outer) = (ring(1), ring(2));
 
@@ -89,12 +95,14 @@ pub fn find(raw: &RawImage, ratio: f32, margin: f32) -> Option<Vec<(usize, u16)>
                 let at = y * width + x;
                 let value = lit(at);
                 let near = &near[(y % ph) * pw + x % pw];
-                let hot = value > margin && near.iter().all(|&o| value > ratio * lit(at.wrapping_add_signed(o)) + margin);
+                let hot =
+                    value > margin && near.iter().all(|&o| value > ratio * lit(at.wrapping_add_signed(o)) + margin);
                 let dead = !hot && near.iter().all(|&o| lit(at.wrapping_add_signed(o)) > ratio * value + margin);
                 if !hot && !dead {
                     return None;
                 }
-                let noise = outer.iter().map(|&o| deviation(at.wrapping_add_signed(o))).sum::<f32>() / outer.len() as f32;
+                let noise =
+                    outer.iter().map(|&o| deviation(at.wrapping_add_signed(o))).sum::<f32>() / outer.len() as f32;
                 let quiet = touching.iter().all(|&o| deviation(at.wrapping_add_signed(o)) <= QUIET * noise + hush);
                 quiet.then(|| (at, median_at(at)))
             })

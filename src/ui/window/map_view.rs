@@ -41,7 +41,13 @@ mod imp {
 
     impl DataSourceImpl for TileSource {
 
-        fn start_request(&self, x: i32, y: i32, zoom: i32, _: Option<gio::Cancellable>) -> Option<libshumate::DataSourceRequest> {
+        fn start_request(
+            &self,
+            x: i32,
+            y: i32,
+            zoom: i32,
+            _: Option<gio::Cancellable>,
+        ) -> Option<libshumate::DataSourceRequest> {
             let request = libshumate::DataSourceRequest::new(x, y, zoom);
             let answer = self.tile_data_future(x, y, zoom);
             let answered = request.clone();
@@ -63,8 +69,10 @@ mod imp {
             let file = self.file.borrow().clone();
             Box::pin(async move {
                 let (z, x, y) = (u8::try_from(zoom).unwrap_or(u8::MAX), x.max(0) as u32, y.max(0) as u32);
-                let data = gio::spawn_blocking(move || numa::io::map::tile_or_above(&file, z, x, y)).await.ok().flatten();
-                data.map(glib::Bytes::from_owned).ok_or_else(|| glib::Error::new(gio::IOErrorEnum::NotFound, "the map has no tile here yet"))
+                let data =
+                    gio::spawn_blocking(move || numa::io::map::tile_or_above(&file, z, x, y)).await.ok().flatten();
+                data.map(glib::Bytes::from_owned)
+                    .ok_or_else(|| glib::Error::new(gio::IOErrorEnum::NotFound, "the map has no tile here yet"))
             })
         }
     }
@@ -98,7 +106,9 @@ pub(super) fn colour(dark: bool, role: &str) -> String {
     let tokens = TOKENS.split_once("/* contrast */").map_or(TOKENS, |(tokens, _)| tokens);
     let (dark_half, light_half) = tokens.split_once("/* light */").unwrap_or((tokens, ""));
     let find = |half: &str| {
-        half.lines().find_map(|line| line.trim().strip_prefix(&format!("@define-color numa_{token} "))?.strip_suffix(';').map(str::to_string))
+        half.lines().find_map(|line| {
+            line.trim().strip_prefix(&format!("@define-color numa_{token} "))?.strip_suffix(';').map(str::to_string)
+        })
     };
     match dark {
         true => find(dark_half),
@@ -107,7 +117,7 @@ pub(super) fn colour(dark: bool, role: &str) -> String {
     .unwrap_or_default()
 }
 
-pub(super) fn style(dark: bool) -> String {
+pub(super) fn style(dark: bool, hidden: &[String]) -> String {
     let c = |role: &str| colour(dark, role);
     let kind = |kinds: &[&str]| serde_json::json!(["in", ["get", "kind"], ["literal", kinds]]);
     let label = |colour: String, size: serde_json::Value, spaced: bool| {
@@ -118,11 +128,15 @@ pub(super) fn style(dark: bool) -> String {
         }
         (layout, serde_json::json!({ "text-color": colour, "text-halo-color": c("land"), "text-halo-width": 1.2 }))
     };
-    let symbol = |id: &str, from: &str, filter: serde_json::Value, (layout, paint): (serde_json::Value, serde_json::Value)| {
+    let symbol = |id: &str,
+                  from: &str,
+                  filter: serde_json::Value,
+                  (layout, paint): (serde_json::Value, serde_json::Value)| {
         serde_json::json!({ "id": id, "type": "symbol", "source": "numa", "source-layer": from, "filter": filter, "layout": layout, "paint": paint })
     };
 
-    let (mut towns, town_paint) = label(c("label_place"), serde_json::json!(["interpolate", ["linear"], ["zoom"], 4, 11, 12, 13]), false);
+    let (mut towns, town_paint) =
+        label(c("label_place"), serde_json::json!(["interpolate", ["linear"], ["zoom"], 4, 11, 12, 13]), false);
     towns["symbol-sort-key"] = serde_json::json!(["get", "min_zoom"]);
     let layers = serde_json::json!([
         { "id": "sea", "type": "background", "paint": { "background-color": c("water") } },
@@ -138,7 +152,7 @@ pub(super) fn style(dark: bool) -> String {
           "paint": { "line-color": c("border"), "line-width": 1 } },
         symbol("seas", "water", serde_json::json!(["==", ["geometry-type"], "Point"]), label(c("label"), 11.into(), true)),
         symbol("countries", "places", kind(&["country"]), label(c("label"), 11.into(), true)),
-        symbol("towns", "places", kind(&["locality"]), (towns, town_paint)),
+        symbol("towns", "places", serde_json::json!(["all", kind(&["locality"]), ["!", ["in", ["coalesce", ["get", "name:en"], ["get", "name"]], ["literal", hidden]]]]), (towns, town_paint)),
     ]);
     serde_json::json!({
         "version": 8,
@@ -150,11 +164,15 @@ pub(super) fn style(dark: bool) -> String {
 }
 
 pub(super) fn new_map() -> Option<(libshumate::Map, libshumate::MarkerLayer)> {
+    new_map_hiding(Vec::new())
+}
+
+pub(super) fn new_map_hiding(hidden: Vec<String>) -> Option<(libshumate::Map, libshumate::MarkerLayer)> {
     if !libshumate::VectorRenderer::is_supported() {
         log::warn!("map: this libshumate has no vector renderer");
         return None;
     }
-    let renderer = make_renderer(adw::StyleManager::default().is_dark())?;
+    let renderer = make_renderer(adw::StyleManager::default().is_dark(), &hidden)?;
     let map = libshumate::Map::new();
     let viewport = map.viewport()?;
     viewport.set_reference_map_source(Some(&renderer));
@@ -167,11 +185,14 @@ pub(super) fn new_map() -> Option<(libshumate::Map, libshumate::MarkerLayer)> {
     map.add_css_class("numa-map");
     let held = Rc::new(RefCell::new(layer));
     adw::StyleManager::default().connect_dark_notify(glib::clone!(
-        #[weak] map,
-        #[weak] viewport,
-        #[weak] markers,
+        #[weak]
+        map,
+        #[weak]
+        viewport,
+        #[weak]
+        markers,
         move |style| {
-            let Some(renderer) = make_renderer(style.is_dark()) else { return };
+            let Some(renderer) = make_renderer(style.is_dark(), &hidden) else { return };
             let fresh = libshumate::MapLayer::new(&renderer, &viewport);
             map.insert_layer_behind(&fresh, Some(&markers));
             map.remove_layer(&held.replace(fresh));
@@ -181,8 +202,8 @@ pub(super) fn new_map() -> Option<(libshumate::Map, libshumate::MarkerLayer)> {
     Some((map, markers))
 }
 
-fn make_renderer(dark: bool) -> Option<libshumate::VectorRenderer> {
-    match libshumate::VectorRenderer::new("numa", &style(dark)) {
+fn make_renderer(dark: bool, hidden: &[String]) -> Option<libshumate::VectorRenderer> {
+    match libshumate::VectorRenderer::new("numa", &style(dark, hidden)) {
         Ok(renderer) => {
             renderer.set_data_source("numa", &TileSource::new());
             Some(renderer)
@@ -221,7 +242,8 @@ pub(super) fn fit(map: &libshumate::Map, area: [f64; 4], padding: f64, most: f64
     let (west, south) = mercator(area[1], area[0]);
     let (east, north) = mercator(area[3], area[2]);
     let tile = viewport.reference_map_source().map_or(512, |source| source.tile_size()) as f64;
-    let (width, height) = ((map.width() as f64 - 2.0 * padding).max(64.0), (map.height() as f64 - 2.0 * padding).max(64.0));
+    let (width, height) =
+        ((map.width() as f64 - 2.0 * padding).max(64.0), (map.height() as f64 - 2.0 * padding).max(64.0));
     let span = |across: f64, room: f64| if across <= 0.0 { most } else { (room / (across * tile)).log2() };
     let zoom = span(east - west, width).min(span(south - north, height)).clamp(1.0, most);
     let (latitude, longitude) = unmercator((west + east) / 2.0, (north + south) / 2.0);
@@ -276,7 +298,9 @@ pub(super) fn bring(done: impl FnOnce(bool) + 'static) {
     let positions = spots::positions();
     glib::spawn_future_local(async move {
         let brought = gio::spawn_blocking(move || {
-            numa::io::map::bring(&dir(), &positions, |total, _| TOTAL.store(total, std::sync::atomic::Ordering::Relaxed))
+            numa::io::map::bring(&dir(), &positions, |total, _| {
+                TOTAL.store(total, std::sync::atomic::Ordering::Relaxed)
+            })
         })
         .await;
         BRINGING.set(false);
@@ -324,7 +348,7 @@ mod tests {
 
     #[test]
     fn the_style_is_the_tokens_greys_and_one_source() {
-        let style: serde_json::Value = serde_json::from_str(&style(true)).unwrap();
+        let style: serde_json::Value = serde_json::from_str(&style(true, &[])).unwrap();
         assert_eq!(style["sources"].as_object().map(|sources| sources.len()), Some(1));
         assert_eq!(style["layers"][0]["paint"]["background-color"], colour(true, "water"));
         assert!(colour(true, "land").starts_with('#') && colour(false, "land").starts_with('#'));

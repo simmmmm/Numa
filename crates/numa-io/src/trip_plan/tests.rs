@@ -16,7 +16,7 @@ const KYOTO: (f64, f64) = (35.0211, 135.7538);
 const OSAKA: (f64, f64) = (34.6937, 135.5023);
 
 fn shot(id: i64, taken: i64) -> Shot {
-    Shot { id, taken, town: None, captioned: false, picked: false }
+    Shot { id, taken, town: None, captioned: false, picked: false, rank: Some(Default::default()) }
 }
 
 fn shot_in(id: i64, taken: i64, name: &str, (latitude, longitude): (f64, f64)) -> Shot {
@@ -72,7 +72,11 @@ fn a_town_come_back_to_is_a_second_chapter_with_its_own_days() {
         shot_in(7, at(4, 13), "Tokyo", TOKYO),
     ];
     let proposal = propose(&shots);
-    assert_eq!(names(&proposal), ["Tokyo", "Kyoto", "Tokyo"], "Tokyo, Kyoto, Tokyo again: three chapters in trip order");
+    assert_eq!(
+        names(&proposal),
+        ["Tokyo", "Kyoto", "Tokyo"],
+        "Tokyo, Kyoto, Tokyo again: three chapters in trip order"
+    );
     assert_eq!(proposal.chapters[0].ids, [1]);
     assert_eq!(proposal.chapters[1].ids, [2, 3, 4, 6], "Kyoto's evening and the day after it are Kyoto's");
     assert_eq!(proposal.chapters[2].ids, [5, 7]);
@@ -82,7 +86,12 @@ fn a_town_come_back_to_is_a_second_chapter_with_its_own_days() {
 
 #[test]
 fn a_town_left_for_an_afternoon_and_back_the_same_day_is_one_visit() {
-    let shots = vec![shot_in(1, at(0, 9), "Tokyo", TOKYO), shot_in(2, at(0, 14), "Kyoto", KYOTO), shot_in(3, at(0, 20), "Tokyo", TOKYO), shot_in(4, at(1, 9), "Tokyo", TOKYO)];
+    let shots = vec![
+        shot_in(1, at(0, 9), "Tokyo", TOKYO),
+        shot_in(2, at(0, 14), "Kyoto", KYOTO),
+        shot_in(3, at(0, 20), "Tokyo", TOKYO),
+        shot_in(4, at(1, 9), "Tokyo", TOKYO),
+    ];
     assert_eq!(names(&propose(&shots)), ["Tokyo", "Kyoto"]);
 }
 
@@ -184,4 +193,15 @@ fn a_chapter_is_given_what_was_taken_there_or_on_its_days_the_nearest_first() {
 
     assert_eq!(candidates(Some(&chapter(None, None)), None, &pool, album), [2, 1, 3, 6, 4]);
     assert!(candidates(Some(&chapter(None, None)), None, &pool, None).is_empty());
+}
+
+#[test]
+fn a_day_with_nothing_of_its_own_is_offered_the_whole_album_nearest_first() {
+    let album = [shot(1, at(0, 9)), shot(2, at(6, 9)), shot(3, at(4, 9)), shot(4, at(3, 9)), shot(5, at(3, 10))];
+    let here = |id: i64| id == 5;
+    assert_eq!(
+        nearest_first(day_of(at(3, 0)), &album, here),
+        [4, 3, 1, 2],
+        "3 days off is nearer than 4; 5 is there already"
+    );
 }

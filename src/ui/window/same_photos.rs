@@ -21,14 +21,23 @@ impl Offer {
         match self {
             Offer::Libraries { here, home, .. } => format!("l{}:{}", here.path.display(), home.path.display()),
 
-            Offer::Albums { keep, other, .. } => format!("a{}:{}", keep.0.as_str().min(&other.0), keep.0.as_str().max(&other.0)),
+            Offer::Albums { keep, other, .. } => {
+                format!("a{}:{}", keep.0.as_str().min(&other.0), keep.0.as_str().max(&other.0))
+            }
         }
     }
 
     fn line(&self) -> String {
         match self {
-            Offer::Libraries { here, home, .. } => format!("\u{201c}{}\u{201d} on this computer has the same photographs as \u{201c}{}\u{201d} at {NUMA_HOME}", here.label(), home.label()),
-            Offer::Albums { keep, other, .. } => format!("The albums \u{201c}{}\u{201d} and \u{201c}{}\u{201d} have the same photographs", keep.1, other.1),
+            Offer::Libraries { here, home, .. } => format!(
+                "\u{201c}{}\u{201d} on this computer has the same photographs as \u{201c}{}\u{201d} at {NUMA_HOME}",
+                here.label(),
+                home.label()
+            ),
+            Offer::Albums { keep, other, .. } => format!(
+                "The albums \u{201c}{}\u{201d} and \u{201c}{}\u{201d} have the same photographs",
+                keep.1, other.1
+            ),
         }
     }
 }
@@ -108,23 +117,39 @@ async fn weighed(sets: Vec<Vec<Print>>) -> Vec<Vec<Print>> {
     gio::spawn_blocking(weigh).await.unwrap_or(sets)
 }
 
-pub(super) async fn same_bytes(state: &App, a: &[Print], b: &[Print], pairs: &[(usize, usize)]) -> Result<bool, Failure> {
+pub(super) async fn same_bytes(
+    state: &App,
+    a: &[Print],
+    b: &[Print],
+    pairs: &[(usize, usize)],
+) -> Result<bool, Failure> {
     let sample = same::sample(pairs);
-    let held: Vec<(Held, Held)> = sample.iter().map(|(ours, theirs)| (a[*ours].held.clone(), b[*theirs].held.clone())).collect();
+    let held: Vec<(Held, Held)> =
+        sample.iter().map(|(ours, theirs)| (a[*ours].held.clone(), b[*theirs].held.clone())).collect();
     let all = || held.iter().flat_map(|(ours, theirs)| [ours, theirs]);
-    let ids: Vec<String> = all().filter_map(|held| if let Held::Home(id) = held { Some(id.clone()) } else { None }).collect();
-    let files: Vec<PathBuf> = all().filter_map(|held| if let Held::File(path) = held { Some(path.clone()) } else { None }).collect();
+    let ids: Vec<String> =
+        all().filter_map(|held| if let Held::Home(id) = held { Some(id.clone()) } else { None }).collect();
+    let files: Vec<PathBuf> =
+        all().filter_map(|held| if let Held::File(path) = held { Some(path.clone()) } else { None }).collect();
     let mut there = HashMap::new();
     let account = account(state);
     for ids in ids.chunks(same::SAMPLE) {
-        there.extend(sync::photo_hashes(&curl(sync::hash_photos(&account.address, ids), account.header(), &Running::default()).await)?);
+        there.extend(sync::photo_hashes(
+            &curl(sync::hash_photos(&account.address, ids), account.header(), &Running::default()).await,
+        )?);
     }
-    let here: HashMap<PathBuf, String> = gio::spawn_blocking(move || files.into_iter().filter_map(|path| Some((path.clone(), same::hash_here(&path)?))).collect()).await.unwrap_or_default();
+    let here: HashMap<PathBuf, String> = gio::spawn_blocking(move || {
+        files.into_iter().filter_map(|path| Some((path.clone(), same::hash_here(&path)?))).collect()
+    })
+    .await
+    .unwrap_or_default();
     let hash = |held: &Held| match held {
         Held::File(path) => here.get(path).cloned(),
         Held::Home(id) => there.get(id).cloned(),
     };
-    let agree = held.iter().filter(|(ours, theirs)| ours == theirs || hash(ours).is_some_and(|hashed| Some(hashed) == hash(theirs)));
+    let agree = held
+        .iter()
+        .filter(|(ours, theirs)| ours == theirs || hash(ours).is_some_and(|hashed| Some(hashed) == hash(theirs)));
     Ok(same::holds(agree.count(), held.len()))
 }
 
@@ -134,7 +159,8 @@ async fn look(state: &App) -> Result<Vec<Offer>, Failure> {
     }
     let apart: Vec<String> = state.catalog.recall(KEPT_APART).unwrap_or_default();
     let libraries = state.catalog.libraries().unwrap_or_default();
-    let at_home: Vec<AtHome> = libraries.iter().map(|library| state.catalog.at_home(library.id).unwrap_or_default()).collect();
+    let at_home: Vec<AtHome> =
+        libraries.iter().map(|library| state.catalog.at_home(library.id).unwrap_or_default()).collect();
     let rows_of = |library: &Library, filter: &Filter| {
         let at = libraries.iter().position(|it| it.id == library.id);
         prints(state, library, at.map_or(&AtHome::new(), |at| &at_home[at]), filter)
@@ -142,17 +168,32 @@ async fn look(state: &App) -> Result<Vec<Offer>, Failure> {
     let mut offers = Vec::new();
 
     let connected = |library: &&Library| !state.catalog.is_offline(library.id);
-    let here: Vec<&Library> = libraries.iter().filter(connected).filter(|library| home_sync::way_of(state, library.id).is_none()).collect();
-    let home: Vec<&Library> = libraries.iter().filter(|library| home_sync::is_home(state, library.id) && home_sync::is_cache_only(library) && !home_sync::is_synced(state, library.id)).collect();
+    let here: Vec<&Library> =
+        libraries.iter().filter(connected).filter(|library| home_sync::way_of(state, library.id).is_none()).collect();
+    let home: Vec<&Library> = libraries
+        .iter()
+        .filter(|library| {
+            home_sync::is_home(state, library.id)
+                && home_sync::is_cache_only(library)
+                && !home_sync::is_synced(state, library.id)
+        })
+        .collect();
     if !here.is_empty() && !home.is_empty() {
-        let read = |list: &[&Library]| list.iter().map(|library| rows_of(library, &Filter::default())).collect::<Vec<_>>();
+        let read =
+            |list: &[&Library]| list.iter().map(|library| rows_of(library, &Filter::default())).collect::<Vec<_>>();
         let ours = weighed(read(&here)).await;
         let theirs = read(&home);
         for (library, a) in here.iter().zip(&ours) {
             for (other, b) in home.iter().zip(&theirs) {
                 let pairs = same::matched(a, b);
                 if same::alike(&pairs, a.len(), b.len()) && same_bytes(state, a, b, &pairs).await? {
-                    let offer = Offer::Libraries { here: (*library).clone(), home: (*other).clone(), tied: same::seeded(a, b, &pairs), shared: pairs.len(), of: a.len().max(b.len()) };
+                    let offer = Offer::Libraries {
+                        here: (*library).clone(),
+                        home: (*other).clone(),
+                        tied: same::seeded(a, b, &pairs),
+                        shared: pairs.len(),
+                        of: a.len().max(b.len()),
+                    };
                     offers.push(offer);
                 }
             }
@@ -169,7 +210,12 @@ async fn look(state: &App) -> Result<Vec<Offer>, Failure> {
         .collect();
     let touches_home: Vec<bool> = albums
         .iter()
-        .map(|(key, _)| libraries.iter().any(|library| origin_of(state, library.id) != Origin::Here && state.catalog.glance(library.id, Some(key), None).is_ok_and(|glance| glance.photos > 0)))
+        .map(|(key, _)| {
+            libraries.iter().any(|library| {
+                origin_of(state, library.id) != Origin::Here
+                    && state.catalog.glance(library.id, Some(key), None).is_ok_and(|glance| glance.photos > 0)
+            })
+        })
         .collect();
     let sets = weighed(sets).await;
     for (at, (keep, a)) in albums.iter().zip(&sets).enumerate() {
@@ -180,7 +226,12 @@ async fn look(state: &App) -> Result<Vec<Offer>, Failure> {
             let pairs = same::matched(a, b);
             if same::alike(&pairs, a.len(), b.len()) && same_bytes(state, a, b, &pairs).await? {
                 let (keep, other) = if a.len() >= b.len() { (keep, other) } else { (other, keep) };
-                offers.push(Offer::Albums { keep: keep.clone(), other: other.clone(), shared: pairs.len(), of: a.len().max(b.len()) });
+                offers.push(Offer::Albums {
+                    keep: keep.clone(),
+                    other: other.clone(),
+                    shared: pairs.len(),
+                    of: a.len().max(b.len()),
+                });
             }
         }
     }
@@ -248,7 +299,8 @@ fn merge(state: &App, offer: &Offer) {
             Err(err) => state.toast(&err),
         },
         Offer::Libraries { here, home, tied, .. } => {
-            let (state, offer, here, home, tied) = (state.clone(), offer.clone(), here.clone(), home.clone(), tied.clone());
+            let (state, offer, here, home, tied) =
+                (state.clone(), offer.clone(), here.clone(), home.clone(), tied.clone());
             glib::spawn_future_local(async move {
                 if let Err(err) = home_pair::merge_with_home(&state, &here, &home, tied).await {
                     return state.toast(&err);

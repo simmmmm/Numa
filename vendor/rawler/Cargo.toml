@@ -91,3 +91,7 @@ toml = "=0.8"
 [lints.clippy]
 collapsible_if = "allow"
 unwrap_used = "warn"
+
+# Numa (DEV-020): cargo-fuzz builds with `--cfg fuzzing`.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

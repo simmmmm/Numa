@@ -46,3 +46,14 @@ dialog.loupe::backdrop { background: var(--surround-dark); }
 .loupe .step.back { left: 12px; }
 .loupe .step.on { right: 12px; }
 .loupe .where { position: absolute; bottom: 16px; left: 0; right: 0; text-align: center; }
+
+/* TRIP-014: a gallery that asks its password. */
+main.closed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 80vh; text-align: center; }
+main.closed .mark { width: 56px; height: 56px; }
+main.closed h1 { margin: 0; font-size: 17px; }
+form.pass { display: flex; flex-direction: column; gap: 10px; width: min(320px, 100%); }
+form.pass input { height: 44px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--ground-raised); color: var(--ink); font: inherit; }
+form.pass button { height: 44px; border: 0; border-radius: 8px; background: var(--ink); color: var(--ground-page); font-weight: 600; cursor: pointer; }
+form.pass .caption { min-height: 16px; margin: 0; }
+main.invite h1 { font-size: 26px; line-height: 32px; }
+main.invite .invited, main.invite .caption { margin: 0; }

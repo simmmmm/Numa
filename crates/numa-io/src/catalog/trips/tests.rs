@@ -18,7 +18,15 @@ fn frame(folder: &Path, name: &str, at: i64) {
 fn library(tag: &str, read: bool) -> (Catalog, Library, HashMap<String, i64>, PathBuf) {
     let dir = std::env::temp_dir().join(format!("numa-trips-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let frames = [("T1.JPG", START), ("T2.JPG", START + 600), ("T3.JPG", START + DAY), ("K1.JPG", START + 7 * DAY), ("K2.JPG", START + 7 * DAY + 300), ("N1.JPG", START + 7 * DAY + 900), ("L1.JPG", START + 17 * DAY)];
+    let frames = [
+        ("T1.JPG", START),
+        ("T2.JPG", START + 600),
+        ("T3.JPG", START + DAY),
+        ("K1.JPG", START + 7 * DAY),
+        ("K2.JPG", START + 7 * DAY + 300),
+        ("N1.JPG", START + 7 * DAY + 900),
+        ("L1.JPG", START + 17 * DAY),
+    ];
     for (name, at) in frames {
         frame(&dir.join("Trip"), name, at);
     }
@@ -26,14 +34,18 @@ fn library(tag: &str, read: bool) -> (Catalog, Library, HashMap<String, i64>, Pa
     let library = catalog.add_library(&dir.join("Trip")).unwrap();
     catalog.sync_library(&library).unwrap();
     let photos = catalog.photos(library.id, &Filter::default()).unwrap();
-    let ids: HashMap<String, i64> = photos.iter().map(|photo| (photo.path.file_name().unwrap().to_string_lossy().to_string(), photo.id)).collect();
+    let ids: HashMap<String, i64> =
+        photos.iter().map(|photo| (photo.path.file_name().unwrap().to_string_lossy().to_string(), photo.id)).collect();
     if read {
         let position = |name: &str| match &name[..1] {
             "T" => Some(TOKYO),
             "K" => Some(KYOTO),
             _ => None,
         };
-        let kept: Vec<(i64, i64, Option<(f64, f64)>)> = photos.iter().map(|photo| (photo.id, photo.mtime, position(&photo.path.file_name().unwrap().to_string_lossy()))).collect();
+        let kept: Vec<(i64, i64, Option<(f64, f64)>)> = photos
+            .iter()
+            .map(|photo| (photo.id, photo.mtime, position(&photo.path.file_name().unwrap().to_string_lossy())))
+            .collect();
         catalog.keep_where(&kept).unwrap();
     }
     (catalog, library, ids, dir)
@@ -58,14 +70,22 @@ fn a_library_proposes_its_places_once_its_positions_are_read_and_make_trip_makes
     let proposal = proposing.proposal;
     let names: Vec<&str> = proposal.chapters.iter().map(|chapter| chapter.name.as_str()).collect();
     assert_eq!(names, ["Tokyo", "Kyoto", "Tuesday 21 April"]);
-    assert_eq!(proposal.chapters[1].ids, [ids2["K1.JPG"], ids2["K2.JPG"], ids2["N1.JPG"]], "the frame without a position goes with Kyoto's day");
+    assert_eq!(
+        proposal.chapters[1].ids,
+        [ids2["K1.JPG"], ids2["K2.JPG"], ids2["N1.JPG"]],
+        "the frame without a position goes with Kyoto's day"
+    );
     assert_eq!(proposal.name, "Tokyo & Kyoto");
 
     let mut renamed = proposal.clone();
     renamed.chapters[2].name = "Home Again".into();
     let key = catalog.make_trip("", &renamed).unwrap();
     assert_eq!(catalog.album_kind(&key).unwrap(), AlbumKind::Trip);
-    assert_eq!(catalog.albums().unwrap().into_iter().find(|(have, _)| *have == key).unwrap().1, "Tokyo & Kyoto", "no name typed: the proposal's");
+    assert_eq!(
+        catalog.albums().unwrap().into_iter().find(|(have, _)| *have == key).unwrap().1,
+        "Tokyo & Kyoto",
+        "no name typed: the proposal's"
+    );
     assert_eq!(chapter_names(&catalog, &key), ["Tokyo", "Kyoto", "Home Again"]);
     let page = catalog.album_page(&key, &PageAsked::default()).unwrap();
     assert_eq!(page.layout.count, 7);
@@ -80,7 +100,12 @@ fn a_library_proposes_its_places_once_its_positions_are_read_and_make_trip_makes
     catalog.set_in_album(&other, &photos.iter().map(|photo| photo.id).collect::<Vec<_>>(), true).unwrap();
     catalog.set_album_kind(&other, AlbumKind::Trip).unwrap();
     let taken = catalog.take_places(&other).unwrap();
-    let made: Vec<(String, Option<(i64, i64)>)> = page.chapters.iter().filter(|chapter| chapter.place.is_some()).map(|chapter| (chapter.name.clone(), chapter.days)).collect();
+    let made: Vec<(String, Option<(i64, i64)>)> = page
+        .chapters
+        .iter()
+        .filter(|chapter| chapter.place.is_some())
+        .map(|chapter| (chapter.name.clone(), chapter.days))
+        .collect();
     assert_eq!(taken.iter().map(|chapter| (chapter.name.clone(), chapter.days)).collect::<Vec<_>>(), made);
 
     let tokyo = page.chapters[0].key.clone();
@@ -88,10 +113,17 @@ fn a_library_proposes_its_places_once_its_positions_are_read_and_make_trip_makes
     catalog.take_from_chapter(&page.chapters[2].key, &[later]).unwrap();
     catalog.add_to_chapter(&tokyo, &[later]).unwrap();
     let widened = catalog.album_page(&key, &PageAsked::default()).unwrap();
-    assert_eq!(widened.chapters[0].days, Some((START / DAY, (START + 17 * DAY) / DAY)), "The Route shows the day it was added from");
+    assert_eq!(
+        widened.chapters[0].days,
+        Some((START / DAY, (START + 17 * DAY) / DAY)),
+        "The Route shows the day it was added from"
+    );
     assert_eq!(catalog.chapter(&tokyo).unwrap().unwrap().days, Some((START / DAY, START / DAY + 1)), "nothing is kept");
     catalog.take_from_chapter(&tokyo, &[later]).unwrap();
-    assert_eq!(catalog.album_page(&key, &PageAsked::default()).unwrap().chapters[0].days, Some((START / DAY, START / DAY + 1)));
+    assert_eq!(
+        catalog.album_page(&key, &PageAsked::default()).unwrap().chapters[0].days,
+        Some((START / DAY, START / DAY + 1))
+    );
 
     let again = catalog.make_trip("Tokyo & Kyoto", &proposal).unwrap();
     assert_eq!(catalog.albums().unwrap().into_iter().find(|(have, _)| *have == again).unwrap().1, "Tokyo & Kyoto 2");
@@ -109,10 +141,24 @@ fn a_chapter_is_given_the_photographs_of_its_place_and_days_and_a_loose_day_what
     catalog.set_album_kind(&album, AlbumKind::Trip).unwrap();
     catalog.take_places(&album).unwrap();
     let kyoto = catalog.chapters(&album).unwrap().remove(0);
-    let given = |chapter: Option<&str>, day: Option<i64>| -> Vec<i64> { catalog.candidates_for(&album, chapter, day).unwrap().photos.iter().map(|photo| photo.id).collect() };
-    assert_eq!(given(Some(&kyoto.key), None), [ids["K2.JPG"], ids["N1.JPG"]], "Kyoto first, then the frame of its day with no position; not what is in the chapter");
-    assert_eq!(given(None, Some(START / DAY + 7)), [ids["K2.JPG"], ids["N1.JPG"]], "a day in no chapter: what is outside the album");
-    assert_eq!(given(Some(&kyoto.key), Some(START / DAY)), [ids["T1.JPG"], ids["T2.JPG"]], "a day asked is that day's photographs, wherever they were taken");
+    let given = |chapter: Option<&str>, day: Option<i64>| -> Vec<i64> {
+        catalog.candidates_for(&album, chapter, day).unwrap().photos.iter().map(|photo| photo.id).collect()
+    };
+    assert_eq!(
+        given(Some(&kyoto.key), None),
+        [ids["K2.JPG"], ids["N1.JPG"]],
+        "Kyoto first, then the frame of its day with no position; not what is in the chapter"
+    );
+    assert_eq!(
+        given(None, Some(START / DAY + 7)),
+        [ids["K2.JPG"], ids["N1.JPG"]],
+        "a day in no chapter: what is outside the album"
+    );
+    assert_eq!(
+        given(Some(&kyoto.key), Some(START / DAY)),
+        [ids["T1.JPG"], ids["T2.JPG"]],
+        "a day asked is that day's photographs, wherever they were taken"
+    );
     assert!(catalog.candidates_for(&album, Some("no-such-chapter"), None).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }

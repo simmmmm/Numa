@@ -51,7 +51,11 @@ pub fn found_under(root: &Path) -> Vec<PathBuf> {
         folders.sort();
         folders
     };
-    let year = |dir: &Path| dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.len() == 4 && name.chars().all(|c| c.is_ascii_digit()));
+    let year = |dir: &Path| {
+        dir.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.len() == 4 && name.chars().all(|c| c.is_ascii_digit()))
+    };
     let mut found = Vec::new();
     for folder in folders(root) {
         if folder.join(numa_io::catalog::LIBRARY_DIR).is_dir() || !year(&folder) {
@@ -99,12 +103,22 @@ impl Home {
             })
             .map_err(|err| err.to_string())?;
         opened.recv().map_err(|err| err.to_string())??;
-        Ok(Self { tx, photos, sent, found: RwLock::default(), shelf: RwLock::default(), albums: RwLock::default(), turn: AtomicU64::new(0) })
+        Ok(Self {
+            tx,
+            photos,
+            sent,
+            found: RwLock::default(),
+            shelf: RwLock::default(),
+            albums: RwLock::default(),
+            turn: AtomicU64::new(0),
+        })
     }
 
     pub async fn ask<R: Send + 'static>(&self, work: impl FnOnce(&Catalog) -> R + Send + 'static) -> Result<R, Fail> {
         let (back, answer) = tokio::sync::oneshot::channel();
-        self.tx.send(Box::new(move |catalog| drop(back.send(work(catalog))))).map_err(|_| Fail::internal("the catalog stopped"))?;
+        self.tx
+            .send(Box::new(move |catalog| drop(back.send(work(catalog)))))
+            .map_err(|_| Fail::internal("the catalog stopped"))?;
         answer.await.map_err(|_| Fail::internal("the catalog could not answer"))
     }
 
@@ -116,6 +130,13 @@ impl Home {
 
     pub fn sent_folder(&self, account: &str) -> PathBuf {
         self.sent.join(account)
+    }
+
+    pub fn whose(&self, photo: i64) -> Option<String> {
+        let library = numa_io::catalog::library_of(photo);
+        let libraries = self.all_libraries();
+        let path = &libraries.iter().find(|one| one.id == library)?.path;
+        Some(path.strip_prefix(&self.sent).ok()?.components().next()?.as_os_str().to_string_lossy().into_owned())
     }
 
     pub fn set_found(&self, found: Vec<PathBuf>) {
@@ -158,7 +179,13 @@ impl Home {
         let libraries: Vec<i64> = self.all_libraries().iter().map(|library| library.id).collect();
         let filter = Filter { album: Some(key.to_string()), ..Filter::default() };
         let ids: Vec<i64> = self
-            .ask(move |catalog| libraries.iter().flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default()).map(|photo| photo.id).collect())
+            .ask(move |catalog| {
+                libraries
+                    .iter()
+                    .flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default())
+                    .map(|photo| photo.id)
+                    .collect()
+            })
             .await?;
         self.albums.write().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key.to_string(), ids.clone());
         Ok(ids)
@@ -182,12 +209,23 @@ impl Home {
 
     pub fn bursts(&self, libraries: impl IntoIterator<Item = i64>) -> HashMap<(i64, i64), usize> {
         let shelf = self.shelf.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let of = |library: i64| shelf.bursts.get(&library).into_iter().flatten().map(move |(burst, count)| ((library, *burst), *count));
+        let of = |library: i64| {
+            shelf.bursts.get(&library).into_iter().flatten().map(move |(burst, count)| ((library, *burst), *count))
+        };
         libraries.into_iter().flat_map(of).collect()
     }
 
     pub fn all_libraries(&self) -> Vec<Library> {
         self.shelf.read().unwrap_or_else(|poisoned| poisoned.into_inner()).libraries.clone()
+    }
+
+    pub fn card(&self, library: i64) -> numa_io::folder_card::Card {
+        let shelf = self.shelf.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut photos: Vec<Photo> =
+            shelf.files.get(&library).into_iter().flatten().filter_map(|id| shelf.photos.get(id)).cloned().collect();
+        drop(shelf);
+        photos.sort_by_key(|photo| (photo.taken.unwrap_or(photo.mtime), photo.id));
+        numa_io::folder_card::of(&photos, &Default::default())
     }
 
     pub fn count(&self, library: i64) -> usize {
@@ -207,8 +245,13 @@ impl Home {
 
     pub fn photos(&self, libraries: &[i64]) -> Vec<Photo> {
         let shelf = self.shelf.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut photos: Vec<Photo> =
-            libraries.iter().filter_map(|id| shelf.order.get(id)).flatten().filter_map(|id| shelf.photos.get(id)).cloned().collect();
+        let mut photos: Vec<Photo> = libraries
+            .iter()
+            .filter_map(|id| shelf.order.get(id))
+            .flatten()
+            .filter_map(|id| shelf.photos.get(id))
+            .cloned()
+            .collect();
         if libraries.len() > 1 {
             photos.sort_by(newest_first);
         }
@@ -251,7 +294,8 @@ impl Home {
     }
 
     pub fn shelve(&self, only: Option<i64>, catalog: &Catalog) -> Vec<i64> {
-        let libraries: Vec<Library> = catalog.libraries().unwrap_or_default().into_iter().filter(|library| self.ours(library)).collect();
+        let libraries: Vec<Library> =
+            catalog.libraries().unwrap_or_default().into_iter().filter(|library| self.ours(library)).collect();
         let mut read = Vec::new();
         for library in libraries.iter().filter(|library| only.is_none_or(|only| only == library.id)) {
             let filter = Filter { sort: Sort::Captured, reversed: true, ..Filter::default() };
@@ -269,11 +313,24 @@ impl Home {
                 old.iter().for_each(|id| drop(shelf.photos.remove(id)));
             }
 
-            let twins = numa_io::analysis::twins(photos.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)), numa_io::raw::is_raw);
+            let twins = numa_io::analysis::twins(
+                photos.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)),
+                numa_io::raw::is_raw,
+            );
 
-            let held = numa_io::video::holds(photos.iter().map(|photo| (photo.id, photo.path.as_path())), |path| numa_io::raw::is_supported(path));
+            let held = numa_io::video::holds(
+                photos.iter().map(|photo| (photo.id, photo.path.as_path())),
+                numa_io::raw::is_supported,
+            );
             let hidden: std::collections::HashSet<i64> = held.values().copied().collect();
-            shelf.order.insert(library, photos.iter().map(|photo| photo.id).filter(|id| !twins.contains_key(id) && !hidden.contains(id)).collect());
+            shelf.order.insert(
+                library,
+                photos
+                    .iter()
+                    .map(|photo| photo.id)
+                    .filter(|id| !twins.contains_key(id) && !hidden.contains(id))
+                    .collect(),
+            );
             shelf.twins.retain(|raw, _| library_of(*raw) != library);
             shelf.holds.retain(|still, _| library_of(*still) != library);
             for (twin, raw) in twins {
@@ -305,10 +362,13 @@ mod tests {
     fn libraries_are_found_as_the_desktop_has_them() {
         let root = std::env::temp_dir().join(format!("numa-home-found-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for dir in ["2026/Holiday/.numa", "2026/Weekend", "2025/Summer", "Phone", "2019/.numa", ".hidden", "2024/.trash"] {
+        for dir in
+            ["2026/Holiday/.numa", "2026/Weekend", "2025/Summer", "Phone", "2019/.numa", ".hidden", "2024/.trash"]
+        {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
-        let found: Vec<String> = found_under(&root).iter().map(|path| path.strip_prefix(&root).unwrap().display().to_string()).collect();
+        let found: Vec<String> =
+            found_under(&root).iter().map(|path| path.strip_prefix(&root).unwrap().display().to_string()).collect();
 
         assert_eq!(found, ["2019", "2025/Summer", "2026/Holiday", "2026/Weekend", "Phone"]);
         let _ = std::fs::remove_dir_all(&root);

@@ -41,6 +41,7 @@ pub(super) fn build_detail(
     let note = gtk::Label::new(None);
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     global_only(note.as_ref());
     detail.append(&note);
@@ -63,12 +64,10 @@ pub(super) fn build_detail(
          and on a frame without one they correctly do nothing. Zoom to 100 % on \
          a hard edge to judge them.",
     ));
-    sharpening.set_tooltip_text(Some(
-        "Below 100 % these work on detail smaller than a screen pixel. Zoom in to judge them.",
-    ));
-    noise.set_tooltip_text(Some(
-        "Below 100 % these work on detail smaller than a screen pixel. Zoom in to judge them.",
-    ));
+    sharpening
+        .set_tooltip_text(Some("Below 100 % these work on detail smaller than a screen pixel. Zoom in to judge them."));
+    noise
+        .set_tooltip_text(Some("Below 100 % these work on detail smaller than a screen pixel. Zoom in to judge them."));
     detail
 }
 

@@ -25,7 +25,8 @@ fn path_for(photo: &Path, pass: &str) -> Option<PathBuf> {
 
 fn key(photo: &Path, mtime: u64, pass: &str) -> String {
     let text = format!("{VERSION}\0{pass}\0{}\0{mtime}", photo.display());
-    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
+    let hash =
+        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
     format!("{hash:016x}.png")
 }
 
@@ -76,7 +77,7 @@ fn write_at(path: &Path, denoised: &Denoised) -> Result<(), String> {
     let part = path.with_extension(format!("{}-{n}.part", std::process::id()));
     let file = std::fs::File::create(&part).map_err(|err| err.to_string())?;
     encode(denoised, std::io::BufWriter::new(file))?;
-    std::fs::rename(&part, &path).map_err(|err| err.to_string())
+    std::fs::rename(&part, path).map_err(|err| err.to_string())
 }
 
 pub fn encode(denoised: &Denoised, writer: impl std::io::Write) -> Result<(), String> {
@@ -84,38 +85,6 @@ pub fn encode(denoised: &Denoised, writer: impl std::io::Write) -> Result<(), St
     denoised
         .write_with_encoder(PngEncoder::new_with_quality(writer, CompressionType::Default, FilterType::Adaptive))
         .map_err(|err| err.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn two_writers_at_once_leave_a_whole_frame() {
-        let folder = std::env::temp_dir().join(format!("numa-denoised-{}", std::process::id()));
-        let path = folder.join("frame.png");
-        let frames: Vec<Denoised> = (0..2u16).map(|v| Denoised::from_pixel(512, 512, image::Rgb([v * 30000; 3]))).collect();
-        std::thread::scope(|scope| {
-            for frame in &frames {
-                for _ in 0..4 {
-                    scope.spawn(|| write_at(&path, frame).unwrap());
-                }
-            }
-        });
-        let read = image::open(&path).unwrap().into_rgb16();
-        assert!(frames.iter().any(|frame| *frame == read), "a frame that is one of the two");
-        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "no .part left behind");
-        std::fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn the_key_follows_the_file() {
-        let photo = Path::new("/photos/DSCF0001.RAF");
-        assert_eq!(key(photo, 1_700_000_000, MODEL), key(photo, 1_700_000_000, MODEL));
-        assert_ne!(key(photo, 1_700_000_000, MODEL), key(photo, 1_700_000_001, MODEL), "saved again is a different photograph");
-        assert_ne!(key(photo, 1_700_000_000, MODEL), key(Path::new("/photos/DSCF0002.RAF"), 1_700_000_000, MODEL));
-        assert_ne!(key(photo, 1_700_000_000, MODEL), key(photo, 1_700_000_000, SHARPEN_MODEL), "each pass its own");
-    }
 }
 
 pub fn ensure(
@@ -163,4 +132,41 @@ pub fn ensure_sharpened(
     };
     write_at(&path, &sharpened)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_writers_at_once_leave_a_whole_frame() {
+        let folder = std::env::temp_dir().join(format!("numa-denoised-{}", std::process::id()));
+        let path = folder.join("frame.png");
+        let frames: Vec<Denoised> =
+            (0..2u16).map(|v| Denoised::from_pixel(512, 512, image::Rgb([v * 30000; 3]))).collect();
+        std::thread::scope(|scope| {
+            for frame in &frames {
+                for _ in 0..4 {
+                    scope.spawn(|| write_at(&path, frame).unwrap());
+                }
+            }
+        });
+        let read = image::open(&path).unwrap().into_rgb16();
+        assert!(frames.contains(&read), "a frame that is one of the two");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "no .part left behind");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_key_follows_the_file() {
+        let photo = Path::new("/photos/DSCF0001.RAF");
+        assert_eq!(key(photo, 1_700_000_000, MODEL), key(photo, 1_700_000_000, MODEL));
+        assert_ne!(
+            key(photo, 1_700_000_000, MODEL),
+            key(photo, 1_700_000_001, MODEL),
+            "saved again is a different photograph"
+        );
+        assert_ne!(key(photo, 1_700_000_000, MODEL), key(Path::new("/photos/DSCF0002.RAF"), 1_700_000_000, MODEL));
+        assert_ne!(key(photo, 1_700_000_000, MODEL), key(photo, 1_700_000_000, SHARPEN_MODEL), "each pass its own");
+    }
 }

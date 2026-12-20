@@ -65,12 +65,25 @@ fn gbm() -> Option<&'static Gbm> {
                 (!found.is_null()).then_some(found)
             };
             Some(Gbm {
-                create_device: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> *mut c_void>(symbol(c"gbm_create_device")?),
-                bo_create: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32) -> *mut c_void>(symbol(c"gbm_bo_create")?),
-                bo_get_fd: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> i32>(symbol(c"gbm_bo_get_fd")?),
-                bo_get_stride: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> u32>(symbol(c"gbm_bo_get_stride")?),
-                bo_get_modifier: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> u64>(symbol(c"gbm_bo_get_modifier")?),
-                bo_destroy: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void)>(symbol(c"gbm_bo_destroy")?),
+                create_device: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(i32) -> *mut c_void>(symbol(
+                    c"gbm_create_device",
+                )?),
+                bo_create: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32) -> *mut c_void,
+                >(symbol(c"gbm_bo_create")?),
+                bo_get_fd: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> i32>(symbol(
+                    c"gbm_bo_get_fd",
+                )?),
+                bo_get_stride: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> u32>(symbol(
+                    c"gbm_bo_get_stride",
+                )?),
+                bo_get_modifier: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void) -> u64>(symbol(
+                    c"gbm_bo_get_modifier",
+                )?),
+                bo_destroy: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void)>(symbol(
+                    c"gbm_bo_destroy",
+                )?),
             })
         }
     })
@@ -107,11 +120,17 @@ impl Drop for Buffer {
 }
 
 fn render_node(gpu: &Gpu) -> Option<std::fs::File> {
-    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).ok().and_then(|text| u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok());
+    let read = |path: std::path::PathBuf| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok())
+    };
     let nodes = std::fs::read_dir("/sys/class/drm").ok()?;
     let node = nodes.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).find(|name| {
         let device = std::path::Path::new("/sys/class/drm").join(name).join("device");
-        name.starts_with("renderD") && read(device.join("vendor")) == Some(gpu.pci.0) && read(device.join("device")) == Some(gpu.pci.1)
+        name.starts_with("renderD")
+            && read(device.join("vendor")) == Some(gpu.pci.0)
+            && read(device.join("device")) == Some(gpu.pci.1)
     })?;
     std::fs::OpenOptions::new().read(true).write(true).open(std::path::Path::new("/dev/dri").join(node)).ok()
 }
@@ -131,11 +150,17 @@ impl Pool {
 
     fn take(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<&Buffer, String> {
 
-        self.buffers.retain(|buffer| (buffer.width, buffer.height) == (width, height) || !buffer.free.load(Ordering::Acquire));
-        let free = self.buffers.iter().position(|buffer| (buffer.width, buffer.height) == (width, height) && buffer.free.load(Ordering::Acquire));
+        self.buffers
+            .retain(|buffer| (buffer.width, buffer.height) == (width, height) || !buffer.free.load(Ordering::Acquire));
+        let free = self
+            .buffers
+            .iter()
+            .position(|buffer| (buffer.width, buffer.height) == (width, height) && buffer.free.load(Ordering::Acquire));
         let at = match free {
             Some(at) => at,
-            None if self.buffers.iter().filter(|buffer| (buffer.width, buffer.height) == (width, height)).count() < BUFFERS => {
+            None if self.buffers.iter().filter(|buffer| (buffer.width, buffer.height) == (width, height)).count()
+                < BUFFERS =>
+            {
                 self.buffers.push(make(gpu, self.device, width, height)?);
                 self.buffers.len() - 1
             }
@@ -153,7 +178,13 @@ fn make(gpu: &Gpu, device: *mut c_void, width: u32, height: u32) -> Result<Buffe
     let gbm = gbm().ok_or("no libgbm")?;
 
     let (bo, fd, stride, modifier) = unsafe {
-        let bo = (gbm.bo_create)(device, width.next_multiple_of(PAD), height.next_multiple_of(PAD), FOURCC, GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR);
+        let bo = (gbm.bo_create)(
+            device,
+            width.next_multiple_of(PAD),
+            height.next_multiple_of(PAD),
+            FOURCC,
+            GBM_BO_USE_RENDERING | GBM_BO_USE_LINEAR,
+        );
         if bo.is_null() {
             return Err("libgbm made no buffer".into());
         }

@@ -1,5 +1,5 @@
-use numa::core::document::Document;
 use numa::core::curve::Curve;
+use numa::core::document::Document;
 use numa::core::mask::{Mask, Shape};
 use numa::render;
 use std::time::Instant;
@@ -71,7 +71,9 @@ fn main() {
     let n: usize = std::env::var("N").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     let edge: u32 = std::env::var("EDGE").ok().and_then(|v| v.parse().ok()).unwrap_or(1920);
     let looping: Option<f64> = std::env::var("LOOP").ok().and_then(|v| v.parse().ok());
-    let icc = std::env::var("ICC").ok().and_then(|path| render::display::Display::from_icc(&std::fs::read(path).ok()?).ok().flatten());
+    let icc = std::env::var("ICC")
+        .ok()
+        .and_then(|path| render::display::Display::from_icc(&std::fs::read(path).ok()?).ok().flatten());
     let paths: Vec<String> = std::env::args().skip(1).collect();
 
     if std::env::var_os("RECOLOUR").is_some() {
@@ -97,11 +99,19 @@ fn main() {
         let mut steps = 0;
 
         if std::env::var_os("CURVED").is_some() {
-            let drafts: Vec<_> = photos.iter().map(|(path, proxy, document, inputs, scale)| {
-                let working = render::to_working_space(document, proxy, inputs);
-                let draft = std::sync::Arc::new(working.downscaled(working.width.max(working.height) / 2).expect("halves"));
-                (render::with_masks_resolved(&curved(path), &working), *scale * draft.width as f32 / working.width as f32, draft)
-            }).collect();
+            let drafts: Vec<_> = photos
+                .iter()
+                .map(|(path, proxy, document, inputs, scale)| {
+                    let working = render::to_working_space(document, proxy, inputs);
+                    let draft =
+                        std::sync::Arc::new(working.downscaled(working.width.max(working.height) / 2).expect("halves"));
+                    (
+                        render::with_masks_resolved(&curved(path), &working),
+                        *scale * draft.width as f32 / working.width as f32,
+                        draft,
+                    )
+                })
+                .collect();
             while started.elapsed().as_secs_f64() < seconds {
                 for (curves, scale, draft) in &drafts {
                     std::hint::black_box(render::apply_stack_kept(&with_exposure(curves, steps + 1), draft, *scale));
@@ -150,16 +160,27 @@ fn main() {
                 ("curved-draft", kept(&render::with_masks_resolved(&curved(path), &working), &draft, draft_scale)),
             ];
 
-            let bits = |frame: &numa::core::image::LinearImage| hash(&frame.data.iter().flat_map(|value| value.to_bits().to_le_bytes()).collect::<Vec<u8>>());
+            let bits = |frame: &numa::core::image::LinearImage| {
+                hash(&frame.data.iter().flat_map(|value| value.to_bits().to_le_bytes()).collect::<Vec<u8>>())
+            };
             println!("HASH {name} working-floats {:016x} warm {:016x}", bits(&working), bits(&warm_working));
             for (label, frame) in &frames {
                 let histogram = render::histogram::of(frame);
-                println!("HASH {name} {label} {}x{} {:016x} histogram {:016x}", frame.width(), frame.height(), hash(frame.as_raw()), hash(format!("{histogram:?}").as_bytes()));
+                println!(
+                    "HASH {name} {label} {}x{} {:016x} histogram {:016x}",
+                    frame.width(),
+                    frame.height(),
+                    hash(frame.as_raw()),
+                    hash(format!("{histogram:?}").as_bytes())
+                );
                 if let Some(display) = &icc {
                     let mut shown = frame.clone();
                     display.apply(&mut shown);
                     println!("HASH {name} {label}-icc {:016x}", hash(shown.as_raw()));
-                    println!("HASH {name} {label}-bgra-icc {:016x}", hash(&render::display::to_bgra(frame, Some(display))));
+                    println!(
+                        "HASH {name} {label}-bgra-icc {:016x}",
+                        hash(&render::display::to_bgra(frame, Some(display)))
+                    );
                 }
             }
         }
@@ -180,11 +201,14 @@ fn main() {
         rows.push(("histogram", stage(n, |_| render::histogram::of(&rendered))));
         rows.push(("scope", stage(n, |_| render::scope::of(&rendered, render::scope::Kind::Histogram))));
         if let Some(display) = &icc {
-            rows.push(("display icc", stage(n, |_| {
-                let mut frame = rendered.clone();
-                display.apply(&mut frame);
-                frame
-            })));
+            rows.push((
+                "display icc",
+                stage(n, |_| {
+                    let mut frame = rendered.clone();
+                    display.apply(&mut frame);
+                    frame
+                }),
+            ));
             rows.push(("rgb clone", stage(n, |_| rendered.clone())));
 
             rows.push(("bgra icc", stage(n, |_| render::display::to_bgra(&rendered, Some(display)))));
@@ -205,7 +229,8 @@ fn main() {
 
         rows.push(("late sharp", stage(n, |i| kept(&with_vignette(&heavy, i), &working, *scale))));
 
-        let cells: Vec<String> = rows.iter().map(|(label, (ms, cores))| format!("{label} {ms:.1}/{cores:.1}")).collect();
+        let cells: Vec<String> =
+            rows.iter().map(|(label, (ms, cores))| format!("{label} {ms:.1}/{cores:.1}")).collect();
         println!("{name:14} {:>4}x{:<5} {}", working.width, working.height, cells.join(" | "));
     }
 }
@@ -218,15 +243,23 @@ fn recolour(paths: &[String]) {
         let camera = regions.region([w / 2 - 700, h / 2 - 450, 1400, 900]);
         for temperature in [None, Some(7200.0)] {
             let mut document = Document::new(path.clone());
-            document.white_balance = temperature.map(|temperature| numa::core::color::WhiteBalance { temperature, tint: 12.0 });
+            document.white_balance =
+                temperature.map(|temperature| numa::core::color::WhiteBalance { temperature, tint: 12.0 });
             let inputs = numa::io::inputs::render_inputs(&document);
             let settled = render::to_working_space(&document, &camera, &inputs).downscaled(700).expect("reduces");
             let moving = render::to_working_space(&document, camera.downscaled(700).expect("reduces"), &inputs);
-            let [a, b] = [settled, moving].map(|frame| render::apply_pixels(&document, &frame, 0.5, render::WHOLE_FRAME));
+            let [a, b] =
+                [settled, moving].map(|frame| render::apply_pixels(&document, &frame, 0.5, render::WHOLE_FRAME));
             let diffs: Vec<u8> = a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).collect();
             let over = |limit: u8| diffs.iter().filter(|d| **d > limit).count() as f64 / diffs.len() as f64 * 100.0;
             let mean = diffs.iter().map(|d| *d as f64).sum::<f64>() / diffs.len() as f64;
-            println!("RECOLOUR {name} {:>6} max {} mean {mean:.3} over 1: {:.2} % over 3: {:.3} %", temperature.map_or("shot".to_string(), |t| format!("{t}K")), diffs.iter().max().unwrap(), over(1), over(3));
+            println!(
+                "RECOLOUR {name} {:>6} max {} mean {mean:.3} over 1: {:.2} % over 3: {:.3} %",
+                temperature.map_or("shot".to_string(), |t| format!("{t}K")),
+                diffs.iter().max().unwrap(),
+                over(1),
+                over(3)
+            );
         }
 
         let (proxy, full) = numa::io::raw::proxy_from_mosaic(std::path::Path::new(path), 1920).expect("decodes");
@@ -240,7 +273,14 @@ fn recolour(paths: &[String]) {
             let histogram = render::histogram::of(&render::apply_stack(&document, &working, scale / by as f32));
             histogram.channels.map(|bins| bins.map(|count| count as f64 / histogram.total.max(1) as f64))
         });
-        let moved = |a: usize, b: usize| (0..3).map(|channel| (0..256).map(|bin| (shares[a][channel][bin] - shares[b][channel][bin]).abs()).sum::<f64>() / 2.0).fold(0.0, f64::max) * 100.0;
+        let moved = |a: usize, b: usize| {
+            (0..3)
+                .map(|channel| {
+                    (0..256).map(|bin| (shares[a][channel][bin] - shares[b][channel][bin]).abs()).sum::<f64>() / 2.0
+                })
+                .fold(0.0, f64::max)
+                * 100.0
+        };
         println!("HISTOGRAM {name} of the counts in another bin (worst channel): half against the proxy {:.2} %, a quarter against half {:.2} %", moved(1, 0), moved(2, 1));
     }
 }

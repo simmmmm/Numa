@@ -106,7 +106,9 @@ fn run(mode: &str, path: &Path) -> Result<(u32, u32), String> {
         "decode" => {
             let source = rawler::rawsource::RawSource::new(path).map_err(|e| e.to_string())?;
             let decoder = rawler::get_decoder(&source).map_err(|e| e.to_string())?;
-            let raw = decoder.raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false).map_err(|e| e.to_string())?;
+            let raw = decoder
+                .raw_image(&source, &rawler::decoders::RawDecodeParams::default(), false)
+                .map_err(|e| e.to_string())?;
             return Ok((raw.width as u32, raw.height as u32));
         }
         "cpu-full" | "metal-full" => numa_io::raw::decode_linear_best(path)?,
@@ -218,7 +220,7 @@ mod apple {
 
     impl Meter {
         pub fn new() -> Self {
-            let (mut subscription, mut channels): (Ref, Ref) = (std::ptr::null(), std::ptr::null());
+            let (subscription, channels): (Ref, Ref) = (std::ptr::null(), std::ptr::null());
             #[cfg(target_vendor = "apple")]
 
             unsafe {
@@ -226,7 +228,8 @@ mod apple {
                 let found = IOReportCopyChannelsInGroup(group, std::ptr::null(), 0, 0, 0);
                 if !found.is_null() {
                     let desired = CFDictionaryCreateMutableCopy(std::ptr::null(), CFDictionaryGetCount(found), found);
-                    subscription = IOReportCreateSubscription(std::ptr::null(), desired, &mut channels, 0, std::ptr::null());
+                    subscription =
+                        IOReportCreateSubscription(std::ptr::null(), desired, &mut channels, 0, std::ptr::null());
                 }
             }
             if subscription.is_null() {

@@ -43,7 +43,16 @@ pub(crate) fn apply(
     ring: [f32; 3],
     render: [u32; 4],
 ) {
-    let key = [spot.at[0].to_bits(), spot.at[1].to_bits(), spot.radius.to_bits(), width as u32, render[0], render[1], render[2], render[3]];
+    let key = [
+        spot.at[0].to_bits(),
+        spot.at[1].to_bits(),
+        spot.radius.to_bits(),
+        width as u32,
+        render[0],
+        render[1],
+        render[2],
+        render[3],
+    ];
     let known = fills().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).cloned();
     let fill = match known {
         Some(fill) => fill,
@@ -94,7 +103,12 @@ fn inpaint(spot: &Spot, data: &[f32], width: usize, height: usize, radius: f32, 
     let mut window = vec![0.0f32; 3 * SIDE * SIDE];
     for y in 0..SIDE {
         for x in 0..SIDE {
-            let sample = bilinear(data, width, (left + (x as f32 + 0.5) * scale - 0.5).max(0.0), (top + (y as f32 + 0.5) * scale - 0.5).max(0.0));
+            let sample = bilinear(
+                data,
+                width,
+                (left + (x as f32 + 0.5) * scale - 0.5).max(0.0),
+                (top + (y as f32 + 0.5) * scale - 0.5).max(0.0),
+            );
             window[(y * SIDE + x) * 3..][..3].copy_from_slice(&sample);
         }
     }
@@ -111,7 +125,8 @@ fn inpaint(spot: &Spot, data: &[f32], width: usize, height: usize, radius: f32, 
         for x in 0..SIDE {
             let at = y * SIDE + x;
             for channel in 0..3 {
-                image[channel * plane + at] = ColourSpace::Srgb.encode((window[at * 3 + channel] / norm).clamp(0.0, 1.0));
+                image[channel * plane + at] =
+                    ColourSpace::Srgb.encode((window[at * 3 + channel] / norm).clamp(0.0, 1.0));
             }
             mask[at] = ((x as f32 + 0.5 - middle[0]).hypot(y as f32 + 0.5 - middle[1]) <= hole) as u8 as f32;
         }
@@ -131,7 +146,8 @@ fn inpaint(spot: &Spot, data: &[f32], width: usize, height: usize, radius: f32, 
     }
     let ratio = (0..plane)
         .flat_map(|at| {
-            let rgb: [f32; 3] = std::array::from_fn(|channel| ColourSpace::Srgb.decode(output[channel * plane + at] / 255.0) * norm);
+            let rgb: [f32; 3] =
+                std::array::from_fn(|channel| ColourSpace::Srgb.decode(output[channel * plane + at] / 255.0) * norm);
             (0..3).map(move |channel| rgb[channel] / ring[channel].max(1e-6))
         })
         .collect();
@@ -164,7 +180,7 @@ mod tests {
             return;
         }
         let (width, height) = (400usize, 300usize);
-        let stripe = |x: usize| if (x / 10) % 2 == 0 { 0.5 } else { 0.1 };
+        let stripe = |x: usize| if (x / 10).is_multiple_of(2) { 0.5 } else { 0.1 };
         let mut data: Vec<f32> = (0..width * height)
             .flat_map(|at| {
                 let (x, y) = (at % width, at / width);

@@ -3,13 +3,34 @@ use numa::io::catalog::{Camera, Clock};
 use numa::io::clocks::{self, Offer};
 
 pub(super) fn install_clock_action(state: &App, window: &adw::ApplicationWindow) {
-    let action = gio::SimpleAction::new("clocks", None);
+    let action = gio::SimpleAction::new("places-clocks", None);
     action.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] window,
-        move |_, _| clocks_dialog(&state, &window)
+        #[strong]
+        state,
+        #[weak]
+        window,
+        move |_, _| {
+            let all = state.libraries.all.borrow().clone();
+            clocks_dialog(&state, &window, all);
+        }
     ));
     window.add_action(&action);
+}
+
+pub(super) fn of_album(state: &App, window: &adw::ApplicationWindow, album: &str) {
+    let photos = state
+        .catalog
+        .photos_everywhere(&numa::io::catalog::Filter { album: Some(album.to_string()), ..Default::default() })
+        .unwrap_or_default();
+    let libraries: Vec<Library> = state
+        .libraries
+        .all
+        .borrow()
+        .iter()
+        .filter(|library| photos.iter().any(|photo| photo.path.starts_with(&library.path)))
+        .cloned()
+        .collect();
+    clocks_dialog(state, window, libraries);
 }
 
 fn names(cameras: &[Camera]) -> HashMap<String, String> {
@@ -17,28 +38,30 @@ fn names(cameras: &[Camera]) -> HashMap<String, String> {
     keys.iter().map(|key| (key.clone(), clocks::camera_name(key, &keys))).collect()
 }
 
-fn change_clock(state: &App, toasts: &adw::ToastOverlay, change: (i64, &str, Option<Clock>), said: &str, after: Rc<dyn Fn()>) {
-    let (library_id, camera, clock) = change;
-    let before = state
-        .catalog
-        .cameras(library_id)
-        .ok()
-        .and_then(|cameras| cameras.into_iter().find(|known| known.key == camera))
-        .and_then(|known| known.clock);
-    if let Err(err) = state.catalog.set_clock(library_id, camera, clock) {
-        state.toast(&format!("Could not set the clock: {err}"));
-        return;
-    }
-    clocks_moved(state, library_id);
+fn change_clock(
+    state: &App,
+    toasts: &adw::ToastOverlay,
+    change: (i64, &str, Option<Clock>),
+    said: &str,
+    after: Rc<dyn Fn()>,
+) {
+
+    let (_, camera, clock) = change;
+    let before = match state.catalog.set_camera_clock(camera, clock) {
+        Ok(before) => before,
+        Err(err) => return state.toast(&format!("Could not set the clock: {err}")),
+    };
+    clocks_moved(state);
     after();
     let toast = adw::Toast::new(&glib::markup_escape_text(said));
     toast.set_button_label(Some("Undo"));
     let camera = camera.to_string();
     toast.connect_button_clicked(glib::clone!(
-        #[strong] state,
-        move |_| match state.catalog.set_clock(library_id, &camera, before) {
-            Ok(()) => {
-                clocks_moved(&state, library_id);
+        #[strong]
+        state,
+        move |_| match state.catalog.set_camera_clock(&camera, before) {
+            Ok(_) => {
+                clocks_moved(&state);
                 after();
             }
             Err(err) => state.toast(&format!("Could not set the clock back: {err}")),
@@ -47,9 +70,11 @@ fn change_clock(state: &App, toasts: &adw::ToastOverlay, change: (i64, &str, Opt
     toasts.add_toast(toast);
 }
 
-fn clocks_moved(state: &App, library_id: i64) {
-    if let Err(err) = regroup_bursts(&state.catalog, library_id) {
-        log::warn!("could not group the bursts again after a clock moved: {err}");
+pub(super) fn clocks_moved(state: &App) {
+    for library in state.libraries.all.borrow().iter() {
+        if let Err(err) = regroup_bursts(&state.catalog, library.id) {
+            log::warn!("could not group the bursts again after a clock moved: {err}");
+        }
     }
     reload_grid(state);
     offer_clocks(state);
@@ -89,7 +114,10 @@ fn offer_banner(state: &App, library: &Library, offer: &Offer) -> gtk::Box {
             "Two cameras saw the same moment",
             format!("The {}'s clock {} of the {}.", name(&offer.camera), clocks::runs(offer.seconds), name(reference)),
         ),
-        None => ("A camera photographed Numa's clock", format!("The {}'s clock {}.", name(&offer.camera), clocks::runs(offer.seconds))),
+        None => (
+            "A camera photographed Numa's clock",
+            format!("The {}'s clock {}.", name(&offer.camera), clocks::runs(offer.seconds)),
+        ),
     };
     let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
     words.set_hexpand(true);
@@ -101,6 +129,7 @@ fn offer_banner(state: &App, library: &Library, offer: &Offer) -> gtk::Box {
     line.add_css_class("dim-label");
     line.set_xalign(0.0);
     line.set_wrap(true);
+    line.add_css_class("body");
     words.append(&heading);
     words.append(&line);
     banner.append(&words);
@@ -111,15 +140,18 @@ fn offer_banner(state: &App, library: &Library, offer: &Offer) -> gtk::Box {
     let (library_id, camera, seconds) = (library.id, offer.camera.clone(), offer.seconds);
     let said = format!("Lined up the {}'s clock", name(&offer.camera));
     line_up.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] camera,
+        #[strong]
+        state,
+        #[strong]
+        camera,
         move |_| {
             let change = (library_id, camera.as_str(), Some(Clock { seconds, applied: true }));
             change_clock(&state, &state.toasts, change, &said, Rc::new(|| ()));
         }
     ));
     not_now.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Err(err) = state.catalog.decline_clock(library_id, &camera, seconds) {
                 log::warn!("could not remember Not Now: {err}");
@@ -167,15 +199,15 @@ fn offer_frame(state: &App, id: i64) -> adw::Clamp {
     wide
 }
 
-fn clocks_dialog(state: &App, window: &adw::ApplicationWindow) {
-    let Some(library) = state.libraries.current.borrow().clone() else {
-        state.toast("No library selected");
+fn clocks_dialog(state: &App, window: &adw::ApplicationWindow, libraries: Vec<Library>) {
+    let here: Vec<Library> = libraries
+        .into_iter()
+        .filter(|library| !state.catalog.is_offline(library.id) && !home_sync::is_home(state, library.id))
+        .collect();
+    let Some(first) = here.first().cloned() else {
+        state.toast("No folder of these photos is connected");
         return;
     };
-    if state.catalog.is_offline(library.id) {
-        state.toast(&format!("{} is not connected — its clocks wait until it is back", library.label()));
-        return;
-    }
     let dialog = adw::Dialog::new();
     dialog.set_title("Camera Clocks");
     dialog.set_content_width(480);
@@ -183,30 +215,51 @@ fn clocks_dialog(state: &App, window: &adw::ApplicationWindow) {
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&holder));
     let bar = adw::ToolbarView::new();
-    bar.add_top_bar(&adw::HeaderBar::new());
+    let head = adw::HeaderBar::new();
+    if here.len() > 1 {
+        let names: Vec<String> = here.iter().map(|library| library.label()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let choice = gtk::DropDown::from_strings(&names);
+        choice.connect_selected_notify(glib::clone!(
+            #[strong]
+            state,
+            #[weak]
+            holder,
+            #[weak]
+            toasts,
+            move |choice| {
+                if let Some(library) = here.get(choice.selected() as usize) {
+                    fill_clocks(&state, library, &holder, &toasts);
+                }
+            }
+        ));
+        head.set_title_widget(Some(&choice));
+    }
+    bar.add_top_bar(&head);
     bar.set_content(Some(&toasts));
     dialog.set_child(Some(&bar));
-    fill_clocks(state, &library, &holder, &toasts);
+    fill_clocks(state, &first, &holder, &toasts);
     dialog.present(Some(window));
 }
 
 fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::ToastOverlay) {
     let cameras = state.catalog.cameras(library.id).unwrap_or_default();
     if cameras.is_empty() {
-        let empty = adw::StatusPage::new();
-        empty.set_icon_name(Some("camera-photo-symbolic"));
-        empty.set_title("No Cameras Yet");
-        empty.set_description(Some("Numa reads which camera took each photograph when it scans the library."));
+        let empty = super::kit::empty_page(numa::io::pages::Page::NoCameras, |_| {});
         holder.set_child(Some(&empty));
         return;
     }
     let names = names(&cameras);
 
     let refill: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong] state,
-        #[strong] library,
-        #[weak] holder,
-        #[weak] toasts,
+        #[strong]
+        state,
+        #[strong]
+        library,
+        #[weak]
+        holder,
+        #[weak]
+        toasts,
         move || {
             let (state, library) = (state.clone(), library.clone());
             glib::idle_add_local_once(move || fill_clocks(&state, &library, &holder, &toasts));
@@ -216,7 +269,8 @@ fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::
     let group = adw::PreferencesGroup::new();
     group.set_title("Cameras");
 
-    let reference = cameras.iter().find(|camera| camera.clock.is_none_or(|clock| !clock.applied)).map(|camera| camera.key.clone());
+    let reference =
+        cameras.iter().find(|camera| camera.clock.is_none_or(|clock| !clock.applied)).map(|camera| camera.key.clone());
 
     let mut found: HashMap<String, i64> = HashMap::new();
     for offer in clocks::offers(&state.catalog, library.id).unwrap_or_default() {
@@ -225,14 +279,22 @@ fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::
     for camera in &cameras {
         let row = adw::ActionRow::new();
         row.set_title(&names[&camera.key]);
-        let photos = format!("{} {}", places::grouped(camera.photos), if camera.photos == 1 { "photo" } else { "photos" });
+        let photos =
+            format!("{} {}", places::grouped(camera.photos), if camera.photos == 1 { "photo" } else { "photos" });
         let clock = match camera.clock {
             Some(clock) => clocks::off(clock.seconds),
             None if found.contains_key(&camera.key) => format!("{}, not lined up yet", clocks::off(found[&camera.key])),
-            None if cameras.len() > 1 && reference.as_ref() == Some(&camera.key) => "its clock is the reference".to_string(),
+            None if cameras.len() > 1 && reference.as_ref() == Some(&camera.key) => {
+                "its clock is the reference".to_string()
+            }
             None => "on time".to_string(),
         };
         row.set_subtitle(&format!("{photos} · {clock}"));
+
+        if let (None, Some(&seconds)) = (camera.clock, found.get(&camera.key)) {
+            let offer = (camera.key.clone(), names[&camera.key].clone(), seconds);
+            offer_buttons(state, (library, offer), &row, toasts, refill.clone());
+        }
         if let Some(clock) = camera.clock {
             let switch = gtk::Switch::new();
             switch.set_valign(gtk::Align::Center);
@@ -240,17 +302,27 @@ fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::
             switch.set_tooltip_text(Some("Apply the Offset"));
             let (key, name) = (camera.key.clone(), names[&camera.key].clone());
             switch.connect_active_notify(glib::clone!(
-                #[strong] state,
-                #[strong] refill,
-                #[strong] library,
-                #[weak] toasts,
+                #[strong]
+                state,
+                #[strong]
+                refill,
+                #[strong]
+                library,
+                #[weak]
+                toasts,
                 move |switch| {
                     let applied = switch.is_active();
                     let said = match applied {
                         true => format!("Lined up the {name}'s clock"),
                         false => format!("The {name} is back on its own clock"),
                     };
-                    change_clock(&state, &toasts, (library.id, &key, Some(Clock { applied, ..clock })), &said, refill.clone());
+                    change_clock(
+                        &state,
+                        &toasts,
+                        (library.id, &key, Some(Clock { applied, ..clock })),
+                        &said,
+                        refill.clone(),
+                    );
                 }
             ));
             row.add_suffix(&switch);
@@ -267,12 +339,16 @@ fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::
     let photo = gtk::Button::with_label("Clock Photo…");
     let by_hand = gtk::Button::with_label("Set by Hand…");
     by_hand.add_css_class("flat");
-    photo.connect_clicked(|button| clock_photo(button));
+    photo.connect_clicked(clock_photo);
     by_hand.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] library,
-        #[strong] refill,
-        #[weak] toasts,
+        #[strong]
+        state,
+        #[strong]
+        library,
+        #[strong]
+        refill,
+        #[weak]
+        toasts,
         move |button| set_by_hand(&state, (&library, &cameras, &names), button, &toasts, refill.clone())
     ));
     buttons.append(&photo);
@@ -283,6 +359,48 @@ fn fill_clocks(state: &App, library: &Library, holder: &adw::Bin, toasts: &adw::
     page.add(&group);
     page.add(&more);
     holder.set_child(Some(&page));
+}
+
+fn offer_buttons(
+    state: &App,
+    (library, (key, name, seconds)): (&Library, (String, String, i64)),
+    row: &adw::ActionRow,
+    toasts: &adw::ToastOverlay,
+    refill: Rc<dyn Fn()>,
+) {
+    let line_up = gtk::Button::with_label("Line Up");
+    let not_now = gtk::Button::with_label("Not Now");
+    not_now.add_css_class("flat");
+    let library_id = library.id;
+    line_up.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        #[strong]
+        refill,
+        #[strong]
+        key,
+        #[weak]
+        toasts,
+        move |_| {
+            let change = (library_id, key.as_str(), Some(Clock { seconds, applied: true }));
+            change_clock(&state, &toasts, change, &format!("Lined up the {name}'s clock"), refill.clone());
+        }
+    ));
+    not_now.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| {
+            if let Err(err) = clocks::decline(&state.catalog, &key, seconds) {
+                log::warn!("could not remember Not Now: {err}");
+            }
+            offer_clocks(&state);
+            refill();
+        }
+    ));
+    for button in [&line_up, &not_now] {
+        button.set_valign(gtk::Align::Center);
+        row.add_suffix(button);
+    }
 }
 
 fn set_by_hand(
@@ -303,20 +421,28 @@ fn set_by_hand(
     let direction = adw::ComboRow::new();
     direction.set_title("Its Clock Runs");
     direction.set_model(Some(&gtk::StringList::new(&["Ahead", "Behind"])));
-    let minutes = adw::SpinRow::with_range(0.0, 1440.0, 1.0);
+    let hours = adw::SpinRow::with_range(0.0, 48.0, 1.0);
+    hours.set_title("Hours");
+    let minutes = adw::SpinRow::with_range(0.0, 59.0, 1.0);
     minutes.set_title("Minutes");
     let seconds = adw::SpinRow::with_range(0.0, 59.0, 1.0);
     seconds.set_title("Seconds");
 
     let clocks: Vec<Option<Clock>> = cameras.iter().map(|camera| camera.clock).collect();
     let show = glib::clone!(
-        #[weak] direction,
-        #[weak] minutes,
-        #[weak] seconds,
+        #[weak]
+        direction,
+        #[weak]
+        hours,
+        #[weak]
+        minutes,
+        #[weak]
+        seconds,
         move |index: u32| {
             let off = clocks.get(index as usize).copied().flatten().map_or(0, |clock| clock.seconds);
             direction.set_selected(u32::from(off >= 0));
-            minutes.set_value((off.abs() / 60) as f64);
+            hours.set_value((off.abs() / 3600) as f64);
+            minutes.set_value((off.abs() / 60 % 60) as f64);
             seconds.set_value((off.abs() % 60) as f64);
         }
     );
@@ -329,24 +455,35 @@ fn set_by_hand(
     let list = gtk::ListBox::new();
     list.add_css_class("boxed-list");
     list.set_selection_mode(gtk::SelectionMode::None);
-    for row in [camera_row.upcast_ref::<gtk::Widget>(), direction.upcast_ref(), minutes.upcast_ref(), seconds.upcast_ref()] {
+    for row in
+        [camera_row.upcast_ref::<gtk::Widget>(), direction.upcast_ref(), hours.upcast_ref(), minutes.upcast_ref(), seconds.upcast_ref()]
+    {
         list.append(row);
     }
     alert.set_extra_child(Some(&list));
     alert.add_responses(&[("cancel", "Cancel"), ("set", "Set")]);
-    let keys: Vec<(String, String)> = cameras.iter().map(|camera| (camera.key.clone(), names[&camera.key].clone())).collect();
+    let keys: Vec<(String, String)> =
+        cameras.iter().map(|camera| (camera.key.clone(), names[&camera.key].clone())).collect();
     let library_id = library.id;
     alert.connect_response(
         Some("set"),
         glib::clone!(
-            #[strong] state,
-            #[weak] toasts,
+            #[strong]
+            state,
+            #[weak]
+            toasts,
             move |_, _| {
                 let Some((key, name)) = keys.get(camera_row.selected() as usize) else { return };
-                let off = minutes.value() as i64 * 60 + seconds.value() as i64;
+                let off = hours.value() as i64 * 3600 + minutes.value() as i64 * 60 + seconds.value() as i64;
                 let off = if direction.selected() == 0 { -off } else { off };
                 let clock = (off != 0).then_some(Clock { seconds: off, applied: true });
-                change_clock(&state, &toasts, (library_id, key, clock), &format!("Set the {name}'s clock"), refill.clone());
+                change_clock(
+                    &state,
+                    &toasts,
+                    (library_id, key, clock),
+                    &format!("Set the {name}'s clock"),
+                    refill.clone(),
+                );
             }
         ),
     );
@@ -372,6 +509,7 @@ fn clock_photo(parent: &gtk::Button) {
         "Photograph this screen with each camera, the code filling most of the frame. When Numa analyses those photographs it reads the time in the code and offers to line each camera up.",
     ));
     hint.set_wrap(true);
+    hint.add_css_class("body");
     hint.set_justify(gtk::Justification::Center);
     hint.add_css_class("dim-label");
     column.append(&time);

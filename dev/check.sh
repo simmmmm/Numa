@@ -22,8 +22,15 @@ else
     echo "cargo-nextest is not installed: cargo test, and no test times" >&2
     CAP=10G dev/capped.sh cargo test --workspace --release
 fi
+cargo fmt --check -p numa $(ls crates | sed 's/^/-p /')
+(cd fuzz && cargo fmt --check)
 python3 dev/shape.py
+CAP=10G dev/capped.sh cargo clippy --workspace --all-targets --release -- -D warnings
 python3 dev/style.py
+if grep -rn 'StatusPage::new\|StatusPage::builder' src --include=*.rs | grep -v '^src/ui/window/kit\.rs:'; then
+    echo "A status page made by hand: use kit::empty_page with a numa_io::pages::Page" >&2
+    exit 1
+fi
 python3 dev/style_web.py
 python3 dev/parity.py
 python3 dev/tokens.py --check
@@ -55,6 +62,8 @@ if [ "$(find data/map -type f ! -name NOTICE.txt ! -name SHA256SUMS | wc -l)" !=
     echo "data/map has a file SHA256SUMS does not list" >&2
     exit 1
 fi
+(cd data/fonts && sha256sum --quiet --strict -c SHA256SUMS) || { echo "data/fonts changed: update its NOTICE.txt and SHA256SUMS" >&2; exit 1; }
+[ "$(find data/fonts -type f ! -name NOTICE.txt ! -name SHA256SUMS | wc -l)" = "$(wc -l < data/fonts/SHA256SUMS)" ] || { echo "data/fonts has a file SHA256SUMS does not list" >&2; exit 1; }
 maplibre=$(grep -o 'maplibre-gl-js/blob/v[0-9.]*/' data/map/maplibre-gl.mjs | head -1 | grep -o '[0-9][0-9.]*[0-9]')
 grep -qF "MapLibre GL JS $maplibre " data/map/NOTICE.txt && grep -qF "/map/$maplibre/" crates/numa-server/src/pages.rs && grep -qF "/map/$maplibre/" crates/numa-server/src/web/mapstyle.js \
     || { echo "MapLibre GL JS $maplibre: data/map/NOTICE.txt, pages.rs and mapstyle.js must each name it" >&2; exit 1; }

@@ -72,7 +72,8 @@ fn show(page: &Page) {
     }
     let later = adw::PreferencesGroup::new();
     later.set_title("Later");
-    let again_row = recheck_row(&page.state);
+    let again = numa::io::pages::row(numa::io::pages::Setting::CheckCopiesAgain);
+    let again_row = recheck_row(&page.state, again.title, again.text.unwrap_or_default());
     again_row.set_title("Check These Copies Again");
     later.add(&again_row);
     content.add(&later);
@@ -95,7 +96,7 @@ fn holding(state: &App, older: &[(PathBuf, PathBuf, u64)]) -> String {
         }
     }
     match names.len() {
-        0 => "a library".to_string(),
+        0 => "a folder".to_string(),
         1..=3 => names.join(" and "),
         more => format!("{} and {} more", names[..2].join(", "), more - 2),
     }
@@ -103,7 +104,8 @@ fn holding(state: &App, older: &[(PathBuf, PathBuf, u64)]) -> String {
 
 fn verdict(state: &App, done: &Done) -> (bool, &'static str, Vec<String>) {
     let (report, safe) = (&done.report, done.safe());
-    let unreadable: Vec<&Problem> = report.problems.iter().filter(|p| matches!(p.fault, Fault::Unreadable(_))).collect();
+    let unreadable: Vec<&Problem> =
+        report.problems.iter().filter(|p| matches!(p.fault, Fault::Unreadable(_))).collect();
     let copies_wrong = report.problems.len() - unreadable.len();
     let older_wrong = done.checked.as_ref().map_or(0, |checked| checked.problems.len());
     let raws = report.landed.iter().filter(|landed| raw::is_raw(&landed.to)).count();
@@ -128,10 +130,16 @@ fn verdict(state: &App, done: &Done) -> (bool, &'static str, Vec<String>) {
         match unreadable.as_slice() {
             [] => {}
             [one] => lines.push(format!("{} could not be read \u{2014} reshoot while you can.", name_of(&one.to))),
-            many => lines.push(format!("{} could not be read \u{2014} reshoot while you can.", count(many.len(), "frame", "frames"))),
+            many => lines.push(format!(
+                "{} could not be read \u{2014} reshoot while you can.",
+                count(many.len(), "frame", "frames")
+            )),
         }
         if copies_wrong > 0 {
-            lines.push(format!("{} did not come out the same as the card. The card still has them.", count(copies_wrong, "copy", "copies")));
+            lines.push(format!(
+                "{} did not come out the same as the card. The card still has them.",
+                count(copies_wrong, "copy", "copies")
+            ));
         }
         if older_wrong > 0 {
             let one = older_wrong == 1;
@@ -192,19 +200,31 @@ fn checked_list(page: &Page, done: &Done) -> adw::PreferencesGroup {
     };
     for root in &roots {
         let here = report.landed.iter().filter(|landed| landed.to.parent() == Some(root.as_path())).count();
-        list.add(&status_row("Library", &format!("{} \u{b7} {} {verb}", root.display(), places::grouped(here as i64)), report.check && !wrong_in(true)));
+        list.add(&status_row(
+            "Folder",
+            &format!("{} \u{b7} {} {verb}", root.display(), places::grouped(here as i64)),
+            report.check && !wrong_in(true),
+        ));
     }
     if let Some(second) = &run.second {
         let there = report.landed.iter().filter(|landed| landed.second.is_some()).count();
         let all = there == report.landed.len() && !wrong_in(false);
-        list.add(&status_row("Second Copy", &format!("{} \u{b7} {} {verb}", place_label(second), places::grouped(there as i64)), report.check && all));
+        list.add(&status_row(
+            "Second Copy",
+            &format!("{} \u{b7} {} {verb}", place_label(second), places::grouped(there as i64)),
+            report.check && all,
+        ));
     }
     let raws = report.landed.iter().filter(|landed| raw::is_raw(&landed.to)).count();
     let unreadable = report.problems.iter().filter(|p| matches!(p.fault, Fault::Unreadable(_))).count();
     let card_said = match unreadable {
         0 if report.decoded == raws => format!("{} \u{b7} every raw decoded \u{b7} 0 problems", run.card_name),
         0 => format!("{} \u{b7} {} of {} raws decoded", run.card_name, report.decoded, raws),
-        problems => format!("{} \u{b7} {}", run.card_name, count(problems, "frame could not be read", "frames could not be read")),
+        problems => format!(
+            "{} \u{b7} {}",
+            run.card_name,
+            count(problems, "frame could not be read", "frames could not be read")
+        ),
     };
     list.add(&status_row("The Card", &card_said, unreadable == 0 && report.decoded == raws));
     if !done.older.is_empty() {
@@ -213,18 +233,22 @@ fn checked_list(page: &Page, done: &Done) -> adw::PreferencesGroup {
     if let Some(first) = done.receipts.first().cloned() {
         let row = adw::ActionRow::new();
         row.set_title("Receipt");
-        row.set_subtitle("Kept in the library, with every file's checksum");
+        row.set_subtitle("Kept in the folder, with every file's checksum");
         let show = gtk::Button::with_label("Show");
         show.set_valign(gtk::Align::Center);
         show.set_tooltip_text(Some("Show the receipt in the file manager. xxh128sum -c checks it."));
         let dialog = page.dialog.clone();
         show.connect_clicked(move |_| {
             let window = dialog.root().and_downcast::<gtk::Window>();
-            gtk::FileLauncher::new(Some(&gio::File::for_path(&first))).open_containing_folder(window.as_ref(), None::<&gio::Cancellable>, |result| {
-                if let Err(err) = result {
-                    log::warn!("could not show the receipt: {err}");
-                }
-            });
+            gtk::FileLauncher::new(Some(&gio::File::for_path(&first))).open_containing_folder(
+                window.as_ref(),
+                None::<&gio::Cancellable>,
+                |result| {
+                    if let Err(err) = result {
+                        log::warn!("could not show the receipt: {err}");
+                    }
+                },
+            );
         });
         row.add_suffix(&show);
         list.add(&row);
@@ -244,7 +268,11 @@ fn older_row(page: &Page, done: &Done) -> adw::ActionRow {
                 said.push_str(&format!(" \u{b7} {} not", places::grouped(checked.problems.len() as i64)));
             }
             set_row_subtitle(&row, &said);
-            let mark = gtk::Image::from_icon_name(if checked.safe() { "object-select-symbolic" } else { "dialog-warning-symbolic" });
+            let mark = gtk::Image::from_icon_name(if checked.safe() {
+                "object-select-symbolic"
+            } else {
+                "dialog-warning-symbolic"
+            });
             if !checked.safe() {
                 mark.add_css_class("dim-label");
             }
@@ -262,8 +290,10 @@ fn older_row(page: &Page, done: &Done) -> adw::ActionRow {
             button.set_valign(gtk::Align::Center);
             button.set_tooltip_text(Some("Read each one off the card and its copies, and compare"));
             button.connect_clicked(glib::clone!(
-                #[strong] page,
-                #[weak] row,
+                #[strong]
+                page,
+                #[weak]
+                row,
                 move |button| check_them(&page, &row, button)
             ));
             row.add_suffix(&button);
@@ -275,21 +305,31 @@ fn older_row(page: &Page, done: &Done) -> adw::ActionRow {
 fn check_them(page: &Page, row: &adw::ActionRow, button: &gtk::Button) {
     button.set_sensitive(false);
     let done = page.done.borrow();
-    let pairs: Vec<(PathBuf, PathBuf)> = done.older.iter().map(|(card, file, _)| (card.clone(), file.clone())).collect();
+    let pairs: Vec<(PathBuf, PathBuf)> =
+        done.older.iter().map(|(card, file, _)| (card.clone(), file.clone())).collect();
     let (second, card_name) = (done.run.second.clone(), done.run.card_name.clone());
     drop(done);
-    let libraries: Vec<PathBuf> = page.state.libraries.all.borrow().iter().map(|library| library.path.clone()).collect();
+    let libraries: Vec<PathBuf> =
+        page.state.libraries.all.borrow().iter().map(|library| library.path.clone()).collect();
     let total = pairs.len();
     let counted = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     page.dialog.connect_closed(glib::clone!(
-        #[strong] stop,
+        #[strong]
+        stop,
         move |_| stop.store(true, Ordering::Relaxed)
     ));
     let row_ref = glib::SendWeakRef::from(row.downgrade());
     let when = glib::DateTime::now_local().ok();
-    let stamp = when.as_ref().and_then(|now| now.format("%Y-%m-%d-%H%M").ok()).map_or_else(|| "check".into(), |text| text.to_string());
-    let said = when.as_ref().and_then(|now| now.format("%-d %b %Y %H:%M").ok()).map(|text| text.to_string()).unwrap_or_default();
+    let stamp = when
+        .as_ref()
+        .and_then(|now| now.format("%Y-%m-%d-%H%M").ok())
+        .map_or_else(|| "check".into(), |text| text.to_string());
+    let said = when
+        .as_ref()
+        .and_then(|now| now.format("%-d %b %Y %H:%M").ok())
+        .map(|text| text.to_string())
+        .unwrap_or_default();
     let page = page.clone();
     glib::spawn_future_local(async move {
         let found = gio::spawn_blocking(move || {
@@ -298,7 +338,10 @@ fn check_them(page: &Page, row: &adw::ActionRow, button: &gtk::Button) {
                 let row = row_ref.clone();
                 glib::MainContext::default().invoke(move || {
                     if let Some(row) = row.upgrade() {
-                        set_row_subtitle(&row, &format!("Checking {} of {}", places::grouped(n as i64), places::grouped(total as i64)));
+                        set_row_subtitle(
+                            &row,
+                            &format!("Checking {} of {}", places::grouped(n as i64), places::grouped(total as i64)),
+                        );
                     }
                 });
             };
@@ -312,11 +355,17 @@ fn check_them(page: &Page, row: &adw::ActionRow, button: &gtk::Button) {
                     .cloned()
                     .unwrap_or_else(|| file.parent().unwrap_or(file).to_path_buf())
             };
-            let files: Vec<receipt::Entry> =
-                older.checked.iter().map(|(hash, file, there)| (*hash, root_of(file), file.clone(), there.clone())).collect();
+            let files: Vec<receipt::Entry> = older
+                .checked
+                .iter()
+                .map(|(hash, file, there)| (*hash, root_of(file), file.clone(), there.clone()))
+                .collect();
             let header = vec![
                 format!("Numa check of older frames \u{b7} {said}"),
-                format!("From {card_name} \u{b7} {} frames already in a library, each the same as the card", files.len()),
+                format!(
+                    "From {card_name} \u{b7} {} frames already in a folder, each the same as the card",
+                    files.len()
+                ),
             ];
             let receipts = match files.is_empty() || older.stopped {
                 true => Vec::new(),
@@ -351,7 +400,8 @@ fn done_buttons(page: &Page, done: &Done) -> gtk::Box {
     let finish = gtk::Button::with_label("Done");
     finish.add_css_class("pill");
     finish.connect_clicked(glib::clone!(
-        #[weak] dialog,
+        #[weak]
+        dialog,
         move |_| {
             dialog.close();
         }
@@ -363,8 +413,10 @@ fn done_buttons(page: &Page, done: &Done) -> gtk::Box {
         let retry = primary_button("Try Again");
         retry.add_css_class("pill");
         retry.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] dialog,
+            #[strong]
+            state,
+            #[weak]
+            dialog,
             move |_| {
                 if !run.card_root.is_dir() {
                     state.toast("Put the card back in to try again");
@@ -382,8 +434,10 @@ fn done_buttons(page: &Page, done: &Done) -> gtk::Box {
         let eject = primary_button("Eject Card");
         eject.add_css_class("pill");
         eject.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] dialog,
+            #[strong]
+            state,
+            #[weak]
+            dialog,
             move |_| {
                 dialog.close();
                 eject_card(&state, mount.clone());
@@ -400,7 +454,11 @@ fn headline(safe: bool, title: &str, lines: &[String]) -> adw::PreferencesGroup 
     let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
     column.set_margin_top(24);
     column.set_margin_bottom(12);
-    let mark = gtk::Image::from_icon_name(if safe || title.starts_with("Copied") { "object-select-symbolic" } else { "dialog-warning-symbolic" });
+    let mark = gtk::Image::from_icon_name(if safe || title.starts_with("Copied") {
+        "object-select-symbolic"
+    } else {
+        "dialog-warning-symbolic"
+    });
     mark.set_halign(gtk::Align::Center);
     mark.set_valign(gtk::Align::Center);
     match safe {
@@ -421,6 +479,7 @@ fn headline(safe: bool, title: &str, lines: &[String]) -> adw::PreferencesGroup 
     said.add_css_class("dim-label");
     said.set_justify(gtk::Justification::Center);
     said.set_wrap(true);
+    said.add_css_class("body");
     column.append(&said);
     let group = adw::PreferencesGroup::new();
     group.add(&column);
@@ -449,7 +508,7 @@ fn problems_group(problems: &[&Problem]) -> adw::PreferencesGroup {
         row.set_title(&glib::markup_escape_text(&name_of(&problem.to)));
         let said = match &problem.fault {
             Fault::Unreadable(_) => "Could not be read \u{2014} reshoot while you can".to_string(),
-            Fault::Differs => "The library's copy is not the same as the card".to_string(),
+            Fault::Differs => "The folder's copy is not the same as the card".to_string(),
             Fault::NotCopied(err) => format!("Could not be copied into the library: {err}"),
             Fault::SecondDiffers => "The second copy is not the same as the card".to_string(),
             Fault::SecondNotCopied(err) => format!("Could not be copied to the second place: {err}"),
@@ -471,7 +530,8 @@ fn libraries_of(state: &App, items: &[Item]) -> Vec<Place> {
     let mut places = Vec::new();
     for item in items {
         let Target::Exactly(to) = &item.to else { continue };
-        let library = state.libraries.all.borrow().iter().find(|library| Some(library.path.as_path()) == to.parent()).cloned();
+        let library =
+            state.libraries.all.borrow().iter().find(|library| Some(library.path.as_path()) == to.parent()).cloned();
         let place = library.map(Place::Library).unwrap_or_else(|| Place::New(to.parent().unwrap_or(to).to_path_buf()));
         if !places.contains(&place) {
             places.push(place);
@@ -493,7 +553,9 @@ fn eject_card(state: &App, mount: gio::Mount) {
         let name = mount.name();
         let result = match mount.can_eject() {
             true => mount.eject_with_operation_future(gio::MountUnmountFlags::NONE, None::<&gio::MountOperation>).await,
-            false => mount.unmount_with_operation_future(gio::MountUnmountFlags::NONE, None::<&gio::MountOperation>).await,
+            false => {
+                mount.unmount_with_operation_future(gio::MountUnmountFlags::NONE, None::<&gio::MountOperation>).await
+            }
         };
         match result {
             Ok(()) => state.toast(&format!("{name} can be taken out")),

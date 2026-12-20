@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use axum::http::StatusCode;
@@ -45,6 +45,8 @@ pub struct Sight {
     photos: HashMap<i64, Level>,
 
     pub household: bool,
+
+    pub blurred: HashSet<i64>,
 }
 
 impl Sight {
@@ -72,14 +74,25 @@ pub fn own_sent_home(server: &Server, name: &str, libraries: &[Library]) -> Sigh
     resolve(false, &server.home.sent_folder(name), &server.home.photos, libraries, &Grants::default(), &[])
 }
 
-pub fn resolve(admin: bool, own: &Path, archive: &Path, libraries: &[Library], grants: &Grants, albums: &[(Level, Vec<i64>)]) -> Sight {
+pub fn resolve(
+    admin: bool,
+    own: &Path,
+    archive: &Path,
+    libraries: &[Library],
+    grants: &Grants,
+    albums: &[(Level, Vec<i64>)],
+) -> Sight {
     let level = |library: &Library| match () {
         _ if library.path == own => Level::Edit,
         _ if !library.path.starts_with(archive) => Level::None,
         _ if admin => Level::Edit,
         _ => grants.libraries.get(&library.id).copied().unwrap_or(grants.access),
     };
-    let libraries: HashMap<i64, Level> = libraries.iter().map(|library| (library.id, level(library))).filter(|(_, level)| *level > Level::None).collect();
+    let libraries: HashMap<i64, Level> = libraries
+        .iter()
+        .map(|library| (library.id, level(library)))
+        .filter(|(_, level)| *level > Level::None)
+        .collect();
     let mut photos: HashMap<i64, Level> = HashMap::new();
     for (level, ids) in albums {
         for id in ids {
@@ -87,7 +100,7 @@ pub fn resolve(admin: bool, own: &Path, archive: &Path, libraries: &[Library], g
             *at = (*at).max(*level);
         }
     }
-    Sight { libraries, photos, household: admin || grants.access == Level::Edit }
+    Sight { libraries, photos, household: admin || grants.access == Level::Edit, blurred: HashSet::new() }
 }
 
 pub async fn sight(server: &Server, account: &Account) -> Result<Sight, Fail> {
@@ -96,30 +109,77 @@ pub async fn sight(server: &Server, account: &Account) -> Result<Sight, Fail> {
         false => server.store.grants(&account.name).map_err(Fail::internal)?,
     };
     let mut albums = Vec::new();
+    let mut keys = Vec::new();
     for (key, level) in grants.albums.iter().filter(|(_, level)| **level > Level::None) {
         let ids = server.home.album(key).await?;
         albums.push((*level, server.home.with_twins(&ids)));
+        keys.push(key.clone());
     }
     let libraries = server.home.all_libraries();
+    let mut blurred: HashSet<i64> = HashSet::new();
 
-    for (_, ids) in &mut albums {
-        ids.retain(|id| libraries.iter().any(|library| library.id == library_of(*id) && library.path.starts_with(&server.home.photos)));
+    for ((_, ids), key) in albums.iter_mut().zip(&keys) {
+        let (shown, linked) = (server.store.album_shown(key), server.store.album_linked(key));
+        ids.retain(|id| {
+            let kept = shown.contains(id)
+                || libraries
+                    .iter()
+                    .any(|library| library.id == library_of(*id) && library.path.starts_with(&server.home.photos));
+            if !kept && linked.contains(id) {
+                blurred.insert(*id);
+            }
+            kept
+        });
     }
 
     for shared in server.store.shared_albums(&account.name).map_err(Fail::internal)? {
-        let ids = server.home.album(&shared.key).await?;
-        let ids = server.home.with_twins(&ids);
-        let owner = match shared.owner.as_deref().and_then(|name| server.store.account(name)) {
-            Some((name, _, admin)) => {
-                let theirs = if admin { Grants::default() } else { server.store.grants(&name).map_err(Fail::internal)? };
-                Some(resolve(admin, &server.home.sent_folder(&name), &server.home.photos, &libraries, &theirs, &[]))
+        let (ids, mut reach) = shared_reach(server, &shared, &libraries).await?;
+
+        let (shown, linked) = (server.store.album_shown(&shared.key), server.store.album_linked(&shared.key));
+        for id in &ids {
+            if shown.contains(id) {
+                reach.push(*id);
+            } else if linked.contains(id) && !reach.contains(id) {
+                blurred.insert(*id);
             }
-            None => None,
-        };
-        let adders: Vec<Sight> = shared.adders().into_iter().filter_map(|name| server.store.account(name)).map(|(name, _, _)| own_sent_home(server, &name, &libraries)).collect();
-        albums.push((Level::View, crate::shared::reachable(&ids, owner.as_ref(), &adders, &server.store.album_held(&shared.key))));
+        }
+        albums.push((Level::View, reach));
     }
-    Ok(resolve(account.admin, &server.home.sent_folder(&account.name), &server.home.photos, &libraries, &grants, &albums))
+    let mut sight = resolve(
+        account.admin,
+        &server.home.sent_folder(&account.name),
+        &server.home.photos,
+        &libraries,
+        &grants,
+        &albums,
+    );
+    blurred.retain(|id| sight.level(*id) == Level::None);
+    sight.blurred = blurred;
+    Ok(sight)
+}
+
+pub async fn shared_reach(
+    server: &Server,
+    shared: &crate::shared::Shared,
+    libraries: &[Library],
+) -> Result<(Vec<i64>, Vec<i64>), Fail> {
+    let ids = server.home.album(&shared.key).await?;
+    let ids = server.home.with_twins(&ids);
+    let owner = match shared.owner.as_deref().and_then(|name| server.store.account(name)) {
+        Some((name, _, admin)) => {
+            let theirs = if admin { Grants::default() } else { server.store.grants(&name).map_err(Fail::internal)? };
+            Some(resolve(admin, &server.home.sent_folder(&name), &server.home.photos, libraries, &theirs, &[]))
+        }
+        None => None,
+    };
+    let adders: Vec<Sight> = shared
+        .adders()
+        .into_iter()
+        .filter_map(|name| server.store.account(name))
+        .map(|(name, _, _)| own_sent_home(server, &name, libraries))
+        .collect();
+    let reach = crate::shared::reachable(&ids, owner.as_ref(), &adders, &server.store.album_held(&shared.key));
+    Ok((ids, reach))
 }
 
 #[cfg(test)]
@@ -137,8 +197,14 @@ mod tests {
 
     #[test]
     fn grants_resolve() {
-        let shelf = [library(1, "/photos/2026/Holiday"), library(2, "/photos/Family"), library(3, "/sent/Sam"), library(4, "/sent/Alex")];
-        let grants = Grants { access: Level::None, libraries: HashMap::from([(1, Level::View)]), albums: HashMap::new() };
+        let shelf = [
+            library(1, "/photos/2026/Holiday"),
+            library(2, "/photos/Family"),
+            library(3, "/sent/Sam"),
+            library(4, "/sent/Alex"),
+        ];
+        let grants =
+            Grants { access: Level::None, libraries: HashMap::from([(1, Level::View)]), albums: HashMap::new() };
         let album = [(Level::View, vec![photo(2, 7)])];
         let sight = resolve(false, Path::new("/sent/Sam"), Path::new("/photos"), &shelf, &grants, &album);
         assert_eq!(sight.library(1), Level::View);
@@ -160,7 +226,8 @@ mod tests {
     #[test]
     fn a_viewer_gets_404() {
         let shelf = [library(1, "/photos/Holiday"), library(2, "/photos/Work")];
-        let grants = Grants { access: Level::None, libraries: HashMap::from([(1, Level::View)]), albums: HashMap::new() };
+        let grants =
+            Grants { access: Level::None, libraries: HashMap::from([(1, Level::View)]), albums: HashMap::new() };
         let sight = resolve(false, Path::new("/sent/Sam"), Path::new("/photos"), &shelf, &grants, &[]);
         assert!(sight.check(photo(1, 3), Level::View).is_ok());
         let status = |result: Result<(), Fail>| result.err().map(|fail| fail.0);

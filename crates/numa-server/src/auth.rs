@@ -17,7 +17,10 @@ pub const COOKIE: &str = "numa_session";
 
 pub fn hash(password: &str) -> Result<String, String> {
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default().hash_password(password.as_bytes(), &salt).map(|hash| hash.to_string()).map_err(|err| err.to_string())
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|err| err.to_string())
 }
 
 pub fn verify(password: &str, hash: Option<&str>) -> bool {
@@ -62,7 +65,11 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 pub fn presented(headers: &HeaderMap) -> Option<String> {
-    if let Some(bearer) = headers.get("authorization").and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer ")) {
+    if let Some(bearer) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    {
         return Some(bearer.trim().to_string());
     }
     headers
@@ -89,7 +96,10 @@ impl FromRequestParts<Arc<Server>> for Signed {
         };
         if account.must_change && !parts.uri.path().starts_with("/api/v1/me") {
 
-            return Err(Fail(StatusCode::FORBIDDEN, "Choose a new password on Numa Home's page in a browser first.".into()));
+            return Err(Fail(
+                StatusCode::FORBIDDEN,
+                "Choose a new password on Numa Home's page in a browser first.".into(),
+            ));
         }
         if fresh {
 
@@ -125,7 +135,11 @@ impl Seen {
     }
 
     pub fn live(&self, digest: &str) -> bool {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(digest).is_some_and(|(_, _, at)| at.elapsed() < SEEN_FOR)
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(digest)
+            .is_some_and(|(_, _, at)| at.elapsed() < SEEN_FOR)
     }
 }
 
@@ -164,7 +178,13 @@ impl Limit {
     }
 
     fn longest(map: &HashMap<String, (u32, i64)>, keys: &[String], now: i64) -> i64 {
-        keys.iter().filter_map(|key| map.get(key).map(|entry| (key, entry))).filter(|(_, (_, last))| now - last < FORGET).map(|(key, (failures, last))| last + wait(key, *failures) - now).max().unwrap_or(0).max(0)
+        keys.iter()
+            .filter_map(|key| map.get(key).map(|entry| (key, entry)))
+            .filter(|(_, (_, last))| now - last < FORGET)
+            .map(|(key, (failures, last))| last + wait(key, *failures) - now)
+            .max()
+            .unwrap_or(0)
+            .max(0)
     }
 
     pub fn reserve(&self, keys: &[String], now: i64) -> i64 {
@@ -218,8 +238,15 @@ pub fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 
 pub fn local(address: IpAddr) -> bool {
     match address.to_canonical() {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || (v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64),
-        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64)
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
     }
 }
 
@@ -239,7 +266,16 @@ pub fn unnamed_forwarder(peer: SocketAddr, headers: &HeaderMap) -> Option<IpAddr
     unnamed_among(peer.ip().to_canonical(), headers, proxies())
 }
 
-const PROXIED: [&str; 8] = ["x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-proto", "x-forwarded-host", "x-forwarded-port", "via", "cf-connecting-ip"];
+const PROXIED: [&str; 8] = [
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "via",
+    "cf-connecting-ip",
+];
 
 fn proxied(headers: &HeaderMap) -> bool {
     PROXIED.iter().any(|name| headers.contains_key(*name))
@@ -259,11 +295,17 @@ fn in_house_among(peer: IpAddr, headers: &HeaderMap, proxies: &[(IpAddr, u8)]) -
 
 pub fn setup_code() -> String {
     let (token, _) = token();
-    token[..12].as_bytes().chunks(4).map(|part| String::from_utf8_lossy(part).into_owned()).collect::<Vec<_>>().join("-")
+    token.as_bytes()[..12]
+        .chunks(4)
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 pub fn same_code(given: &str, code: &str) -> bool {
-    let plain = |text: &str| text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect::<String>();
+    let plain = |text: &str| {
+        text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect::<String>()
+    };
     !code.is_empty() && same_bytes(plain(given).as_bytes(), plain(code).as_bytes())
 }
 
@@ -285,7 +327,8 @@ fn parse_proxies(text: &str) -> Vec<(IpAddr, u8)> {
         .filter(|part| !part.is_empty())
         .filter_map(|part| {
             let (address, bits) = part.split_once('/').unwrap_or((part, ""));
-            let address: IpAddr = address.parse().map_err(|_| log::warn!("NUMA_HOME_PROXY: {part} is not an address")).ok()?;
+            let address: IpAddr =
+                address.parse().map_err(|_| log::warn!("NUMA_HOME_PROXY: {part} is not an address")).ok()?;
             let most = if address.is_ipv4() { 32 } else { 128 };
             Some((address, bits.parse().unwrap_or(most).min(most)))
         })
@@ -309,7 +352,18 @@ const UNKNOWN: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
 
 fn client_among(peer: IpAddr, headers: &HeaderMap, proxies: &[(IpAddr, u8)]) -> (IpAddr, bool) {
     let trusted = |address: IpAddr| proxies.iter().any(|proxy| within(address, *proxy));
-    let values = |name: &str| headers.get_all(name).iter().flat_map(|value| String::from_utf8_lossy(value.as_bytes()).split(',').map(|part| part.trim().to_string()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let values = |name: &str| {
+        headers
+            .get_all(name)
+            .iter()
+            .flat_map(|value| {
+                String::from_utf8_lossy(value.as_bytes())
+                    .split(',')
+                    .map(|part| part.trim().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
     if !trusted(peer) {
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if headers.contains_key("x-forwarded-for") && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -320,7 +374,12 @@ fn client_among(peer: IpAddr, headers: &HeaderMap, proxies: &[(IpAddr, u8)]) -> 
 
     let hops: Vec<Option<IpAddr>> = values("x-forwarded-for")
         .into_iter()
-        .map(|hop| hop.parse::<IpAddr>().ok().or_else(|| hop.parse::<SocketAddr>().ok().map(|socket| socket.ip())).map(|hop| hop.to_canonical()))
+        .map(|hop| {
+            hop.parse::<IpAddr>()
+                .ok()
+                .or_else(|| hop.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
+                .map(|hop| hop.to_canonical())
+        })
         .collect();
     let address = match hops.iter().rev().find(|hop| !hop.is_some_and(trusted)) {
         Some(Some(hop)) => *hop,
@@ -356,7 +415,10 @@ mod tests {
         let mut headers = HeaderMap::new();
         assert_eq!(unnamed_among("172.18.0.2".parse().unwrap(), &headers, &proxies), None, "no forwarding, no proxy");
         headers.insert("x-forwarded-for", "93.184.216.34".parse().unwrap());
-        assert_eq!(unnamed_among("172.18.0.2".parse().unwrap(), &headers, &proxies), Some("172.18.0.2".parse().unwrap()));
+        assert_eq!(
+            unnamed_among("172.18.0.2".parse().unwrap(), &headers, &proxies),
+            Some("172.18.0.2".parse().unwrap())
+        );
         assert_eq!(unnamed_among("172.18.0.1".parse().unwrap(), &headers, &proxies), None, "named");
     }
 
@@ -372,10 +434,22 @@ mod tests {
         assert!(in_house_among(ip("192.168.1.9"), &HeaderMap::new(), &[]), "the house, directly");
         assert!(in_house_among(ip("100.64.0.7"), &HeaderMap::new(), &[]), "its tunnel");
         assert!(!in_house_among(ip("203.0.113.7"), &HeaderMap::new(), &[]), "a stranger, directly");
-        assert!(!in_house_among(ip("172.17.0.1"), &forwarded("203.0.113.7"), &[]), "a stranger through a proxy not named");
-        assert!(!in_house_among(ip("172.17.0.1"), &forwarded("192.168.1.9"), &[]), "a proxy not named is not believed either way");
-        assert!(!in_house_among(ip("172.18.0.1"), &forwarded("203.0.113.7"), &proxies), "a stranger through a named proxy");
-        assert!(in_house_among(ip("172.18.0.1"), &forwarded("192.168.1.9"), &proxies), "the house through a named proxy");
+        assert!(
+            !in_house_among(ip("172.17.0.1"), &forwarded("203.0.113.7"), &[]),
+            "a stranger through a proxy not named"
+        );
+        assert!(
+            !in_house_among(ip("172.17.0.1"), &forwarded("192.168.1.9"), &[]),
+            "a proxy not named is not believed either way"
+        );
+        assert!(
+            !in_house_among(ip("172.18.0.1"), &forwarded("203.0.113.7"), &proxies),
+            "a stranger through a named proxy"
+        );
+        assert!(
+            in_house_among(ip("172.18.0.1"), &forwarded("192.168.1.9"), &proxies),
+            "the house through a named proxy"
+        );
     }
 
     #[test]
@@ -388,12 +462,19 @@ mod tests {
             headers
         };
         let peer = ip("127.0.0.1");
-        assert_eq!(client_among(peer, &said(b"\xff, 203.0.113.7"), &proxies).0, ip("203.0.113.7"), "the hop the proxy appended is read");
+        assert_eq!(
+            client_among(peer, &said(b"\xff, 203.0.113.7"), &proxies).0,
+            ip("203.0.113.7"),
+            "the hop the proxy appended is read"
+        );
         assert!(!in_house_among(peer, &said(b"\xff, 203.0.113.7"), &proxies));
         assert!(!in_house_among(peer, &said(b"192.168.1.5, \xff"), &proxies), "an unreadable last hop is nobody's");
         assert!(!in_house_among(peer, &said(b"192.168.1.5, unix:"), &proxies));
         assert!(!in_house_among(peer, &said(b""), &proxies), "an empty line");
-        assert!(!in_house_among(peer, &said(b"192.168.1.5, 203.0.113.7"), &proxies), "a house address the client made up");
+        assert!(
+            !in_house_among(peer, &said(b"192.168.1.5, 203.0.113.7"), &proxies),
+            "a house address the client made up"
+        );
         assert!(in_house_among(peer, &said(b"\xff, 192.168.1.5"), &proxies), "the house through the proxy still is");
         assert!(in_house_among(peer, &HeaderMap::new(), &proxies), "no forwarding at all: the proxy's own host");
     }
@@ -410,7 +491,11 @@ mod tests {
         for name in PROXIED.iter().filter(|name| **name != "x-forwarded-for") {
             assert!(!in_house_among(ip("127.0.0.1"), &with(name, "203.0.113.7"), &proxies), "named, {name} alone");
             assert!(!in_house_among(ip("127.0.0.1"), &with(name, "https"), &[]), "unnamed, {name} alone");
-            assert_eq!(unnamed_among(ip("127.0.0.1"), &with(name, "https"), &[]), Some(ip("127.0.0.1")), "found: {name}");
+            assert_eq!(
+                unnamed_among(ip("127.0.0.1"), &with(name, "https"), &[]),
+                Some(ip("127.0.0.1")),
+                "found: {name}"
+            );
         }
         assert!(in_house_among(ip("172.18.0.1"), &HeaderMap::new(), &proxies), "the gateway's LAN traffic");
         assert!(in_house_among(ip("127.0.0.1"), &HeaderMap::new(), &[]), "this host");
@@ -445,7 +530,10 @@ mod tests {
 
     #[test]
     fn wrong_passwords_slow_down() {
-        assert_eq!((0..=11).map(|n| wait("name:x", n)).collect::<Vec<_>>(), [0, 0, 0, 0, 0, 30, 60, 120, 240, 480, 900, 900]);
+        assert_eq!(
+            (0..=11).map(|n| wait("name:x", n)).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 0, 30, 60, 120, 240, 480, 900, 900]
+        );
         let limit = Limit::default();
         let here: IpAddr = "203.0.113.7".parse().unwrap();
         let anna = limit_keys(" Anna", here, false);
@@ -484,14 +572,21 @@ mod tests {
 
     #[test]
     fn outside_the_lock_is_harder_and_apart() {
-        assert_eq!((0..=11).map(|n| wait("out-name:x", n)).collect::<Vec<_>>(), [0, 0, 0, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
+        assert_eq!(
+            (0..=11).map(|n| wait("out-name:x", n)).collect::<Vec<_>>(),
+            [0, 0, 0, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]
+        );
         let here: IpAddr = "203.0.113.7".parse().unwrap();
         let (outer, inner) = (limit_keys("Sam", here, true), limit_keys("Sam", here, false));
         assert_eq!(outer, ["out-name:sam".to_string(), "out-address:203.0.113.7".to_string()]);
         let limit = Limit::default();
         assert_eq!((0..3).map(|_| limit.reserve(&outer, 100)).collect::<Vec<_>>(), [0; 3]);
         assert_eq!(limit.reserve(&outer, 100), 60, "the fourth waits a minute");
-        assert_eq!(limit.left(&limit_keys("SAM", "198.51.100.9".parse().unwrap(), true), 100), 60, "the name waits from any address");
+        assert_eq!(
+            limit.left(&limit_keys("SAM", "198.51.100.9".parse().unwrap(), true), 100),
+            60,
+            "the name waits from any address"
+        );
         assert_eq!(limit.left(&inner, 100), 0, "inside is not locked by outside");
         assert_eq!(limit.reserve(&outer, 160), 0, "the lock ends");
         assert_eq!(limit.reserve(&outer, 160), 120, "and the next is longer");
@@ -507,7 +602,17 @@ mod tests {
 
     #[test]
     fn local_addresses_and_the_setup_code() {
-        for near in ["127.0.0.1", "192.168.1.20", "10.0.0.5", "172.18.0.1", "100.101.102.103", "::1", "fd12::5", "fe80::1", "::ffff:192.168.1.2"] {
+        for near in [
+            "127.0.0.1",
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.18.0.1",
+            "100.101.102.103",
+            "::1",
+            "fd12::5",
+            "fe80::1",
+            "::ffff:192.168.1.2",
+        ] {
             assert!(local(near.parse().unwrap()), "{near}");
         }
         for far in ["203.0.113.7", "8.8.8.8", "100.128.0.1", "2001:db8::1"] {
@@ -527,10 +632,22 @@ mod tests {
         let proxies = parse_proxies("172.18.0.0/16, 192.168.1.2, nonsense");
         assert_eq!(proxies.len(), 2);
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        assert_eq!(client_among(ip("172.18.0.1"), &headers, &proxies), (ip("203.0.113.7"), true), "the last hop that is not a proxy");
-        assert_eq!(client_among(ip("192.168.1.9"), &headers, &proxies), (ip("192.168.1.9"), false), "not a proxy: the socket");
+        assert_eq!(
+            client_among(ip("172.18.0.1"), &headers, &proxies),
+            (ip("203.0.113.7"), true),
+            "the last hop that is not a proxy"
+        );
+        assert_eq!(
+            client_among(ip("192.168.1.9"), &headers, &proxies),
+            (ip("192.168.1.9"), false),
+            "not a proxy: the socket"
+        );
         assert_eq!(client_among(ip("192.168.1.2"), &HeaderMap::new(), &proxies), (ip("192.168.1.2"), false));
-        assert_eq!(client_among(ip("::ffff:192.168.1.2"), &headers, &proxies).0, ip("203.0.113.7"), "an IPv4 peer seen as IPv6");
+        assert_eq!(
+            client_among(ip("::ffff:192.168.1.2"), &headers, &proxies).0,
+            ip("203.0.113.7"),
+            "an IPv4 peer seen as IPv6"
+        );
         assert!(within(ip("10.1.2.3"), (ip("0.0.0.0"), 0)) && !within(ip("10.1.2.3"), (ip("10.1.2.4"), 32)));
         assert!(within(ip("fd00::1"), (ip("fd00::"), 8)) && !within(ip("fe00::1"), (ip("fd00::"), 8)));
     }

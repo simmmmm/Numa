@@ -60,7 +60,10 @@ impl Points {
 
     fn asked_again(points: &Mutex<Points>, frame: &Arc<LinearImage>, key: &str) -> bool {
         let mut points = Self::lock(points);
-        let again = points.last.as_ref().is_some_and(|(was, said)| std::ptr::eq(was.as_ptr(), Arc::as_ptr(frame)) && said == key);
+        let again = points
+            .last
+            .as_ref()
+            .is_some_and(|(was, said)| std::ptr::eq(was.as_ptr(), Arc::as_ptr(frame)) && said == key);
         points.last = Some((Arc::downgrade(frame), key.to_string()));
         again
     }
@@ -82,7 +85,10 @@ impl Points {
         let data = Arc::new(data.to_vec());
         let mut points = Self::lock(points);
 
-        points.kept.retain(|point| point.frame.strong_count() > 0 && !(std::ptr::eq(point.frame.as_ptr(), Arc::as_ptr(frame)) && point.key == key));
+        points.kept.retain(|point| {
+            point.frame.strong_count() > 0
+                && !(std::ptr::eq(point.frame.as_ptr(), Arc::as_ptr(frame)) && point.key == key)
+        });
         if points.kept.len() >= room {
             points.kept.remove(0);
         }
@@ -111,10 +117,19 @@ pub(super) fn finished(
             (data, size)
         }
         None => {
-            let (mut data, size, white_point) = early_stage(document, &basic, source, &early, detail_scale, region, whole, &mut passes);
+            let (mut data, size, white_point) =
+                early_stage(document, &basic, source, &early, detail_scale, region, whole, &mut passes);
             run_operations(document, &mut data, size, tone);
             passes.mark("operations");
-            to_the_grade(document, &mut data, size, region, (white_point, source.display_referred), detail_scale, &mut passes);
+            to_the_grade(
+                document,
+                &mut data,
+                size,
+                region,
+                (white_point, source.display_referred),
+                detail_scale,
+                &mut passes,
+            );
             if let Some((key, masks)) = late.filter(|_| again) {
                 Points::keep(&LATE, 2, source, key, masks, &data, size, white_point);
             }
@@ -155,7 +170,8 @@ fn early_stage(
 }
 
 fn early_key(document: &Document, basic: &Basic, detail_scale: f32, region: [f32; 4], whole: bool) -> String {
-    let geometry = whole.then(|| (document.rotation(), document.crop(), document.mirrored(), document.perspective(), basic.optics));
+    let geometry = whole
+        .then(|| (document.rotation(), document.crop(), document.mirrored(), document.perspective(), basic.optics));
     format!(
         "{:?}",
         (
@@ -177,11 +193,14 @@ fn late_key(document: &Document, early: &str) -> (String, Vec<Weak<numa_core::ma
     let mut before = document.clone();
     before.lut = None;
     before.tone_mapping = Default::default();
-    before.operations.retain(|operation| !matches!(operation, Operation::Grading(_) | Operation::Curve(_) | Operation::ChannelCurve { .. }));
+    before.operations.retain(|operation| {
+        !matches!(operation, Operation::Grading(_) | Operation::Curve(_) | Operation::ChannelCurve { .. })
+    });
     for operation in &mut before.operations {
         if let Operation::Basic(basic) = operation {
             let effects = &mut basic.effects;
-            (effects.vignette, effects.vignette_midpoint, effects.vignette_roundness, effects.vignette_feather) = (0.0, 0.0, 0.0, 0.0);
+            (effects.vignette, effects.vignette_midpoint, effects.vignette_roundness, effects.vignette_feather) =
+                (0.0, 0.0, 0.0, 0.0);
             (effects.grain, effects.grain_size, effects.grain_roughness) = (0.0, 0.0, 0.0);
         }
     }
@@ -261,7 +280,13 @@ mod tests {
             same(document, &one);
             same(document, &two);
         }
-        let kept = |points: &Mutex<Points>| Points::lock(points).kept.iter().filter(|point| std::ptr::eq(point.frame.as_ptr(), Arc::as_ptr(&one))).count();
+        let kept = |points: &Mutex<Points>| {
+            Points::lock(points)
+                .kept
+                .iter()
+                .filter(|point| std::ptr::eq(point.frame.as_ptr(), Arc::as_ptr(&one)))
+                .count()
+        };
         assert!(kept(&EARLY) > 0 && kept(&LATE) > 0, "both points were kept, so both were read");
         assert_ne!(same(&documents[0], &one).as_raw(), same(&documents[0], &two).as_raw(), "two frames, two pictures");
 
@@ -274,7 +299,11 @@ mod tests {
         let painted = |value: f32| {
             let mut mask = Mask::new(Shape::Painted);
             mask.basic.tone.exposure = 1.0;
-            mask.map = numa_core::mask::Pixels::of(&numa_core::mask::Alpha::new(8, 8, (0..64).map(|i| (i % 8) as f32 / 7.0 * value).collect()));
+            mask.map = numa_core::mask::Pixels::of(&numa_core::mask::Alpha::new(
+                8,
+                8,
+                (0..64).map(|i| (i % 8) as f32 / 7.0 * value).collect(),
+            ));
             let mut document = edited(0.3, -15.0);
             document.set_masks(vec![mask]);
             document

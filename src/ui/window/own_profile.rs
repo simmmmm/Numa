@@ -9,15 +9,17 @@ thread_local! {
     static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(super) fn row(state: &App, dialog: &adw::PreferencesDialog) -> adw::ActionRow {
+pub(super) fn row(state: &App, dialog: &adw::ToastOverlay) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title("Profile for Your Camera");
     row.set_subtitle("Made from your own neutral photographs");
     let button = gtk::Button::with_label("Make…");
     button.set_valign(gtk::Align::Center);
     button.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
         move |button| choose(&state, &dialog, button)
     ));
     row.add_suffix(&button);
@@ -29,12 +31,17 @@ fn raw_paths(state: &App) -> Vec<PathBuf> {
     state.catalog.photos_everywhere(&filter).unwrap_or_default().into_iter().map(|photo| photo.path).collect()
 }
 
-fn choose(state: &App, dialog: &adw::PreferencesDialog, button: &gtk::Button) {
+fn choose(state: &App, dialog: &adw::ToastOverlay, button: &gtk::Button) {
     if RUNNING.get() {
         dialog.add_toast(adw::Toast::new("A profile is being made"));
         return;
     }
-    let open = state.open.borrow().as_ref().and_then(|photo| photo.summary.clone()).map(|s| (fit::tidy(&s.make), fit::tidy(&s.model)));
+    let open = state
+        .open
+        .borrow()
+        .as_ref()
+        .and_then(|photo| photo.summary.clone())
+        .map(|s| (fit::tidy(&s.make), fit::tidy(&s.model)));
     let paths = raw_paths(state);
     button.set_sensitive(false);
     let (state, dialog, button) = (state.clone(), dialog.clone(), button.clone());
@@ -42,10 +49,12 @@ fn choose(state: &App, dialog: &adw::PreferencesDialog, button: &gtk::Button) {
         let mut cameras = gio::spawn_blocking(move || fit::cameras(&paths)).await.unwrap_or_default();
         button.set_sensitive(true);
         if cameras.is_empty() {
-            dialog.add_toast(adw::Toast::new("No raw photographs in your libraries"));
+            dialog.add_toast(adw::Toast::new("No raw photographs in your folders"));
             return;
         }
-        if let Some(at) = cameras.iter().position(|camera| Some((&camera.make, &camera.model)) == open.as_ref().map(|(a, b)| (a, b))) {
+        if let Some(at) =
+            cameras.iter().position(|camera| Some((&camera.make, &camera.model)) == open.as_ref().map(|(a, b)| (a, b)))
+        {
             let camera = cameras.remove(at);
             cameras.insert(0, camera);
         }
@@ -59,26 +68,29 @@ fn needs(camera: &fit::Camera) -> String {
         Some(setting) => (format!(" — {setting} —"), String::new()),
         None => (
             ", with no picture style or film look,".to_string(),
-            "\n\nNuma cannot read which style this camera was set to, so bring only photographs taken that way.".to_string(),
+            "\n\nNuma cannot read which style this camera was set to, so bring only photographs taken that way."
+                .to_string(),
         ),
     };
     format!(
         "Numa learns your camera's colours from the picture it made of each raw photograph, and uses them for every photograph from this camera.\n\n\
          It takes at least {} raw photographs from your {} in its standard colour{setting} taken on more than one day, with plenty of colour in them.{unread}\n\n\
-         Numa looks for them in your libraries, and keeps the profile only if it comes out nearer your camera's colours than now.",
+         Numa looks for them in your folders, and keeps the profile only if it comes out nearer your camera's colours than now.",
         fit::FEWEST,
         camera.model
     )
 }
 
-fn ask(state: &App, dialog: &adw::PreferencesDialog, cameras: Vec<fit::Camera>) {
+fn ask(state: &App, dialog: &adw::ToastOverlay, cameras: Vec<fit::Camera>) {
     let cameras = Rc::new(cameras);
     let alert = adw::AlertDialog::new(Some("A Profile for Your Camera"), Some(&needs(&cameras[0])));
     let names: Vec<String> = cameras.iter().map(|camera| format!("{} {}", camera.make, camera.model)).collect();
     let picker = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     picker.connect_selected_notify(glib::clone!(
-        #[weak] alert,
-        #[strong] cameras,
+        #[weak]
+        alert,
+        #[strong]
+        cameras,
         move |picker| {
             if let Some(camera) = cameras.get(picker.selected() as usize) {
                 alert.set_body(&needs(camera));
@@ -94,7 +106,9 @@ fn ask(state: &App, dialog: &adw::PreferencesDialog, cameras: Vec<fit::Camera>) 
     alert.connect_response(None, move |_, response| {
         let Some(camera) = cameras.get(picker.selected() as usize).filter(|_| response == "make") else { return };
 
-        preferences.close();
+        if let Some(preferences) = preferences.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+            preferences.close();
+        }
         look_and_fit(&state, camera.model.clone(), camera.like.clone());
     });
     alert.present(Some(dialog));
@@ -162,7 +176,8 @@ fn look_and_fit(state: &App, model: String, like: PathBuf) {
 
 fn too_few(found: &fit::Found, model: &str) -> String {
     let photographs = |n: usize| if n == 1 { "photograph" } else { "photographs" };
-    let mut said = format!("{} neutral {} from your {model}", places::grouped(found.neutral as i64), photographs(found.neutral));
+    let mut said =
+        format!("{} neutral {} from your {model}", places::grouped(found.neutral as i64), photographs(found.neutral));
     if found.neutral < fit::FEWEST {
         said += &format!("; a profile takes {}", fit::FEWEST);
     } else {

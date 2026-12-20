@@ -62,7 +62,10 @@ mod tests {
         fixture().server.store.set_setting(&key("Whats New Two"), "0.0.1").unwrap();
         let answer = ask("GET", "/api/v1/whats-new", Some(&earlier), "", "").json();
         assert_eq!((answer["version"].clone(), answer["show"].clone()), (json!(version), json!(has_lines)));
-        assert_eq!(answer["lines"].as_array().unwrap().len(), whats_new::lines_for(version).map_or(0, |lines| lines.len()));
+        assert_eq!(
+            answer["lines"].as_array().unwrap().len(),
+            whats_new::lines_for(version).map_or(0, |lines| lines.len())
+        );
         assert_eq!(shown(&earlier), json!(false), "once");
         assert_eq!(ask("GET", "/api/v1/whats-new", None, "", "").status, 401, "not for a link's guest");
     }

@@ -1,9 +1,13 @@
 use super::*;
+use std::collections::BTreeMap;
 
-pub(super) const OFFSET: &str =
-    "IFNULL((SELECT seconds FROM clocks WHERE clocks.camera = ?4 AND applied), 0)";
+pub(super) const OFFSET: &str = "IFNULL((SELECT seconds FROM clocks WHERE clocks.camera = ?4 AND applied), 0)";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) const SET: &str = "(SELECT seconds FROM times WHERE times.photo_id = photos.id)";
+
+const CLOCKS: &str = "camera_clocks";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     pub seconds: i64,
     pub applied: bool,
@@ -25,6 +29,9 @@ pub struct PhotoClock {
     pub taken: Option<i64>,
 
     pub slate: Option<i64>,
+
+    pub adjusted: bool,
+    pub zone: Option<String>,
 }
 
 pub(super) fn migrate(conn: &Connection) -> Result<(), String> {
@@ -83,9 +90,169 @@ impl Catalog {
         }
         .map_err(text)?;
         let shift = clock.filter(|clock| clock.applied).map_or(0, |clock| clock.seconds);
-        tx.execute("UPDATE photos SET taken = camera_time + ?1 WHERE camera = ?2", params![shift, camera])
-            .map_err(text)?;
+        tx.execute(
+            &format!("UPDATE photos SET taken = COALESCE({SET}, camera_time + ?1) WHERE camera = ?2"),
+            params![shift, camera],
+        )
+        .map_err(text)?;
         tx.commit().map_err(text)
+    }
+
+    pub fn set_camera_clock(&self, camera: &str, clock: Option<Clock>) -> Result<Option<Clock>, String> {
+        if camera.is_empty() {
+            return Err("This photo does not say which camera took it.".into());
+        }
+        let was = self.camera_clock(camera);
+        for library in self.libraries()? {
+            let Ok(open) = self.library(library.id) else { continue };
+            if open.offline {
+                continue;
+            }
+            let has: bool = open
+                .conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM photos WHERE camera = ?1) OR EXISTS(SELECT 1 FROM clocks WHERE camera = ?1)",
+                    params![camera],
+                    |row| row.get(0),
+                )
+                .map_err(text)?;
+            if has {
+                self.set_clock(library.id, camera, clock)?;
+            }
+        }
+        let mut kept = self.kept_clocks();
+        match clock.filter(|clock| clock.applied) {
+            Some(clock) => kept.insert(camera.to_string(), clock.seconds),
+            None => kept.remove(camera),
+        };
+        self.set_setting(CLOCKS, &serde_json::to_string(&kept).map_err(|err| err.to_string())?)?;
+        Ok(was)
+    }
+
+    pub fn camera_photos(&self, camera: &str) -> Result<Vec<i64>, String> {
+        let mut ids = Vec::new();
+        for library in self.libraries()? {
+            let Ok(open) = self.library(library.id) else { continue };
+            let mut stmt = open.conn.prepare("SELECT id FROM photos WHERE camera = ?1").map_err(text)?;
+            let rows = stmt.query_map(params![camera], |row| row.get::<_, i64>(0)).map_err(text)?;
+            for row in rows {
+                ids.push(global_id(library.id, row.map_err(text)?));
+            }
+        }
+        Ok(ids)
+    }
+
+    pub fn take_clocks(&self, moves: &BTreeMap<String, Option<i64>>) -> Result<(), String> {
+        for (camera, seconds) in moves {
+            let clock = match seconds {
+                Some(seconds) => Some(Clock { seconds: *seconds, applied: true }),
+                None => self.camera_clock(camera).map(|clock| Clock { applied: false, ..clock }),
+            };
+            self.set_camera_clock(camera, clock)?;
+        }
+        Ok(())
+    }
+
+    pub fn camera_clock(&self, camera: &str) -> Option<Clock> {
+        let given = || self.kept_clocks().get(camera).map(|&seconds| Clock { seconds, applied: true });
+        let libraries = self.libraries().unwrap_or_default();
+        libraries
+            .iter()
+            .find_map(|library| {
+                let open = self.library(library.id).ok()?;
+                open.conn
+                    .query_row("SELECT seconds, applied FROM clocks WHERE camera = ?1", params![camera], |row| {
+                        Ok(Clock { seconds: row.get(0)?, applied: row.get::<_, i64>(1)? != 0 })
+                    })
+                    .ok()
+            })
+            .or_else(given)
+    }
+
+    pub fn camera_clocks(&self) -> Result<BTreeMap<String, i64>, String> {
+        let mut rows: BTreeMap<String, Clock> = BTreeMap::new();
+        for library in self.libraries()? {
+            let Ok(open) = self.library(library.id) else { continue };
+            if open.offline {
+                continue;
+            }
+            let mut stmt = open.conn.prepare("SELECT camera, seconds, applied FROM clocks").map_err(text)?;
+            let found = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, Clock { seconds: row.get(1)?, applied: row.get::<_, i64>(2)? != 0 }))
+                })
+                .map_err(text)?;
+            for row in found {
+                let (camera, clock) = row.map_err(text)?;
+                rows.entry(camera).or_insert(clock);
+            }
+        }
+        let mut all: BTreeMap<String, i64> =
+            self.kept_clocks().into_iter().filter(|(camera, _)| !rows.contains_key(camera)).collect();
+        all.extend(rows.into_iter().filter(|(_, clock)| clock.applied).map(|(camera, clock)| (camera, clock.seconds)));
+        Ok(all)
+    }
+
+    pub fn shift_camera(&self, camera: &str, seconds: i64) -> Result<Option<Clock>, String> {
+        let now = self.camera_clock(camera).filter(|clock| clock.applied).map_or(0, |clock| clock.seconds);
+        let clock = (now + seconds != 0).then_some(Clock { seconds: now + seconds, applied: true });
+        self.set_camera_clock(camera, clock)
+    }
+
+    pub fn clocks_of(&self, photos: Option<&[i64]>) -> Result<Vec<Camera>, String> {
+        let mut all: Vec<Camera> = Vec::new();
+        for library in self.libraries()? {
+            let Ok(open) = self.library(library.id) else { continue };
+            if open.offline {
+                continue;
+            }
+            let mut stmt = open.conn.prepare("SELECT id, camera FROM photos WHERE camera <> ''").map_err(text)?;
+            let rows = stmt
+                .query_map([], |row| Ok((global_id(library.id, row.get(0)?), row.get::<_, String>(1)?)))
+                .map_err(text)?;
+            for row in rows {
+                let (id, camera) = row.map_err(text)?;
+                if photos.is_some_and(|photos| !photos.contains(&id)) {
+                    continue;
+                }
+                match all.iter_mut().find(|known| known.key == camera) {
+                    Some(known) => known.photos += 1,
+                    None => all.push(Camera { key: camera, photos: 1, clock: None }),
+                }
+            }
+        }
+        for camera in &mut all {
+            camera.clock = self.camera_clock(&camera.key);
+        }
+        all.sort_by(|a, b| b.photos.cmp(&a.photos).then(a.key.cmp(&b.key)));
+        Ok(all)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_camera_of(&self, photo_id: i64, camera: &str) {
+        let (open, local) = self.photo(photo_id).unwrap();
+        open.conn
+            .execute(
+                "UPDATE photos SET camera = ?1, camera_time = COALESCE(taken, mtime), taken = COALESCE(taken, mtime) WHERE id = ?2",
+                params![camera, local],
+            )
+            .unwrap();
+    }
+
+    pub(super) fn with_clocks(&self, library: Library) -> Library {
+        if let Ok(open) = self.library(library.id) {
+            for (camera, seconds) in self.kept_clocks() {
+                let _ = open.conn.execute(
+                    "INSERT OR IGNORE INTO clocks (camera, seconds, applied) VALUES (?1, ?2, 1)",
+                    params![camera, seconds],
+                );
+            }
+        }
+        library
+    }
+
+    pub(super) fn kept_clocks(&self) -> BTreeMap<String, i64> {
+        self.setting(CLOCKS).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
     }
 
     pub fn clock_of(&self, photo_id: i64) -> Option<PhotoClock> {
@@ -93,8 +260,8 @@ impl Catalog {
         open.connected().ok()?;
         open.conn
             .query_row(
-                "SELECT p.camera, p.camera_time, p.taken, s.shown \
-                 FROM photos p LEFT JOIN slates s ON s.photo_id = p.id WHERE p.id = ?1",
+                "SELECT p.camera, p.camera_time, p.taken, s.shown, t.photo_id IS NOT NULL, t.zone \
+                 FROM photos p LEFT JOIN slates s ON s.photo_id = p.id LEFT JOIN times t ON t.photo_id = p.id WHERE p.id = ?1",
                 params![local],
                 |row| {
                     Ok(PhotoClock {
@@ -102,6 +269,8 @@ impl Catalog {
                         own: row.get(1)?,
                         taken: row.get(2)?,
                         slate: row.get(3)?,
+                        adjusted: row.get(4)?,
+                        zone: row.get(5)?,
                     })
                 },
             )
@@ -153,6 +322,7 @@ impl Catalog {
                  FROM photos p JOIN analysis a ON a.photo_id = p.id \
                  WHERE p.camera <> '' AND p.camera_time IS NOT NULL AND p.taken IS NOT NULL \
                    AND COALESCE(a.contrast, 1) >= {} AND p.id NOT IN (SELECT photo_id FROM slates) \
+                   AND p.id NOT IN (SELECT photo_id FROM times) \
                  ORDER BY p.taken",
                 numa_cull::BLANK
             ))
@@ -174,13 +344,16 @@ impl Catalog {
 
     pub fn declined_clocks(&self, library_id: i64) -> HashMap<String, i64> {
         let Ok(open) = self.library(library_id) else { return HashMap::new() };
-        let Ok(mut stmt) = open.conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'clock_declined:%'") else {
+        let Ok(mut stmt) = open.conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'clock_declined:%'")
+        else {
             return HashMap::new();
         };
         let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)));
         rows.map(|rows| {
             rows.flatten()
-                .filter_map(|(key, value)| Some((key.strip_prefix("clock_declined:")?.to_string(), value.parse().ok()?)))
+                .filter_map(|(key, value)| {
+                    Some((key.strip_prefix("clock_declined:")?.to_string(), value.parse().ok()?))
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -221,7 +394,9 @@ mod tests {
             complete: false,
             ..Scan::default()
         };
-        catalog.apply_scan(&library, &files(&[("a.jpg", stamp(1000, fuji)), ("b.jpg", stamp(1060 + 192, sony))])).unwrap();
+        catalog
+            .apply_scan(&library, &files(&[("a.jpg", stamp(1000, fuji)), ("b.jpg", stamp(1060 + 192, sony))]))
+            .unwrap();
         let order = |catalog: &Catalog| -> Vec<String> {
             let photos = catalog.photos(library.id, &Filter::default()).unwrap();
             photos.iter().map(|photo| photo.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
@@ -240,16 +415,36 @@ mod tests {
 
         catalog.set_clock(library.id, fuji, Some(Clock { seconds: 60, applied: false })).unwrap();
         assert_eq!(order(&catalog), ["a.jpg", "c.jpg", "b.jpg"]);
-        let b = catalog.photos(library.id, &Filter::default()).unwrap().into_iter().find(|photo| photo.path.ends_with("b.jpg")).unwrap();
+        let b = catalog
+            .photos(library.id, &Filter::default())
+            .unwrap()
+            .into_iter()
+            .find(|photo| photo.path.ends_with("b.jpg"))
+            .unwrap();
         let clock = catalog.clock_of(b.id).unwrap();
         assert_eq!((clock.own, clock.taken, clock.slate), (Some(1252), Some(1060), None));
 
         std::fs::write(root.join("d.jpg"), b"x").unwrap();
         catalog.apply_scan(&library, &files(&[("d.jpg", stamp(1100 + 192, sony))])).unwrap();
-        let d = catalog.photos(library.id, &Filter::default()).unwrap().into_iter().find(|photo| photo.path.ends_with("d.jpg")).unwrap();
+        let d = catalog
+            .photos(library.id, &Filter::default())
+            .unwrap()
+            .into_iter()
+            .find(|photo| photo.path.ends_with("d.jpg"))
+            .unwrap();
         assert_eq!(d.taken, Some(1100));
         catalog.apply_scan(&library, &files(&[("d.jpg", stamp(1100 + 192, sony))])).unwrap();
         assert_eq!(catalog.clock_of(d.id).unwrap().taken, Some(1100));
+
+        let listed = crate::clocks::listed(&catalog, catalog.cameras(library.id).unwrap());
+        let words: Vec<(&str, &str)> = listed.iter().map(|one| (one.name.as_str(), one.words.as_str())).collect();
+        assert_eq!(words, [("X-T5", "1 min behind"), ("ILCE-7M4", "3 min 12 s ahead")]);
+        catalog.set_camera_clock(sony, None).unwrap();
+        let listed = crate::clocks::listed(&catalog, catalog.cameras(library.id).unwrap());
+        assert_eq!(listed.iter().find(|one| one.camera == sony).unwrap().words, "on time");
+
+        crate::clocks::decline(&catalog, sony, -192).unwrap();
+        assert_eq!(catalog.declined_clocks(library.id).get(sony), Some(&-192));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

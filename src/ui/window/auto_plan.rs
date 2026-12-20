@@ -65,7 +65,7 @@ impl Plan {
 pub(super) fn build_plan_card(state: &App) -> gtk::Box {
     let plan = &state.light.plan;
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let title = gtk::Label::new(Some("AUTO"));
+    let title = gtk::Label::new(Some("Auto"));
     title.add_css_class("section-header");
     title.set_hexpand(true);
     title.set_xalign(0.0);
@@ -73,7 +73,8 @@ pub(super) fn build_plan_card(state: &App) -> gtk::Box {
     close.add_css_class("flat");
     close.set_tooltip_text(Some("Close"));
     close.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| hide_plan(&state)
     ));
     heading.append(&title);
@@ -84,7 +85,8 @@ pub(super) fn build_plan_card(state: &App) -> gtk::Box {
     compare.add_css_class("flat");
     compare.set_tooltip_text(Some("The photograph before Auto, beside it"));
     compare.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Some(frame) = before_frame(&state) {
                 hold_frame(&state, &frame, "Before Auto");
@@ -95,7 +97,8 @@ pub(super) fn build_plan_card(state: &App) -> gtk::Box {
     undo.add_css_class("flat");
     undo.set_tooltip_text(Some("The photograph as it was before Auto"));
     undo.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let before = state.light.plan.shown.borrow().as_ref().map(|shown| shown.before.clone());
             if let Some(before) = before {
@@ -116,11 +119,13 @@ pub(super) fn build_plan_card(state: &App) -> gtk::Box {
 pub(super) fn build_plan_line(state: &App) -> gtk::DrawingArea {
     let area = state.light.plan.line.clone();
     state.canvas.connect_paintable_notify(glib::clone!(
-        #[weak] area,
+        #[weak]
+        area,
         move |_| area.queue_draw()
     ));
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| {
             let hide = || {
                 let layer = state.light.plan.pill_layer.clone();
@@ -135,12 +140,16 @@ pub(super) fn build_plan_line(state: &App) -> gtk::DrawingArea {
             draw_subject(&state, context, (x, y, w, h));
             draw_crops(&state, context, (x, y, w, h));
             let shown = state.light.plan.shown.borrow();
-            let Some(([u0, v0, u1, v1], label)) = shown.as_ref().and_then(|shown| shown.horizon.clone()) else { return hide() };
+            let Some(([u0, v0, u1, v1], label)) = shown.as_ref().and_then(|shown| shown.horizon.clone()) else {
+                return hide();
+            };
             let open = state.open.borrow();
             let Some(photo) = open.as_ref() else { return };
             let (rect, angle) = photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
             let (frame_w, frame_h) = oriented_pixels(photo);
-            let into = |point| numa::core::image::into_crop(frame_w, frame_h, rect, angle, photo.document.perspective(), point);
+            let into = |point| {
+                numa::core::image::into_crop(frame_w, frame_h, rect, angle, photo.document.perspective(), point)
+            };
             let (a, b) = (into([u0, v0]), into([u1, v1]));
             let at = |p: [f32; 2]| (x + w * p[0] as f64, y + h * p[1] as f64);
             let ((ax, ay), (bx, by)) = (at(a), at(b));
@@ -182,7 +191,9 @@ fn draw_subject(state: &App, context: &gtk::cairo::Context, content: (f64, f64, 
 fn draw_crops(state: &App, context: &gtk::cairo::Context, (x, y, w, h): (f64, f64, f64, f64)) {
     let shown = state.light.plan.shown.borrow();
 
-    let Some(shown) = shown.as_ref().filter(|shown| shown.as_shot && !shown.crops.is_empty() && !previewing()) else { return };
+    let Some(shown) = shown.as_ref().filter(|shown| shown.as_shot && !shown.crops.is_empty() && !previewing()) else {
+        return;
+    };
     let open = state.open.borrow();
     let Some(photo) = open.as_ref() else { return };
     let (rect, angle) = photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
@@ -192,7 +203,11 @@ fn draw_crops(state: &App, context: &gtk::cairo::Context, (x, y, w, h): (f64, f6
         for (i, corner) in numa::core::image::crop_corners(fw, fh, crop.rect, angle, perspective).iter().enumerate() {
             let [u, v] = numa::core::image::into_crop(fw, fh, rect, angle, perspective, *corner);
             let (px, py) = (x + w * u as f64, y + h * v as f64);
-            if i == 0 { context.move_to(px, py) } else { context.line_to(px, py) }
+            if i == 0 {
+                context.move_to(px, py)
+            } else {
+                context.line_to(px, py)
+            }
         }
         context.close_path();
     };
@@ -258,28 +273,44 @@ pub(super) fn auto_press(state: &App) {
         if let Some(Level::Apply { rect, angle, .. }) = level {
             reframe(&state, rect, angle, None, "Auto · level");
         }
-        let horizon = scene.as_ref().and_then(|scene| scene.horizon().zip(level)).and_then(|(line, level)| match level {
-            Level::Apply { angle, by, .. } | Level::Offer { angle, by, .. } => {
-                Some((line, format!("{:.1}° · {}", angle.abs(), by.name().trim_start_matches("the "))))
-            }
-            Level::Leave(_) => None,
-        });
-        state.light.plan.shown.replace(Some(Shown { generation, horizon, outline: None, crops: Vec::new(), hovered: None, as_shot: true, offered_on: None, before, before_shown: None }));
+        let horizon =
+            scene.as_ref().and_then(|scene| scene.horizon().zip(level)).and_then(|(line, level)| match level {
+                Level::Apply { angle, by, .. } | Level::Offer { angle, by, .. } => {
+                    Some((line, format!("{:.1}° · {}", angle.abs(), by.name().trim_start_matches("the "))))
+                }
+                Level::Leave(_) => None,
+            });
+        state.light.plan.shown.replace(Some(Shown {
+            generation,
+            horizon,
+            outline: None,
+            crops: Vec::new(),
+            hovered: None,
+            as_shot: true,
+            offered_on: None,
+            before,
+            before_shown: None,
+        }));
 
-        let framing = state.open.borrow().as_ref().filter(|photo| photo.document.retouch().is_identity()).map(|photo| {
-            let (rect, angle) = photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
-            (rect, angle, photo.document.perspective(), photo.full_size)
-        });
+        let framing =
+            state.open.borrow().as_ref().filter(|photo| photo.document.retouch().is_identity()).map(|photo| {
+                let (rect, angle) = photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
+                (rect, angle, photo.document.perspective(), photo.full_size)
+            });
         let crops = match (scene.clone(), framing) {
-            (Some(scene), Some((rect, angle, perspective, size))) => {
-                busy_in(&state.light.auto_waiting, move || render::auto::crop::proposals(&scene, rect, angle, perspective, size)).await.ok()
-            }
+            (Some(scene), Some((rect, angle, perspective, size))) => busy_in(&state.light.auto_waiting, move || {
+                render::auto::crop::proposals(&scene, rect, angle, perspective, size)
+            })
+            .await
+            .ok(),
             _ => None,
         };
         if state.open_generation.get() != generation {
             return;
         }
-        if let (Some(shown), Some((crops, true)), Some((rect, angle, _, _))) = (state.light.plan.shown.borrow_mut().as_mut(), crops.clone(), framing) {
+        if let (Some(shown), Some((crops, true)), Some((rect, angle, _, _))) =
+            (state.light.plan.shown.borrow_mut().as_mut(), crops.clone(), framing)
+        {
             shown.crops = crops;
             shown.offered_on = Some((rect, angle));
         }
@@ -287,12 +318,20 @@ pub(super) fn auto_press(state: &App) {
         auto_tone_then(&state, move |applied, subject| {
             push_named(&rows_state, "Auto · light");
 
-            if let (Some(shown), Some(subject)) = (rows_state.light.plan.shown.borrow_mut().as_mut(), subject.filter(|_| applied.subject.is_some())) {
+            if let (Some(shown), Some(subject)) =
+                (rows_state.light.plan.shown.borrow_mut().as_mut(), subject.filter(|_| applied.subject.is_some()))
+            {
                 let mut paths = numa::core::mask::outline(&subject, OUTLINE_EDGE);
                 paths.truncate(400);
                 shown.outline = Some(paths);
             }
-            fill_plan(&rows_state, scene.as_deref(), level, &auto_tone_toast(applied), crops.map_or(false, |(found, _)| !found.is_empty()));
+            fill_plan(
+                &rows_state,
+                scene.as_deref(),
+                level,
+                &auto_tone_toast(applied),
+                crops.is_some_and(|(found, _)| !found.is_empty()),
+            );
         });
     });
 }
@@ -313,17 +352,24 @@ fn fill_plan(state: &App, scene: Option<&Scene>, level: Option<Level>, light: &s
     let (was_rect, was_angle) = before.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0));
     let was_vertical = before.perspective().vertical;
     let level_switch = |rect: [f32; 4], angle: f32, on: bool| {
-        Act::Switch(on, Box::new(move |state: &App, on| {
-            match on {
-                true => reframe(state, rect, angle, None, "Auto · level"),
-                false => reframe(state, was_rect, was_angle, None, "Auto · level off"),
-            }
-            relight(state);
-        }))
+        Act::Switch(
+            on,
+            Box::new(move |state: &App, on| {
+                match on {
+                    true => reframe(state, rect, angle, None, "Auto · level"),
+                    false => reframe(state, was_rect, was_angle, None, "Auto · level off"),
+                }
+                relight(state);
+            }),
+        )
     };
     let level_row = match level {
-        Some(level @ Level::Apply { rect, angle, .. }) => ("Level", level.says(), Some(level_switch(rect, angle, true))),
-        Some(level @ Level::Offer { rect, angle, .. }) => ("Level", level.says(), Some(level_switch(rect, angle, false))),
+        Some(level @ Level::Apply { rect, angle, .. }) => {
+            ("Level", level.says(), Some(level_switch(rect, angle, true)))
+        }
+        Some(level @ Level::Offer { rect, angle, .. }) => {
+            ("Level", level.says(), Some(level_switch(rect, angle, false)))
+        }
         Some(level) => ("Level", level.says(), None),
         None => ("Level", "Not read on a merged photograph".to_string(), None),
     };
@@ -334,19 +380,29 @@ fn fill_plan(state: &App, scene: Option<&Scene>, level: Option<Level>, light: &s
         }
         let lean = scene.upright?;
         let size = (scene.size[0] as f32, scene.size[1] as f32);
-        let square = Act::Switch(false, Box::new(move |state: &App, on| match on {
-            true => square_up(state, vertical, lean, size),
-            false => {
-                reframe(state, was_rect, was_angle, Some(was_vertical), "Auto · verticals off");
-                relight(state);
-            }
-        }));
+        let square = Act::Switch(
+            false,
+            Box::new(move |state: &App, on| match on {
+                true => square_up(state, vertical, lean, size),
+                false => {
+                    reframe(state, was_rect, was_angle, Some(was_vertical), "Auto · verticals off");
+                    relight(state);
+                }
+            }),
+        );
         Some(("Verticals", format!("The buildings lean: square them up by {vertical:+.0}"), Some(square)))
     });
-    let light_row = ("Light", light.to_string(), Some(Act::Switch(true, Box::new(move |state: &App, on| match on {
-        true => relight(state),
-        false => light_back(state),
-    }))));
+    let light_row = (
+        "Light",
+        light.to_string(),
+        Some(Act::Switch(
+            true,
+            Box::new(move |state: &App, on| match on {
+                true => relight(state),
+                false => light_back(state),
+            }),
+        )),
+    );
     let (others, sharper) = burst_now(state);
     let burst_row = sharper.map(|(best, at, of)| {
         let open = Act::Button("Open", Box::new(move |state: &App| open_photo(state, best)));
@@ -362,16 +418,26 @@ fn fill_plan(state: &App, scene: Option<&Scene>, level: Option<Level>, light: &s
     let crops = plan.shown.borrow().as_ref().map(|shown| shown.crops.clone()).unwrap_or_default();
     let crop_row = match (crops.is_empty(), read_crops) {
         (false, _) => {
-            let says = crops.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.why)).collect::<Vec<_>>().join("\n");
-            let labels = std::iter::once("As shot".to_string()).chain((1..=crops.len()).map(|i| i.to_string())).collect();
-            let choose = Act::Choose(labels, Box::new(choose_crop), Box::new(|state: &App, at: Option<usize>| hover_crop(state, at.and_then(|at| at.checked_sub(1)))));
+            let says =
+                crops.iter().enumerate().map(|(i, c)| format!("{}. {}", i + 1, c.why)).collect::<Vec<_>>().join("\n");
+            let labels =
+                std::iter::once("As shot".to_string()).chain((1..=crops.len()).map(|i| i.to_string())).collect();
+            let choose = Act::Choose(
+                labels,
+                Box::new(choose_crop),
+                Box::new(|state: &App, at: Option<usize>| hover_crop(state, at.and_then(|at| at.checked_sub(1)))),
+            );
             Some(("Crop", says, Some(choose)))
         }
-        (true, _) if !before.retouch().is_identity() => Some(("Crop", "No crops offered: healed spots would move".to_string(), None)),
+        (true, _) if !before.retouch().is_identity() => {
+            Some(("Crop", "No crops offered: healed spots would move".to_string(), None))
+        }
         (true, true) => Some(("Crop", "Nothing in the frame asks for a crop".to_string(), None)),
         (true, false) => None,
     };
-    for (name, says, act) in [Some(level_row), upright_row, Some(light_row), crop_row, burst_row, same_row].into_iter().flatten() {
+    for (name, says, act) in
+        [Some(level_row), upright_row, Some(light_row), crop_row, burst_row, same_row].into_iter().flatten()
+    {
         plan.rows.append(&plan_row(state, name, &says, act));
     }
 
@@ -398,6 +464,7 @@ fn plan_row(state: &App, name: &str, says: &str, act: Option<Act>) -> gtk::Box {
     why.add_css_class("caption");
     why.add_css_class("dim-label");
     why.set_wrap(true);
+    why.add_css_class("body");
     why.set_max_width_chars(36);
     why.set_xalign(0.0);
     words.append(&part);
@@ -410,54 +477,62 @@ fn plan_row(state: &App, name: &str, says: &str, act: Option<Act>) -> gtk::Box {
             switch.set_valign(gtk::Align::Center);
             switch.update_property(&[gtk::accessible::Property::Label(name)]);
             switch.connect_active_notify(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |switch| act(&state, switch.is_active())
             ));
             row.append(&switch);
         }
         Some(Act::Choose(labels, act, hover)) => {
 
-            let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            group.add_css_class("linked");
+            let group = adw::ToggleGroup::new();
+            group.set_homogeneous(true);
             group.set_valign(gtk::Align::Center);
+            for label in labels.iter() {
+                let toggle = adw::Toggle::new();
+                toggle.set_label(Some(label));
+                group.add(toggle);
+            }
+            group.set_active(0);
             let act = Rc::new(act);
             let hover = Rc::new(hover);
-            let mut first: Option<gtk::ToggleButton> = None;
-            for (at, label) in labels.iter().enumerate() {
-                let button = gtk::ToggleButton::with_label(label);
-                button.set_group(first.as_ref());
-                button.set_active(at == 0);
-                button.connect_toggled(glib::clone!(
-                    #[strong] state,
-                    #[strong] act,
-                    move |button| {
-                        if button.is_active() {
-                            act(&state, at);
-                        }
-                    }
-                ));
-                let motion = gtk::EventControllerMotion::new();
-                motion.connect_enter(glib::clone!(
-                    #[strong] state,
-                    #[strong] hover,
-                    move |_, _, _| hover(&state, Some(at))
-                ));
-                motion.connect_leave(glib::clone!(
-                    #[strong] state,
-                    #[strong] hover,
-                    move |_| hover(&state, None)
-                ));
-                button.add_controller(motion);
-                first.get_or_insert(button.clone());
-                group.append(&button);
-            }
+            group.connect_active_notify(glib::clone!(
+                #[strong]
+                state,
+                #[strong]
+                act,
+                move |group| act(&state, group.active() as usize)
+            ));
+            let count = labels.len().max(1) as f64;
+            let under = move |group: &adw::ToggleGroup, x: f64| {
+                ((x / group.width().max(1) as f64 * count) as usize).min(count as usize - 1)
+            };
+            let motion = gtk::EventControllerMotion::new();
+            motion.connect_motion(glib::clone!(
+                #[strong]
+                state,
+                #[strong]
+                hover,
+                #[weak]
+                group,
+                move |_, x, _| hover(&state, Some(under(&group, x)))
+            ));
+            motion.connect_leave(glib::clone!(
+                #[strong]
+                state,
+                #[strong]
+                hover,
+                move |_| hover(&state, None)
+            ));
+            group.add_controller(motion);
             row.append(&group);
         }
         Some(Act::Button(label, act)) => {
             let button = gtk::Button::with_label(label);
             button.set_valign(gtk::Align::Center);
             button.connect_clicked(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |_| act(&state)
             ));
             row.append(&button);
@@ -521,20 +596,35 @@ fn burst_now(state: &App) -> (Vec<(i64, std::path::PathBuf)>, Option<(i64, usize
         Some(Source::Photo { id, .. }) => id,
         _ => return (Vec::new(), None),
     };
-    let Ok(photos) = state.catalog.photos(numa::io::catalog::library_of(id), &Default::default()) else { return (Vec::new(), None) };
-    let others = numa::io::catalog::burst_of(&photos, id).into_iter().filter(|photo| photo.id != id).map(|photo| (photo.id, photo.path.clone())).collect();
+    let Ok(photos) = state.catalog.photos(numa::io::catalog::library_of(id), &Default::default()) else {
+        return (Vec::new(), None);
+    };
+    let others = numa::io::catalog::burst_of(&photos, id)
+        .into_iter()
+        .filter(|photo| photo.id != id)
+        .map(|photo| (photo.id, photo.path.clone()))
+        .collect();
     let sharper = numa::io::catalog::sharper_in_burst(&photos, id).map(|(best, at, of)| (best.id, at, of));
     (others, sharper)
 }
 
 fn same_light(state: &App, others: Vec<(i64, std::path::PathBuf)>) {
-    let Some((reference, working)) = state.open.borrow().as_ref().map(|photo| (photo.document.clone(), photo.working.clone())) else { return };
+    let Some((reference, working)) =
+        state.open.borrow().as_ref().map(|photo| (photo.document.clone(), photo.working.clone()))
+    else {
+        return;
+    };
     let Some(wanted) = render::auto::key(&render::auto::framed(&reference, &working), &reference) else { return };
     let basic = reference.basic();
     let documents: Vec<(i64, std::path::PathBuf, Document)> = others
         .into_iter()
         .map(|(id, path)| {
-            let document = state.catalog.load_edits(id).ok().flatten().unwrap_or_else(|| Document::new(path.to_string_lossy().to_string()));
+            let document = state
+                .catalog
+                .load_edits(id)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Document::new(path.to_string_lossy().to_string()));
             (id, path, document)
         })
         .collect();
@@ -635,7 +725,9 @@ pub(super) fn camera_of(path: &Path, document: &Document, summary: Option<&raw::
         bias: summary.and_then(|summary| summary.exposure_bias),
         program: summary.and_then(|summary| summary.exposure_program),
         dynamic_range: raw::dynamic_range_mode(path),
-        focus: raw::af_point(path).filter(|point| !point.zone && document.rotation() == 0.0 && !document.mirrored()).map(|point| [point.x, point.y]),
+        focus: raw::af_point(path)
+            .filter(|point| !point.zone && document.rotation() == 0.0 && !document.mirrored())
+            .map(|point| [point.x, point.y]),
     }
 }
 
@@ -672,12 +764,20 @@ pub(super) fn show_before_auto(state: &App) -> bool {
         return false;
     }
     let generation = state.open_generation.get();
-    let held = state.light.plan.shown.borrow().as_ref().filter(|shown| shown.generation == generation).map(|shown| shown.before_shown.clone());
+    let held = state
+        .light
+        .plan
+        .shown
+        .borrow()
+        .as_ref()
+        .filter(|shown| shown.generation == generation)
+        .map(|shown| shown.before_shown.clone());
     let paintable = match held {
         None => return false,
         Some(Some(held)) => Some(held),
         Some(None) => {
-            let made = before_frame(state).map(|frame| crate::ui::pixel_paintable::PixelPaintable::new(texture_from(&frame)).upcast());
+            let made = before_frame(state)
+                .map(|frame| crate::ui::pixel_paintable::PixelPaintable::new(texture_from(&frame)).upcast());
             if let Some(shown) = state.light.plan.shown.borrow_mut().as_mut() {
                 shown.before_shown = made.clone();
             }
@@ -699,7 +799,8 @@ fn before_frame(state: &App) -> Option<image::RgbImage> {
     let open = state.open.borrow();
     let photo = open.as_ref()?;
     let working = render::to_working_space(before, &*photo.proxy, &photo.inputs);
-    let proxy_scale = photo.proxy.width.max(photo.proxy.height) as f32 / photo.full_size.0.max(photo.full_size.1).max(1) as f32;
+    let proxy_scale =
+        photo.proxy.width.max(photo.proxy.height) as f32 / photo.full_size.0.max(photo.full_size.1).max(1) as f32;
     Some(render::apply_stack(before, &working, proxy_scale))
 }
 

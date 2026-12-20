@@ -7,8 +7,8 @@ use crate::curve::Curve;
 use crate::document::Basic;
 use crate::grading::Grading;
 use crate::mixer::Mixer;
-use crate::point::PointColours;
 use crate::plane::{blur, Plane};
+use crate::point::PointColours;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -97,11 +97,7 @@ impl Stroke {
             return;
         }
         let (width, height) = (alpha.width(), alpha.height());
-        let corners: Vec<[f32; 2]> = self
-            .points
-            .iter()
-            .map(|p| [p[0] * width as f32, p[1] * height as f32])
-            .collect();
+        let corners: Vec<[f32; 2]> = self.points.iter().map(|p| [p[0] * width as f32, p[1] * height as f32]).collect();
 
         let band = self.radius.max(0.0) * self.feather.clamp(0.0, 1.0) * width.max(height) as f32;
         match (band / 2.0).round() as usize {
@@ -126,8 +122,7 @@ impl Stroke {
         }
         let (w, h) = (right - left, bottom - top);
 
-        let shifted: Vec<[f32; 2]> =
-            corners.iter().map(|p| [p[0] - left as f32, p[1] - top as f32]).collect();
+        let shifted: Vec<[f32; 2]> = corners.iter().map(|p| [p[0] - left as f32, p[1] - top as f32]).collect();
         let mut hard = Alpha::new(w, h, vec![0.0; w * h]);
         fill_polygon(&shifted, false, &mut hard);
 
@@ -190,9 +185,8 @@ impl Stroke {
 fn fill_polygon(corners: &[[f32; 2]], erase: bool, alpha: &mut impl Coverage) {
     let (width, height) = (alpha.width(), alpha.height());
     let top = corners.iter().map(|p| p[1]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-    let bottom = (corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil())
-        .min(height as f32 - 1.0)
-        .max(0.0) as usize;
+    let bottom =
+        (corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil()).min(height as f32 - 1.0).max(0.0) as usize;
 
     let mut coverage = vec![0.0f32; width];
     for y in top..=bottom {
@@ -212,7 +206,7 @@ fn fill_polygon(corners: &[[f32; 2]], erase: bool, alpha: &mut impl Coverage) {
             }
             crossings.sort_by(f32::total_cmp);
 
-            for span in crossings.chunks_exact(2) {
+            for span in crossings.as_chunks::<2>().0 {
                 let (from, to) = (span[0].max(0.0), span[1].min(width as f32));
                 if to <= from {
                     continue;
@@ -356,11 +350,8 @@ impl Stored {
     const STEPS: f32 = 65535.0;
 
     pub fn new(alpha: &Alpha) -> Self {
-        let data: Vec<u16> = alpha
-            .data
-            .par_iter()
-            .map(|value| (value.clamp(0.0, 1.0) * Self::STEPS + 0.5) as u16)
-            .collect();
+        let data: Vec<u16> =
+            alpha.data.par_iter().map(|value| (value.clamp(0.0, 1.0) * Self::STEPS + 0.5) as u16).collect();
         Self::of_cells(alpha.width, alpha.height, data)
     }
 
@@ -423,7 +414,10 @@ impl Stored {
                 let (x0, y0) = (x.floor(), y.floor());
                 let (fx, fy) = (x - x0, y - y0);
                 let at = |x: f32, y: f32| {
-                    let (x, y) = (x.clamp(0.0, self.width as f32 - 1.0) as usize, y.clamp(0.0, self.height as f32 - 1.0) as usize);
+                    let (x, y) = (
+                        x.clamp(0.0, self.width as f32 - 1.0) as usize,
+                        y.clamp(0.0, self.height as f32 - 1.0) as usize,
+                    );
                     self.data[y * self.width + x] as f32
                 };
                 let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
@@ -649,7 +643,11 @@ impl Mask {
                 *centre = mapped_point(forward, *centre);
                 *radius = [radius[0] * forward[0].hypot(forward[3]), radius[1] * forward[1].hypot(forward[4])];
             }
-            Shape::Segment { .. } | Shape::Subject | Shape::ColourRange { .. } | Shape::LuminanceRange { .. } | Shape::Painted => {}
+            Shape::Segment { .. }
+            | Shape::Subject
+            | Shape::ColourRange { .. }
+            | Shape::LuminanceRange { .. }
+            | Shape::Painted => {}
         }
         for point in &mut self.points {
             point.at = mapped_point(forward, point.at);
@@ -698,7 +696,11 @@ impl Shape {
                 *radius = [radius[1], radius[0]];
             }
 
-            Shape::Segment { .. } | Shape::Subject | Shape::ColourRange { .. } | Shape::LuminanceRange { .. } | Shape::Painted => {}
+            Shape::Segment { .. }
+            | Shape::Subject
+            | Shape::ColourRange { .. }
+            | Shape::LuminanceRange { .. }
+            | Shape::Painted => {}
         }
     }
 
@@ -854,13 +856,7 @@ impl Mask {
         self.wants_pixels() && self.map.0.is_none()
     }
 
-    pub fn rasterise(
-        &self,
-        found: Option<&Alpha>,
-        regions: &[(Alpha, bool)],
-        width: usize,
-        height: usize,
-    ) -> Alpha {
+    pub fn rasterise(&self, found: Option<&Alpha>, regions: &[(Alpha, bool)], width: usize, height: usize) -> Alpha {
         let mut alpha = Alpha::new(width, height, vec![0.0; width * height]);
 
         let rows = |alpha: &mut Alpha, each: &(dyn Fn(f32, f32, &mut f32) + Sync)| {
@@ -872,7 +868,9 @@ impl Mask {
             });
         };
         match (&self.shape, found) {
-            (Shape::Segment { .. } | Shape::Subject, Some(base)) => rows(&mut alpha, &|u, v, value| *value = base.sample(u, v)),
+            (Shape::Segment { .. } | Shape::Subject, Some(base)) => {
+                rows(&mut alpha, &|u, v, value| *value = base.sample(u, v))
+            }
 
             (Shape::Segment { .. } | Shape::Subject, None) | (Shape::Painted, _) => {}
             (shape, _) => rows(&mut alpha, &|u, v, value| *value = shape.weight(u, v)),
@@ -905,9 +903,8 @@ impl Mask {
         data.par_chunks_mut(half_w).enumerate().for_each(|(y, row)| {
             for (x, cell) in row.iter_mut().enumerate() {
                 let (sx, sy) = (x * 2, y * 2);
-                let at = |dx: usize, dy: usize| {
-                    unshaped.at((sy + dy).min(height - 1) * width + (sx + dx).min(width - 1))
-                };
+                let at =
+                    |dx: usize, dy: usize| unshaped.at((sy + dy).min(height - 1) * width + (sx + dx).min(width - 1));
                 *cell = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) * 0.25;
             }
         });
@@ -958,11 +955,7 @@ fn shape_edge(alpha: &mut Alpha, feather_setting: f32, shift_setting: f32, matte
     let radius = (reach * FEATHER_REACH * long_edge) as usize;
     if radius >= 1 {
         let plane = crate::plane::blur(
-            &crate::plane::Plane::new(
-                alpha.width,
-                alpha.height,
-                std::mem::take(&mut alpha.data),
-            ),
+            &crate::plane::Plane::new(alpha.width, alpha.height, std::mem::take(&mut alpha.data)),
             radius,
         );
         alpha.data = plane.data;
@@ -1102,7 +1095,11 @@ impl Mask {
             Some(alpha) if self.wants_pixels() => alpha.sample(u, v),
             _ => self.shape.weight(u, v),
         };
-        if self.inverted { 1.0 - weight } else { weight }
+        if self.inverted {
+            1.0 - weight
+        } else {
+            weight
+        }
     }
 
     pub fn field(&self, width: usize, height: usize, region: [f32; 4]) -> Vec<f32> {
@@ -1153,12 +1150,7 @@ impl Mask {
         };
 
         let back = inverted_map(map)?;
-        let corners = [
-            [covers[0], covers[1]],
-            [covers[2], covers[1]],
-            [covers[0], covers[3]],
-            [covers[2], covers[3]],
-        ];
+        let corners = [[covers[0], covers[1]], [covers[2], covers[1]], [covers[0], covers[3]], [covers[2], covers[3]]];
         let (mut top, mut bottom) = (f32::MAX, f32::MIN);
         for corner in corners {
             let v = mapped_point(back, corner)[1];
@@ -1174,6 +1166,142 @@ impl Mask {
         let last = (row_of(bottom).max(0.0) as usize + 1).min(height - 1);
         Some((first.min(height - 1), last))
     }
+}
+
+pub fn field_among(
+    masks: &[Mask],
+    index: usize,
+    width: usize,
+    height: usize,
+    region: [f32; 4],
+    map: [f32; 6],
+) -> Vec<f32> {
+    let Some(mask) = masks.get(index) else { return vec![0.0; width * height] };
+    let mut field = mask.field_through(width, height, region, map);
+    let others: Vec<&Mask> = mask
+        .minus_masks
+        .iter()
+        .filter(|id| **id != 0 && **id != mask.id)
+        .filter_map(|id| masks.iter().find(|other| other.id == *id))
+        .collect();
+    if others.is_empty() || width == 0 || height == 0 {
+        return field;
+    }
+    field.par_chunks_mut(width).enumerate().for_each(|(y, cells)| {
+        let v = region[1] + (y as f32 + 0.5) / height as f32 * region[3];
+        for (x, cell) in cells.iter_mut().enumerate() {
+            if *cell <= 0.0 {
+                continue;
+            }
+            let u = region[0] + (x as f32 + 0.5) / width as f32 * region[2];
+            let (mu, mv) = (map[0] * u + map[1] * v + map[2], map[3] * u + map[4] * v + map[5]);
+            for other in &others {
+                *cell *= 1.0 - other.region_weight(mu, mv);
+            }
+        }
+    });
+    field
+}
+
+pub fn outline(alpha: &Stored, long_edge: usize) -> Vec<Vec<[f32; 2]>> {
+    if alpha.width < 2 || alpha.height < 2 || long_edge < 2 {
+        return Vec::new();
+    }
+
+    let scale = long_edge as f32 / alpha.width.max(alpha.height) as f32;
+    let width = ((alpha.width as f32 * scale).round() as usize).clamp(2, alpha.width);
+    let height = ((alpha.height as f32 * scale).round() as usize).clamp(2, alpha.height);
+
+    let at = |x: usize, y: usize| -> bool {
+        let u = (x as f32 + 0.5) / width as f32;
+        let v = (y as f32 + 0.5) / height as f32;
+        alpha.sample(u, v) >= 0.5
+    };
+
+    let mut segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
+    let point = |x: f32, y: f32| [x / width as f32, y / height as f32];
+
+    for y in 0..height - 1 {
+        for x in 0..width - 1 {
+            let corners = [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
+            let case = (corners[0] as u8) | (corners[1] as u8) << 1 | (corners[2] as u8) << 2 | (corners[3] as u8) << 3;
+
+            let (fx, fy) = (x as f32, y as f32);
+            let top = point(fx + 1.0, fy + 0.5);
+            let right = point(fx + 1.5, fy + 1.0);
+            let bottom = point(fx + 1.0, fy + 1.5);
+            let left = point(fx + 0.5, fy + 1.0);
+
+            match case {
+                1 | 14 => segments.push((left, top)),
+                2 | 13 => segments.push((top, right)),
+                3 | 12 => segments.push((left, right)),
+                4 | 11 => segments.push((right, bottom)),
+                5 => {
+                    segments.push((left, top));
+                    segments.push((right, bottom));
+                }
+                6 | 9 => segments.push((top, bottom)),
+                7 | 8 => segments.push((left, bottom)),
+                10 => {
+                    segments.push((top, right));
+                    segments.push((left, bottom));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    chain(segments)
+}
+
+fn chain(segments: Vec<([f32; 2], [f32; 2])>) -> Vec<Vec<[f32; 2]>> {
+    use std::collections::HashMap;
+
+    fn key(at: [f32; 2]) -> (i32, i32) {
+        ((at[0] * 8192.0).round() as i32, (at[1] * 8192.0).round() as i32)
+    }
+
+    let mut starts: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for (index, (from, to)) in segments.iter().enumerate() {
+        starts.entry(key(*from)).or_default().push(index);
+        starts.entry(key(*to)).or_default().push(index);
+    }
+
+    let mut used = vec![false; segments.len()];
+    let mut paths: Vec<Vec<[f32; 2]>> = Vec::new();
+
+    for seed in 0..segments.len() {
+        if used[seed] {
+            continue;
+        }
+        used[seed] = true;
+        let mut path = vec![segments[seed].0, segments[seed].1];
+
+        for forward in [true, false] {
+            loop {
+                let tip = if forward { *path.last().unwrap() } else { path[0] };
+                let Some(candidates) = starts.get(&key(tip)) else { break };
+                let Some(&next) = candidates.iter().find(|index| !used[**index]) else {
+                    break;
+                };
+                used[next] = true;
+                let (from, to) = segments[next];
+                let far = if key(from) == key(tip) { to } else { from };
+                if forward {
+                    path.push(far);
+                } else {
+                    path.insert(0, far);
+                }
+            }
+        }
+
+        if path.len() > 2 {
+            paths.push(path);
+        }
+    }
+
+    paths
 }
 
 #[cfg(test)]
@@ -1331,8 +1459,7 @@ mod tests {
             mask.shift = shift;
             mask.shape_the_edge(&mut alpha);
             let row = h / 2;
-            let band =
-                (0..w).filter(|x| (0.02..0.98).contains(&alpha.data[row * w + x])).count();
+            let band = (0..w).filter(|x| (0.02..0.98).contains(&alpha.data[row * w + x])).count();
             let border = (0..w).find(|x| alpha.data[row * w + x] < 0.5).unwrap_or(w);
             (band, border)
         };
@@ -1379,11 +1506,7 @@ mod tests {
     #[test]
     fn feather_decides_how_wide_the_border_is() {
 
-        let mut mask = Mask::new(Shape::Radial {
-            centre: [0.5, 0.5],
-            radius: [0.3, 0.3],
-            feather: 0.0,
-        });
+        let mut mask = Mask::new(Shape::Radial { centre: [0.5, 0.5], radius: [0.3, 0.3], feather: 0.0 });
 
         let width_of_border = |mask: &Mask| {
             let mut alpha = mask.rasterise(None, &[], 256, 256);
@@ -1400,11 +1523,7 @@ mod tests {
 
     #[test]
     fn shifting_the_edge_shrinks_and_grows_the_mask() {
-        let mut mask = Mask::new(Shape::Radial {
-            centre: [0.5, 0.5],
-            radius: [0.3, 0.3],
-            feather: 0.4,
-        });
+        let mut mask = Mask::new(Shape::Radial { centre: [0.5, 0.5], radius: [0.3, 0.3], feather: 0.4 });
 
         let covered = |mask: &Mask| {
             let mut alpha = mask.rasterise(None, &[], 128, 128);
@@ -1673,11 +1792,7 @@ mod tests {
     #[test]
     fn a_found_mask_is_the_same_mask_on_a_tile() {
         let mut mask = Mask::new(Shape::Segment { classes: vec![2] });
-        mask.map = Pixels::of(&Alpha::new(
-            2,
-            2,
-            vec![0.0, 0.0, 1.0, 1.0],
-        ));
+        mask.map = Pixels::of(&Alpha::new(2, 2, vec![0.0, 0.0, 1.0, 1.0]));
 
         let whole = mask.field(20, 20, [0.0, 0.0, 1.0, 1.0]);
         let quarter = mask.field(40, 40, [0.5, 0.5, 0.5, 0.5]);
@@ -1748,16 +1863,12 @@ mod tests {
             return;
         }
         let (width, height) = (alpha.width(), alpha.height());
-        let corners: Vec<[f32; 2]> = stroke
-            .points
-            .iter()
-            .map(|p| [p[0] * width as f32, p[1] * height as f32])
-            .collect();
+        let corners: Vec<[f32; 2]> =
+            stroke.points.iter().map(|p| [p[0] * width as f32, p[1] * height as f32]).collect();
 
         let top = corners.iter().map(|p| p[1]).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-        let bottom = (corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil())
-            .min(height as f32 - 1.0)
-            .max(0.0) as usize;
+        let bottom =
+            (corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil()).min(height as f32 - 1.0).max(0.0) as usize;
 
         let mut coverage = vec![0.0f32; width];
         for y in top..=bottom {
@@ -1776,7 +1887,7 @@ mod tests {
                 }
                 crossings.sort_by(f32::total_cmp);
 
-                for span in crossings.chunks_exact(2) {
+                for span in crossings.as_chunks::<2>().0 {
                     let (from, to) = (span[0].max(0.0), span[1].min(width as f32));
                     if to <= from {
                         continue;
@@ -1971,11 +2082,7 @@ mod tests {
 
     #[test]
     fn a_hidden_mask_covers_nothing_even_inverted() {
-        let mut mask = Mask::new(Shape::Radial {
-            centre: [0.5, 0.5],
-            radius: [0.4, 0.4],
-            feather: 0.0,
-        });
+        let mut mask = Mask::new(Shape::Radial { centre: [0.5, 0.5], radius: [0.4, 0.4], feather: 0.0 });
         assert!(mask.weight(0.5, 0.5) > 0.9, "it covers its middle to start with");
 
         mask.visible = false;
@@ -1988,11 +2095,7 @@ mod tests {
 
     #[test]
     fn opacity_fades_the_region_the_mask_settled_on() {
-        let mut mask = Mask::new(Shape::Radial {
-            centre: [0.5, 0.5],
-            radius: [0.4, 0.4],
-            feather: 0.0,
-        });
+        let mut mask = Mask::new(Shape::Radial { centre: [0.5, 0.5], radius: [0.4, 0.4], feather: 0.0 });
         mask.opacity = 0.5;
         assert!((mask.weight(0.5, 0.5) - 0.5).abs() < 1e-6);
         assert_eq!(mask.weight(0.0, 0.0), 0.0);
@@ -2055,136 +2158,4 @@ mod tests {
         assert!(older.points[0].enabled);
         assert!(older.strokes[0].enabled);
     }
-}
-
-pub fn field_among(masks: &[Mask], index: usize, width: usize, height: usize, region: [f32; 4], map: [f32; 6]) -> Vec<f32> {
-    let Some(mask) = masks.get(index) else { return vec![0.0; width * height] };
-    let mut field = mask.field_through(width, height, region, map);
-    let others: Vec<&Mask> = mask
-        .minus_masks
-        .iter()
-        .filter(|id| **id != 0 && **id != mask.id)
-        .filter_map(|id| masks.iter().find(|other| other.id == *id))
-        .collect();
-    if others.is_empty() || width == 0 || height == 0 {
-        return field;
-    }
-    field.par_chunks_mut(width).enumerate().for_each(|(y, cells)| {
-        let v = region[1] + (y as f32 + 0.5) / height as f32 * region[3];
-        for (x, cell) in cells.iter_mut().enumerate() {
-            if *cell <= 0.0 {
-                continue;
-            }
-            let u = region[0] + (x as f32 + 0.5) / width as f32 * region[2];
-            let (mu, mv) = (map[0] * u + map[1] * v + map[2], map[3] * u + map[4] * v + map[5]);
-            for other in &others {
-                *cell *= 1.0 - other.region_weight(mu, mv);
-            }
-        }
-    });
-    field
-}
-
-pub fn outline(alpha: &Stored, long_edge: usize) -> Vec<Vec<[f32; 2]>> {
-    if alpha.width < 2 || alpha.height < 2 || long_edge < 2 {
-        return Vec::new();
-    }
-
-    let scale = long_edge as f32 / alpha.width.max(alpha.height) as f32;
-    let width = ((alpha.width as f32 * scale).round() as usize).clamp(2, alpha.width);
-    let height = ((alpha.height as f32 * scale).round() as usize).clamp(2, alpha.height);
-
-    let at = |x: usize, y: usize| -> bool {
-        let u = (x as f32 + 0.5) / width as f32;
-        let v = (y as f32 + 0.5) / height as f32;
-        alpha.sample(u, v) >= 0.5
-    };
-
-    let mut segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
-    let point = |x: f32, y: f32| [x / width as f32, y / height as f32];
-
-    for y in 0..height - 1 {
-        for x in 0..width - 1 {
-            let corners =
-                [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
-            let case = (corners[0] as u8) | (corners[1] as u8) << 1
-                | (corners[2] as u8) << 2
-                | (corners[3] as u8) << 3;
-
-            let (fx, fy) = (x as f32, y as f32);
-            let top = point(fx + 1.0, fy + 0.5);
-            let right = point(fx + 1.5, fy + 1.0);
-            let bottom = point(fx + 1.0, fy + 1.5);
-            let left = point(fx + 0.5, fy + 1.0);
-
-            match case {
-                1 | 14 => segments.push((left, top)),
-                2 | 13 => segments.push((top, right)),
-                3 | 12 => segments.push((left, right)),
-                4 | 11 => segments.push((right, bottom)),
-                5 => {
-                    segments.push((left, top));
-                    segments.push((right, bottom));
-                }
-                6 | 9 => segments.push((top, bottom)),
-                7 | 8 => segments.push((left, bottom)),
-                10 => {
-                    segments.push((top, right));
-                    segments.push((left, bottom));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    chain(segments)
-}
-
-fn chain(segments: Vec<([f32; 2], [f32; 2])>) -> Vec<Vec<[f32; 2]>> {
-    use std::collections::HashMap;
-
-    fn key(at: [f32; 2]) -> (i32, i32) {
-        ((at[0] * 8192.0).round() as i32, (at[1] * 8192.0).round() as i32)
-    }
-
-    let mut starts: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-    for (index, (from, to)) in segments.iter().enumerate() {
-        starts.entry(key(*from)).or_default().push(index);
-        starts.entry(key(*to)).or_default().push(index);
-    }
-
-    let mut used = vec![false; segments.len()];
-    let mut paths: Vec<Vec<[f32; 2]>> = Vec::new();
-
-    for seed in 0..segments.len() {
-        if used[seed] {
-            continue;
-        }
-        used[seed] = true;
-        let mut path = vec![segments[seed].0, segments[seed].1];
-
-        for forward in [true, false] {
-            loop {
-                let tip = if forward { *path.last().unwrap() } else { path[0] };
-                let Some(candidates) = starts.get(&key(tip)) else { break };
-                let Some(&next) = candidates.iter().find(|index| !used[**index]) else {
-                    break;
-                };
-                used[next] = true;
-                let (from, to) = segments[next];
-                let far = if key(from) == key(tip) { to } else { from };
-                if forward {
-                    path.push(far);
-                } else {
-                    path.insert(0, far);
-                }
-            }
-        }
-
-        if path.len() > 2 {
-            paths.push(path);
-        }
-    }
-
-    paths
 }

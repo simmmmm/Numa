@@ -18,14 +18,7 @@ pub fn luminance(frame: &RgbImage, low: f32, high: f32, softness: f32, width: us
     })
 }
 
-pub fn colour(
-    frame: &RgbImage,
-    hue: f32,
-    spread: f32,
-    saturation: f32,
-    width: usize,
-    height: usize,
-) -> Alpha {
+pub fn colour(frame: &RgbImage, hue: f32, spread: f32, saturation: f32, width: usize, height: usize) -> Alpha {
     let wanted = hue.rem_euclid(360.0) / 60.0;
     let spread = (spread.clamp(0.0, 180.0) / 60.0).max(1e-3);
     let floor = saturation.clamp(0.0, 1.0);
@@ -43,12 +36,7 @@ pub fn colour(
     })
 }
 
-fn sample_into(
-    frame: &RgbImage,
-    width: usize,
-    height: usize,
-    of: impl Fn([f32; 3]) -> f32 + Sync,
-) -> Alpha {
+fn sample_into(frame: &RgbImage, width: usize, height: usize, of: impl Fn([f32; 3]) -> f32 + Sync) -> Alpha {
     use rayon::prelude::*;
 
     let mut data = vec![0.0f32; width * height];
@@ -63,11 +51,7 @@ fn sample_into(
             let sx = ((x as f32 + 0.5) / width as f32 * frame.width() as f32) as u32;
             let sx = sx.min(frame.width() - 1);
             let pixel = frame.get_pixel(sx, sy).0;
-            *cell = of([
-                pixel[0] as f32 / 255.0,
-                pixel[1] as f32 / 255.0,
-                pixel[2] as f32 / 255.0,
-            ]);
+            *cell = of([pixel[0] as f32 / 255.0, pixel[1] as f32 / 255.0, pixel[2] as f32 / 255.0]);
         }
     });
 

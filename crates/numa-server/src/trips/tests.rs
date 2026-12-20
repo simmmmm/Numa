@@ -27,19 +27,48 @@ fn a_trip_is_proposed_made_from_the_same_photographs_and_undone() {
     assert!(chapters[0]["place"].is_null() && chapters[0]["shown"].as_array().unwrap().len() == 3);
     assert_eq!(chapters[0]["count"], 3);
 
-    let (status, made) = json_of("POST", "/api/v1/trips", sam, json!({ "ids": fixture.ids, "name": "Trip Ten Weekend", "names": ["The Garden"] }));
+    let (status, made) = json_of(
+        "POST",
+        "/api/v1/trips",
+        sam,
+        json!({ "ids": fixture.ids, "name": "Trip Ten Weekend", "names": ["The Garden"] }),
+    );
     assert_eq!(status, 200, "{made}");
     let key = made["album"].as_str().unwrap().to_string();
     let (_, page) = json_of("GET", &format!("/api/v1/albums/{key}/page"), sam, Value::Null);
-    assert_eq!((page["name"].as_str(), page["kind"].as_str(), page["count"].as_i64()), (Some("Trip Ten Weekend"), Some("trip"), Some(3)));
+    assert_eq!(
+        (page["name"].as_str(), page["kind"].as_str(), page["count"].as_i64()),
+        (Some("Trip Ten Weekend"), Some("trip"), Some(3))
+    );
     assert_eq!(page["chapters"][0]["name"], "The Garden", "the name typed over the proposal's");
     assert_eq!((page["chapters"][0]["count"].as_i64(), page["loose"].as_i64()), (Some(3), Some(0)));
 
     let chapter = page["chapters"][0]["key"].as_str().unwrap();
-    let (status, given) = json_of("GET", &format!("/api/v1/albums/{key}/candidates?chapter={chapter}"), sam, Value::Null);
+    let (status, given) =
+        json_of("GET", &format!("/api/v1/albums/{key}/candidates?chapter={chapter}"), sam, Value::Null);
     assert_eq!(status, 200, "{given}");
-    assert!(given["photos"].as_array().unwrap().iter().all(|photo| !fixture.ids.contains(&photo["id"].as_i64().unwrap())), "what is in the chapter is not given again");
+    assert!(
+        given["photos"].as_array().unwrap().iter().all(|photo| !fixture.ids.contains(&photo["id"].as_i64().unwrap())),
+        "what is in the chapter is not given again"
+    );
     assert_eq!(json_of("GET", &format!("/api/v1/albums/{key}/candidates?chapter=nothing"), sam, Value::Null).0, 404);
+
+    let outside: Vec<i64> =
+        given["photos"].as_array().unwrap().iter().map(|photo| photo["id"].as_i64().unwrap()).collect();
+    let asked: Vec<String> = outside.iter().chain(&fixture.ids).map(i64::to_string).collect();
+    let (status, these) = json_of(
+        "GET",
+        &format!("/api/v1/albums/{key}/candidates?chapter={chapter}&ids={}", asked.join(",")),
+        sam,
+        Value::Null,
+    );
+    assert_eq!(status, 200, "{these}");
+    let mut got: Vec<i64> =
+        these["photos"].as_array().unwrap().iter().map(|photo| photo["id"].as_i64().unwrap()).collect();
+    let mut want = outside.clone();
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(got, want);
 
     assert_eq!(json_of("DELETE", &format!("/api/v1/albums/{key}"), sam, Value::Null).0, 200);
     assert_eq!(json_of("GET", &format!("/api/v1/albums/{key}/page"), sam, Value::Null).0, 404);

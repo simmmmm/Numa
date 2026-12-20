@@ -69,7 +69,9 @@ impl Plane {
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let p = |xx: usize, yy: usize| self.data[yy * self.width + xx];
         let (a, b, c, d) = (p(x0, y0), p(x0 + 1, y0), p(x0, y0 + 1), p(x0 + 1, y0 + 1));
-        Some(std::array::from_fn(|k| (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy))
+        Some(std::array::from_fn(|k| {
+            (a[k] * (1.0 - fx) + b[k] * fx) * (1.0 - fy) + (c[k] * (1.0 - fx) + d[k] * fx) * fy
+        }))
     }
 }
 
@@ -119,7 +121,8 @@ impl Views {
         let step = (ow / w as f32).min(oh / h as f32);
         let origin = [(ow - step * w as f32) / 2.0, (oh - step * h as f32) / 2.0];
 
-        let luma_of_ours = Plane { width: ours.width, height: ours.height, data: ours.data.iter().map(|p| [luma(*p); 3]).collect() };
+        let luma_of_ours =
+            Plane { width: ours.width, height: ours.height, data: ours.data.iter().map(|p| [luma(*p); 3]).collect() };
         let inner = |x: usize, y: usize| {
             let (mx, my) = ((w as f32 * MARGIN) as usize, (h as f32 * MARGIN) as usize);
             x >= mx && y >= my && x < w - mx && y < h - my
@@ -145,7 +148,11 @@ impl Views {
             let [n, sa, sb, sab, saa, sbb] = sums;
             let cov = sab - sa * sb / n;
             let spread = ((saa - sa * sa / n) * (sbb - sb * sb / n)).sqrt();
-            if n < 100.0 || spread <= 0.0 { -1.0 } else { (cov / spread) as f32 }
+            if n < 100.0 || spread <= 0.0 {
+                -1.0
+            } else {
+                (cov / spread) as f32
+            }
         };
         let best = |points: &[(usize, usize, f32)], candidates: Vec<(f32, [f32; 2])>| {
             candidates
@@ -155,25 +162,45 @@ impl Views {
         };
 
         let coarse = (-6..=10)
-            .flat_map(|s| (-4..=4).flat_map(move |dy| (-4..=4).map(move |dx| (1.0 + s as f32 * 0.01, [dx as f32 * 2.0, dy as f32 * 2.0]))))
+            .flat_map(|s| {
+                (-4..=4).flat_map(move |dy| {
+                    (-4..=4).map(move |dx| (1.0 + s as f32 * 0.01, [dx as f32 * 2.0, dy as f32 * 2.0]))
+                })
+            })
             .collect();
         let (_, scale, shift) = best(&points(6), coarse);
         let fine = (-4..=4)
             .flat_map(|s| {
-                (-4..=4).flat_map(move |dy| (-4..=4).map(move |dx| (scale + s as f32 * 0.0025, [shift[0] + dx as f32 * 0.5, shift[1] + dy as f32 * 0.5])))
+                (-4..=4).flat_map(move |dy| {
+                    (-4..=4).map(move |dx| {
+                        (scale + s as f32 * 0.0025, [shift[0] + dx as f32 * 0.5, shift[1] + dy as f32 * 0.5])
+                    })
+                })
             })
             .collect();
         let points = points(3);
         let (_, scale, shift) = best(&points, fine);
         let finer = (-2..=2)
-            .flat_map(|dy| (-2..=2).map(move |dx| (scale, [shift[0] + dx as f32 * 0.125, shift[1] + dy as f32 * 0.125])))
+            .flat_map(|dy| {
+                (-2..=2).map(move |dx| (scale, [shift[0] + dx as f32 * 0.125, shift[1] + dy as f32 * 0.125]))
+            })
             .collect();
         let (correlation, scale, shift) = best(&points, finer);
         if !(correlation >= LEAST_CORRELATION) {
             return Err("The camera's JPEG does not match this frame".into());
         }
         let mapping = Mapping { origin, step, size: [w, h], scale, shift };
-        let mut views = Views { width: w, height: h, ours: Vec::new(), camera: camera.data, usable: Vec::new(), scale, shift, correlation, mapping };
+        let mut views = Views {
+            width: w,
+            height: h,
+            ours: Vec::new(),
+            camera: camera.data,
+            usable: Vec::new(),
+            scale,
+            shift,
+            correlation,
+            mapping,
+        };
         let (lined, inside) = views.line_up_plane(&ours);
         views.usable = (0..w * h).map(|i| inside[i] && inner(i % w, i / w)).collect();
         views.ours = lined;
@@ -228,7 +255,8 @@ impl Views {
 
 pub fn fit(document: &Document) -> Result<LookFit, String> {
     let views = Views::of(document)?;
-    numa_core::camera_look::fit(&views.pairs(BLOCK, |_, _| true)).ok_or_else(|| "The camera's JPEG is too small or too clipped to follow".into())
+    numa_core::camera_look::fit(&views.pairs(BLOCK, |_, _| true))
+        .ok_or_else(|| "The camera's JPEG is too small or too clipped to follow".into())
 }
 
 fn kept_fit(document: &Document) -> Result<LookFit, String> {
@@ -336,10 +364,20 @@ mod tests {
             let v = 0.5 + 0.3 * (x * 0.13).sin() * (y * 0.07).cos();
             [v, (v * 0.8 + 0.1 * (x * 0.05).cos()).clamp(0.0, 1.0), (1.0 - v) * 0.7]
         };
-        let ours = Plane { width: w, height: h, data: (0..w * h).map(|i| scene((i % w) as f32, (i / w) as f32)).collect() };
-        let camera = Plane { width: w, height: h, data: (0..w * h).map(|i| scene((i % w) as f32 + 2.0, (i / w) as f32 - 3.0)).collect() };
+        let ours =
+            Plane { width: w, height: h, data: (0..w * h).map(|i| scene((i % w) as f32, (i / w) as f32)).collect() };
+        let camera = Plane {
+            width: w,
+            height: h,
+            data: (0..w * h).map(|i| scene((i % w) as f32 + 2.0, (i / w) as f32 - 3.0)).collect(),
+        };
         let views = Views::line_up_first(ours, camera).unwrap();
-        assert!((views.shift[0] - 2.0).abs() < 0.3 && (views.shift[1] + 3.0).abs() < 0.3, "{:?} at {}", views.shift, views.scale);
+        assert!(
+            (views.shift[0] - 2.0).abs() < 0.3 && (views.shift[1] + 3.0).abs() < 0.3,
+            "{:?} at {}",
+            views.shift,
+            views.scale
+        );
         assert!(views.correlation > 0.99);
         let fit = numa_core::camera_look::fit(&views.pairs(BLOCK, |_, _| true)).unwrap();
         for p in [[0.2, 0.4, 0.3], [0.7, 0.6, 0.2], [0.5, 0.5, 0.5]] {

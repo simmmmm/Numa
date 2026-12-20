@@ -39,7 +39,9 @@ fn split_names(text: &str, names: &[String]) -> (Vec<Vec<String>>, String) {
     whole.sort_by_key(|name| std::cmp::Reverse(name.split_whitespace().count()));
     for name in whole {
         let parts: Vec<String> = name.split_whitespace().map(folded).collect();
-        if let Some(at) = left.windows(parts.len()).position(|run| run.iter().map(|word| folded(word)).eq(parts.iter().cloned())) {
+        if let Some(at) =
+            left.windows(parts.len()).position(|run| run.iter().map(|word| folded(word)).eq(parts.iter().cloned()))
+        {
             left.drain(at..at + parts.len());
             groups.push(vec![name.clone()]);
         }
@@ -59,9 +61,42 @@ fn split_names(text: &str, names: &[String]) -> (Vec<Vec<String>>, String) {
 }
 
 pub fn folded(text: &str) -> String {
-    const FROM: &str = concat!("àáâãäåāăą", "çćč", "ď", "èéêëēėęě", "ìíîïīį", "ł", "ñńň", "òóôõöøōő", "ř", "śšş", "ť", "ùúûüūůűų", "ýÿ", "źżž");
-    const TO: &str = concat!("aaaaaaaaa", "ccc", "d", "eeeeeeee", "iiiiii", "l", "nnn", "oooooooo", "r", "sss", "t", "uuuuuuuu", "yy", "zzz");
-    text.to_lowercase().chars().map(|c| FROM.chars().position(|from| from == c).and_then(|at| TO.chars().nth(at)).unwrap_or(c)).collect()
+    const FROM: &str = concat!(
+        "àáâãäåāăą",
+        "çćč",
+        "ď",
+        "èéêëēėęě",
+        "ìíîïīį",
+        "ł",
+        "ñńň",
+        "òóôõöøōő",
+        "ř",
+        "śšş",
+        "ť",
+        "ùúûüūůűų",
+        "ýÿ",
+        "źżž"
+    );
+    const TO: &str = concat!(
+        "aaaaaaaaa",
+        "ccc",
+        "d",
+        "eeeeeeee",
+        "iiiiii",
+        "l",
+        "nnn",
+        "oooooooo",
+        "r",
+        "sss",
+        "t",
+        "uuuuuuuu",
+        "yy",
+        "zzz"
+    );
+    text.to_lowercase()
+        .chars()
+        .map(|c| FROM.chars().position(|from| from == c).and_then(|at| TO.chars().nth(at)).unwrap_or(c))
+        .collect()
 }
 
 #[cfg(test)]

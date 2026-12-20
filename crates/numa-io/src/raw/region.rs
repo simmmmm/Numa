@@ -9,9 +9,9 @@ use numa_core::lens::{bilinear, geometry_fit, Centre, LensProfile};
 use numa_core::profile::DngProfile;
 
 use super::{
-    balance, camera_midtone, camera_profile, canon_multi_exposure, demosaic_on_processor, dump_without_rendering,
-    dump_without_vignetting, film_mode, find_rendering, flat, lens_for, match_camera_exposure, median_of_nine, monochrome,
-    covered, dng_baseline, Demosaic, Laps, BASELINE_EV, BLACK_FLOOR, EXPOSURE_STRIDE,
+    balance, camera_midtone, camera_profile, canon_multi_exposure, covered, demosaic_on_processor, dng_baseline,
+    dump_without_rendering, dump_without_vignetting, film_mode, find_rendering, flat, lens_for, match_camera_exposure,
+    median_of_nine, monochrome, Demosaic, Laps, BASELINE_EV, BLACK_FLOOR, EXPOSURE_STRIDE,
 };
 
 pub struct Regions {
@@ -62,7 +62,9 @@ impl Regions {
             let source = rawler::rawsource::RawSource::new(path).map_err(|e| fail(e.to_string()))?;
             let decoder = rawler::get_decoder(&source).map_err(|e| fail(e.to_string()))?;
             laps.lap("read");
-            let mut raw = decoder.raw_image(&source, &RawDecodeParams::default(), false).map_err(|e| fail(super::high_efficiency::explained(path, e)))?;
+            let mut raw = decoder
+                .raw_image(&source, &RawDecodeParams::default(), false)
+                .map_err(|e| fail(super::high_efficiency::explained(path, e)))?;
             laps.lap("decode");
             super::photosites::fix(&mut raw);
             laps.lap("photosites");
@@ -81,14 +83,25 @@ impl Regions {
             let flips = metadata
                 .as_ref()
                 .and_then(|meta| meta.exif.orientation)
-                .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
+                .and_then(rawler::Orientation::from_u16)
+                .unwrap_or(rawler::Orientation::Normal)
                 .to_flips();
             let film_mode = film_mode(path).map(str::to_string);
             laps.lap("metadata");
 
             #[cfg(feature = "gpu")]
             if card {
-                if let Some((image, _)) = super::gpu::develop(&raw, path, Demosaic::Best, flips, profile.as_ref(), &mut wanted, lift, &mut laps, true) {
+                if let Some((image, _)) = super::gpu::develop(
+                    &raw,
+                    path,
+                    Demosaic::Best,
+                    flips,
+                    profile.as_ref(),
+                    &mut wanted,
+                    lift,
+                    &mut laps,
+                    true,
+                ) {
                     laps.report("regions", path);
                     return Ok(Self::cut_from(image, profile, rendering, film_mode));
                 }
@@ -130,7 +143,12 @@ impl Regions {
         Ok(regions)
     }
 
-    fn cut_from(image: LinearImage, profile: Option<CameraProfile>, rendering: Option<Arc<DngProfile>>, film_mode: Option<String>) -> Regions {
+    fn cut_from(
+        image: LinearImage,
+        profile: Option<CameraProfile>,
+        rendering: Option<Arc<DngProfile>>,
+        film_mode: Option<String>,
+    ) -> Regions {
         let (width, height) = (image.width as usize, image.height as usize);
         Regions {
             clip: image.clip.unwrap_or(f32::INFINITY),
@@ -228,8 +246,10 @@ impl Regions {
         let mut out = vec![0.0f32; width * height * 3];
         out.par_chunks_mut(width * 3).enumerate().for_each(|(y, row)| {
             for x in 0..width {
-                for (channel, (sx, sy)) in self.centre.source(profile, self.fit, x0 + x, y0 + y).into_iter().enumerate() {
-                    row[x * 3 + channel] = bilinear(self.width, self.height, sx, sy, |x, y| read[((y - ry) * rw + x - rx) * 3 + channel]);
+                for (channel, (sx, sy)) in self.centre.source(profile, self.fit, x0 + x, y0 + y).into_iter().enumerate()
+                {
+                    row[x * 3 + channel] =
+                        bilinear(self.width, self.height, sx, sy, |x, y| read[((y - ry) * rw + x - rx) * 3 + channel]);
                 }
             }
         });
@@ -285,9 +305,15 @@ impl Regions {
         let (left, right) = (x.saturating_sub(1), (x + 1).min(self.width - 1));
         let (above, below) = (y.saturating_sub(1), (y + 1).min(self.height - 1));
         let around = [
-            at(left, above), at(x, above), at(right, above),
-            at(left, y), pixel, at(right, y),
-            at(left, below), at(x, below), at(right, below),
+            at(left, above),
+            at(x, above),
+            at(right, above),
+            at(left, y),
+            pixel,
+            at(right, y),
+            at(left, below),
+            at(x, below),
+            at(right, below),
         ];
         let green = pixel[1];
         for channel in [0usize, 2] {
@@ -360,7 +386,12 @@ mod tests {
             let regions = Regions::open_on(&path, false).unwrap();
             let (width, height) = regions.size();
             assert_eq!((width, height), (full.width, full.height), "{file}");
-            for [x, y, w, h] in [[width / 3, height / 3, 401, 299], [0, 0, 64, 48], [width - 65, height - 49, 65, 49], [0, 0, width, height]] {
+            for [x, y, w, h] in [
+                [width / 3, height / 3, 401, 299],
+                [0, 0, 64, 48],
+                [width - 65, height - 49, 65, 49],
+                [0, 0, width, height],
+            ] {
                 let region = regions.region([x, y, w, h]);
                 let same = (0..h).all(|row| {
                     let from = ((y + row) * width + x) as usize * 3;

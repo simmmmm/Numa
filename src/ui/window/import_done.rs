@@ -50,7 +50,13 @@ pub(super) struct Kept {
     pub(super) placed: usize,
 }
 
-pub(super) fn plan(card: &Card, places: &[Place], pattern: &str, marks: &HashMap<PathBuf, (u8, Flag)>, second: Option<&Path>) -> Vec<Item> {
+pub(super) fn plan(
+    card: &Card,
+    places: &[Place],
+    pattern: &str,
+    marks: &HashMap<PathBuf, (u8, Flag)>,
+    second: Option<&Path>,
+) -> Vec<Item> {
     let offset = import_offset();
     let mut items = Vec::new();
     for (shoot, place) in card.shoots.iter().zip(places) {
@@ -86,7 +92,8 @@ pub(super) fn run_checked(state: &App, items: Vec<Item>, run: Run) {
     text.set_text(&format!("Importing {}", places::grouped(total as i64)));
     let stop = Arc::new(AtomicBool::new(false));
     progress.connect_button_clicked(glib::clone!(
-        #[strong] stop,
+        #[strong]
+        stop,
         move |_| stop.store(true, Ordering::Relaxed)
     ));
     let counts: Arc<[AtomicUsize; 3]> = Arc::default();
@@ -145,15 +152,29 @@ pub(super) fn run_checked(state: &App, items: Vec<Item>, run: Run) {
         let second_root = run.second.clone();
         let (card_name, check) = (run.card_name.clone(), run.check);
         let when = glib::DateTime::now_local().ok();
-        let stamp = when.as_ref().and_then(|now| now.format("%Y-%m-%d-%H%M").ok()).map_or_else(|| "import".into(), |text| text.to_string());
-        let said = when.as_ref().and_then(|now| now.format("%-d %b %Y %H:%M").ok()).map(|text| text.to_string()).unwrap_or_default();
+        let stamp = when
+            .as_ref()
+            .and_then(|now| now.format("%Y-%m-%d-%H%M").ok())
+            .map_or_else(|| "import".into(), |text| text.to_string());
+        let said = when
+            .as_ref()
+            .and_then(|now| now.format("%-d %b %Y %H:%M").ok())
+            .map(|text| text.to_string())
+            .unwrap_or_default();
         let rest = gio::spawn_blocking(move || {
             let report = later.join(report);
             let header = receipt_header(&said, &card_name, check, &report, second_root.as_deref());
             let files: Vec<receipt::Entry> = report
                 .landed
                 .iter()
-                .map(|landed| (landed.hash, landed.to.parent().unwrap_or(&landed.to).to_path_buf(), landed.to.clone(), landed.second.clone()))
+                .map(|landed| {
+                    (
+                        landed.hash,
+                        landed.to.parent().unwrap_or(&landed.to).to_path_buf(),
+                        landed.to.clone(),
+                        landed.second.clone(),
+                    )
+                })
                 .collect();
             let receipts = receipt::write_all(&files, second_root.as_deref(), &stamp, &header);
             (report, receipts)
@@ -256,7 +277,8 @@ fn catalogue(state: &App, run: &Run, report: &Report, scans: &[(PathBuf, Scan)])
     let mut placed: Vec<(i64, f64, f64)> = Vec::new();
     for library in &touched {
         let photos = state.catalog.photos(library.id, &Filter::default()).unwrap_or_default();
-        let by_path: HashMap<&Path, &numa::io::catalog::Photo> = photos.iter().map(|photo| (photo.path.as_path(), photo)).collect();
+        let by_path: HashMap<&Path, &numa::io::catalog::Photo> =
+            photos.iter().map(|photo| (photo.path.as_path(), photo)).collect();
         for landed in &report.landed {
             let Some(photo) = by_path.get(landed.to.as_path()) else { continue };
             let (stars, flag) = run.marks.get(&landed.card).copied().unwrap_or((0, Flag::None));
@@ -307,22 +329,24 @@ pub(super) fn name_of(path: &Path) -> String {
 }
 
 pub(super) fn place_label(path: &Path) -> String {
-    let mount = gio::VolumeMonitor::get().mounts().into_iter().find(|mount| {
-        mount.root().path().is_some_and(|root| path.starts_with(&root) && root.parent().is_some())
-    });
+    let mount = gio::VolumeMonitor::get()
+        .mounts()
+        .into_iter()
+        .find(|mount| mount.root().path().is_some_and(|root| path.starts_with(&root) && root.parent().is_some()));
     match mount {
         Some(mount) if path.file_name().is_some() => format!("{} \u{b7} {}", mount.name(), name_of(path)),
         _ => path.display().to_string(),
     }
 }
 
-pub(super) fn recheck_row(state: &App) -> adw::SwitchRow {
+pub(super) fn recheck_row(state: &App, title: &str, text: &str) -> adw::SwitchRow {
     let row = adw::SwitchRow::new();
-    row.set_title("Check Copies Again");
-    row.set_subtitle("Once a month, while Numa is idle");
+    row.set_title(title);
+    row.set_subtitle(text);
     row.set_active(state.catalog.setting(RECHECK).as_deref() != Some("no"));
     row.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |row| {
             let _ = state.catalog.set_setting(RECHECK, if row.is_active() { "yes" } else { "no" });
         }
@@ -335,7 +359,8 @@ pub(super) fn recheck_now_and_then(state: &App) {
     glib::timeout_add_seconds_local_once(RECHECK_AFTER, move || {
         let now = glib::DateTime::now_utc().map_or(0, |now| now.to_unix());
         let last: i64 = state.catalog.setting(RECHECK_LAST).and_then(|last| last.parse().ok()).unwrap_or(0);
-        if state.catalog.setting(RECHECK).as_deref() == Some("no") || numa::core::power::frugal() || now - last < MONTH {
+        if state.catalog.setting(RECHECK).as_deref() == Some("no") || numa::core::power::frugal() || now - last < MONTH
+        {
             return;
         }
         let mut roots: Vec<PathBuf> = state.libraries.all.borrow().iter().map(|library| library.path.clone()).collect();
@@ -358,7 +383,11 @@ pub(super) fn recheck_now_and_then(state: &App) {
                 let more = if differ.len() > 2 { format!(" and {} more", differ.len() - 2) } else { String::new() };
                 let toast = adw::Toast::new(&glib::markup_escape_text(&format!(
                     "{} no longer the same as when imported: {}{more}",
-                    if differ.len() == 1 { "1 photograph is".to_string() } else { format!("{} photographs are", differ.len()) },
+                    if differ.len() == 1 {
+                        "1 photograph is".to_string()
+                    } else {
+                        format!("{} photographs are", differ.len())
+                    },
                     names.join(", ")
                 )));
                 toast.set_timeout(0);

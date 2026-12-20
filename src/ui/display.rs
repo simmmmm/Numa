@@ -16,14 +16,26 @@ pub fn texture(image: &image::RgbImage) -> gdk::Texture {
     let display = SCREEN.with(|screen| screen.borrow().0.clone());
     let (width, height) = (image.width() as i32, image.height() as i32);
     let bytes = numa::render::display::to_bgra(image, display.as_deref());
-    gdk::MemoryTexture::new(width, height, gdk::MemoryFormat::B8g8r8a8Premultiplied, &glib::Bytes::from_owned(bytes), width as usize * 4)
-        .upcast()
+    gdk::MemoryTexture::new(
+        width,
+        height,
+        gdk::MemoryFormat::B8g8r8a8Premultiplied,
+        &glib::Bytes::from_owned(bytes),
+        width as usize * 4,
+    )
+    .upcast()
 }
 
 pub fn unconverted(image: image::RgbImage) -> gdk::Texture {
     let (width, height) = (image.width() as i32, image.height() as i32);
-    gdk::MemoryTexture::new(width, height, gdk::MemoryFormat::R8g8b8, &glib::Bytes::from_owned(image.into_raw()), width as usize * 3)
-        .upcast()
+    gdk::MemoryTexture::new(
+        width,
+        height,
+        gdk::MemoryFormat::R8g8b8,
+        &glib::Bytes::from_owned(image.into_raw()),
+        width as usize * 3,
+    )
+    .upcast()
 }
 
 pub fn described() -> String {
@@ -59,11 +71,17 @@ pub fn watch(changed: impl Fn() + 'static) {
 
 fn look() {
     let (display, said) = match find() {
-        Found::Profile { title, filename } => match std::fs::read(&filename).map_err(|err| err.to_string()).and_then(|bytes| Display::from_icc(&bytes)) {
-            Ok(Some(display)) => (Some(Rc::new(display)), format!("{title} (automatic)")),
-            Ok(None) => (None, format!("{title} — sRGB, nothing to convert")),
-            Err(err) => (None, format!("{title} — not used: {err}")),
-        },
+        Found::Profile { title, filename } => {
+            match std::fs::read(&filename).map_err(|err| err.to_string()).and_then(|bytes| Display::from_icc(&bytes)) {
+                Ok(Some(display)) => (Some(Rc::new(display)), format!("{title} (automatic)")),
+                Ok(None) => (None, format!("{title} — sRGB, nothing to convert")),
+
+                Err(err) => {
+                    log::warn!("display profile {filename:?}: {err}");
+                    (None, format!("{title} — not used: Numa could not read its colour profile"))
+                }
+            }
+        }
         Found::Compositor(mode) => (None, format!("Colour managed by GNOME ({mode} mode)")),
         Found::Nothing(why) => (None, why),
     };
@@ -85,7 +103,17 @@ fn find() -> Found {
     };
     let call = |path: &str, interface: &str, method: &str, args: Option<&glib::Variant>| {
         system
-            .call_sync(Some("org.freedesktop.ColorManager"), path, interface, method, args, None, gio::DBusCallFlags::NONE, TIMEOUT, gio::Cancellable::NONE)
+            .call_sync(
+                Some("org.freedesktop.ColorManager"),
+                path,
+                interface,
+                method,
+                args,
+                None,
+                gio::DBusCallFlags::NONE,
+                TIMEOUT,
+                gio::Cancellable::NONE,
+            )
             .ok()
     };
     let property = |path: &str, interface: &str, name: &str| {
@@ -93,7 +121,12 @@ fn find() -> Found {
             .map(|reply| reply.child_value(0).as_variant().unwrap_or(reply))
     };
 
-    let Some(devices) = call("/org/freedesktop/ColorManager", "org.freedesktop.ColorManager", "GetDevicesByKind", Some(&("display",).to_variant())) else {
+    let Some(devices) = call(
+        "/org/freedesktop/ColorManager",
+        "org.freedesktop.ColorManager",
+        "GetDevicesByKind",
+        Some(&("display",).to_variant()),
+    ) else {
         return Found::Nothing("sRGB — colord is not running".to_string());
     };
 
@@ -103,9 +136,13 @@ fn find() -> Found {
         let Some(profiles) = property(&path, "org.freedesktop.ColorManager.Device", "Profiles") else { continue };
         let Some(profile) = profiles.iter().next().and_then(|first| first.str().map(str::to_string)) else { continue };
         let metadata = property(&path, "org.freedesktop.ColorManager.Device", "Metadata");
-        let entry = |key: &str| metadata.as_ref().and_then(|dict| {
-            dict.iter().find(|pair| pair.child_value(0).str() == Some(key)).and_then(|pair| pair.child_value(1).str().map(str::to_string))
-        });
+        let entry = |key: &str| {
+            metadata.as_ref().and_then(|dict| {
+                dict.iter()
+                    .find(|pair| pair.child_value(0).str() == Some(key))
+                    .and_then(|pair| pair.child_value(1).str().map(str::to_string))
+            })
+        };
         let primary = entry("OutputPriority").as_deref() == Some("primary");
         if chosen.is_none() || primary {
             chosen = Some((profile, entry("XRANDR_name").unwrap_or_default()));
@@ -120,9 +157,14 @@ fn find() -> Found {
     if let Some(mode) = mutter_mode(&connector) {
         return Found::Compositor(mode);
     }
-    let text = |name: &str| property(&profile, "org.freedesktop.ColorManager.Profile", name).and_then(|value| value.str().map(str::to_string));
+    let text = |name: &str| {
+        property(&profile, "org.freedesktop.ColorManager.Profile", name)
+            .and_then(|value| value.str().map(str::to_string))
+    };
     match (text("Title"), text("Filename")) {
-        (title, Some(filename)) => Found::Profile { title: title.unwrap_or_else(|| "Display profile".to_string()), filename },
+        (title, Some(filename)) => {
+            Found::Profile { title: title.unwrap_or_else(|| "Display profile".to_string()), filename }
+        }
         _ => Found::Nothing("sRGB — the screen's profile has no file".to_string()),
     }
 }
@@ -143,7 +185,8 @@ fn mutter_mode(connector: &str) -> Option<&'static str> {
         )
         .ok()?;
 
-    let monitor = state.child_value(1).iter().find(|monitor| monitor.child_value(0).child_value(0).str() == Some(connector))?;
+    let monitor =
+        state.child_value(1).iter().find(|monitor| monitor.child_value(0).child_value(0).str() == Some(connector))?;
     let mode = monitor
         .child_value(2)
         .iter()

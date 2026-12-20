@@ -4,19 +4,35 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
 
-    NotAFolderName { name: String },
-    NoSuchLibrary { id: i64 },
+    NotAFolderName {
+        name: String,
+    },
+    NoSuchLibrary {
+        id: i64,
+    },
 
-    AlreadyExists { path: PathBuf },
-    NotAFolder { path: PathBuf },
+    AlreadyExists {
+        path: PathBuf,
+    },
+    NotAFolder {
+        path: PathBuf,
+    },
 
-    AlreadyInCatalog { path: PathBuf },
+    AlreadyInCatalog {
+        path: PathBuf,
+    },
 
-    NotConnected { root: PathBuf },
+    NotConnected {
+        root: PathBuf,
+    },
 
     EditedInNewerVersion,
-    NeedsAName { of: Named },
-    AlbumExists { name: String },
+    NeedsAName {
+        of: Named,
+    },
+    AlbumExists {
+        name: String,
+    },
 
     Other(String),
 }
@@ -31,12 +47,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotAFolderName { name } => write!(f, "“{name}” cannot be a folder name"),
-            Error::NoSuchLibrary { id } => write!(f, "no library {id}"),
+            Error::NoSuchLibrary { id } => write!(f, "no folder {id}"),
             Error::AlreadyExists { path } => write!(f, "{} already exists", path.display()),
             Error::NotAFolder { path } => write!(f, "{} is not a folder", path.display()),
             Error::AlreadyInCatalog { path } => write!(f, "{} is already in the catalog", path.display()),
             Error::NotConnected { root } => write!(f, "{} is not connected", root.display()),
-            Error::EditedInNewerVersion => f.write_str("This photograph was edited in a newer version of Numa — update Numa to change it here"),
+            Error::EditedInNewerVersion => {
+                f.write_str("This photograph was edited in a newer version of Numa — update Numa to change it here")
+            }
             Error::NeedsAName { of: Named::Album } => f.write_str("An album needs a name"),
             Error::NeedsAName { of: Named::Snapshot } => f.write_str("A snapshot needs a name"),
             Error::AlbumExists { name } => write!(f, "There is already an album called “{name}”"),
@@ -66,7 +84,7 @@ mod tests {
     #[test]
     fn the_english_is_unchanged() {
         assert_eq!(Error::NotAFolderName { name: "a/b".into() }.to_string(), "“a/b” cannot be a folder name");
-        assert_eq!(Error::NoSuchLibrary { id: 3 }.to_string(), "no library 3");
+        assert_eq!(Error::NoSuchLibrary { id: 3 }.to_string(), "no folder 3");
         assert_eq!(Error::AlreadyExists { path: "/p/x".into() }.to_string(), "/p/x already exists");
         assert_eq!(Error::NotAFolder { path: "/p/x".into() }.to_string(), "/p/x is not a folder");
         assert_eq!(Error::AlreadyInCatalog { path: "/p/x".into() }.to_string(), "/p/x is already in the catalog");

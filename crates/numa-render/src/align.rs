@@ -70,11 +70,7 @@ fn grey(image: &LinearImage) -> Vec<u8> {
 
     let mut sample: Vec<f32> = image.data.chunks_exact(3).step_by(16).map(luma).collect();
     let middle = sample.len() / 2;
-    let median = if sample.is_empty() {
-        1.0
-    } else {
-        *sample.select_nth_unstable_by(middle, f32::total_cmp).1
-    };
+    let median = if sample.is_empty() { 1.0 } else { *sample.select_nth_unstable_by(middle, f32::total_cmp).1 };
     let scale = 0.18 / median.max(1e-6);
 
     let width = image.width as usize;
@@ -82,14 +78,12 @@ fn grey(image: &LinearImage) -> Vec<u8> {
     if width == 0 {
         return grey;
     }
-    grey.par_chunks_mut(width)
-        .zip(image.data.par_chunks(width * 3))
-        .for_each(|(row, pixels)| {
-            for (value, pixel) in row.iter_mut().zip(pixels.chunks_exact(3)) {
-                let linear = (luma(pixel) * scale).clamp(0.0, 1.0);
-                *value = (linear.powf(1.0 / 2.2) * 255.0).round() as u8;
-            }
-        });
+    grey.par_chunks_mut(width).zip(image.data.par_chunks(width * 3)).for_each(|(row, pixels)| {
+        for (value, pixel) in row.iter_mut().zip(pixels.chunks_exact(3)) {
+            let linear = (luma(pixel) * scale).clamp(0.0, 1.0);
+            *value = (linear.powf(1.0 / 2.2) * 255.0).round() as u8;
+        }
+    });
     grey
 }
 
@@ -123,10 +117,8 @@ fn bitmap(grey: &[u8], width: usize, height: usize) -> Bitmap {
         })
         .unwrap_or(0) as u8;
 
-    let bits = grey
-        .par_iter()
-        .map(|&value| (value > median) as u8 | ((value.abs_diff(median) > FENCE) as u8) << 1)
-        .collect();
+    let bits =
+        grey.par_iter().map(|&value| (value > median) as u8 | ((value.abs_diff(median) > FENCE) as u8) << 1).collect();
     Bitmap { width, height, bits }
 }
 
@@ -148,10 +140,7 @@ fn disagreement(target: &Bitmap, moved: &Bitmap, offset: (i32, i32), centre: (i3
             let row = &target.bits[y * target.width + x0..y * target.width + x1];
             let from = (y as i64 + offset.1 as i64) as usize * moved.width + (x0 as i64 + offset.0 as i64) as usize;
             let other = &moved.bits[from..from + row.len()];
-            row.iter()
-                .zip(other)
-                .map(|(&a, &b)| ((a ^ b) & (a >> 1) & (b >> 1) & 1) as u32)
-                .sum::<u32>() as u64
+            row.iter().zip(other).map(|(&a, &b)| ((a ^ b) & (a >> 1) & (b >> 1) & 1) as u32).sum::<u32>() as u64
         })
         .sum()
 }

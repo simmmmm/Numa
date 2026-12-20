@@ -21,14 +21,17 @@ impl Catalog {
                 .conn
                 .prepare("SELECT album, COUNT(*) FROM album_photos JOIN photos ON photos.id = album_photos.photo_id GROUP BY album")
                 .map_err(text)?;
-            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))).map_err(text)?;
+            let rows =
+                statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))).map_err(text)?;
             for row in rows {
                 let (album, photos) = row.map_err(text)?;
                 sizes.entry(album).or_default().0 += photos;
             }
         }
-        let mut statement = self.home.prepare("SELECT album, COUNT(*) FROM album_chapters GROUP BY album").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))).map_err(text)?;
+        let mut statement =
+            self.home.prepare("SELECT album, COUNT(*) FROM album_chapters GROUP BY album").map_err(text)?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))).map_err(text)?;
         for row in rows {
             let (album, chapters) = row.map_err(text)?;
             sizes.entry(album).or_default().1 = chapters;
@@ -59,6 +62,8 @@ impl Catalog {
         for library in self.libraries()? {
             let Ok(open) = self.library(library.id) else { continue };
             open.conn.execute("DELETE FROM album_photos WHERE album = ?1", params![key]).map_err(text)?;
+            open.conn.execute("DELETE FROM album_placed WHERE album = ?1", params![key]).map_err(text)?;
+            open.conn.execute("DELETE FROM album_order WHERE album = ?1", params![key]).map_err(text)?;
         }
         self.forget_chapters_of(key)?;
         self.forget_texts_of(key)?;
@@ -76,6 +81,7 @@ impl Catalog {
         if inside {
             return Ok(());
         }
+        self.leave_placed(key, photo_ids)?;
         self.leave_chapters_of(key, photo_ids)
     }
 }

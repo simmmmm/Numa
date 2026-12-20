@@ -10,7 +10,12 @@ use super::{dump_without_vignetting, lens_profile, Demosaic, Laps, BASELINE_EV, 
 
 pub(super) type Small = (Color2D<f32, 3>, (usize, usize), Vec<f32>);
 
-pub(super) fn develop(raw: rawler::RawImage, path: &Path, demosaic: Demosaic, laps: &mut Laps) -> Result<Small, rawler::RawImage> {
+pub(super) fn develop(
+    raw: rawler::RawImage,
+    path: &Path,
+    demosaic: Demosaic,
+    laps: &mut Laps,
+) -> Result<Small, rawler::RawImage> {
     let Demosaic::Proxy(edge) = demosaic else { return Err(raw) };
     let Some(frame) = Frame::of(&raw, edge) else { return Err(raw) };
 
@@ -54,12 +59,17 @@ const MOST_COLUMNS: usize = 32;
 impl Frame {
     fn of(raw: &rawler::RawImage, edge: u32) -> Option<Self> {
         let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else { return None };
-        if !matches!(config.sensor, SensorType::Bayer | SensorType::Xtrans) || !config.cfa.is_rgb() || config.layout != rawler::cfa::CFALayout::Rectangular || raw.cpp != 1 {
+        if !matches!(config.sensor, SensorType::Bayer | SensorType::Xtrans)
+            || !config.cfa.is_rgb()
+            || config.layout != rawler::cfa::CFALayout::Rectangular
+            || raw.cpp != 1
+        {
             return None;
         }
 
         let crop = raw.crop_area.or(raw.active_area);
-        let (at, size) = crop.map_or(((0, 0), (raw.width, raw.height)), |rect| ((rect.p.x, rect.p.y), (rect.d.w, rect.d.h)));
+        let (at, size) =
+            crop.map_or(((0, 0), (raw.width, raw.height)), |rect| ((rect.p.x, rect.p.y), (rect.d.w, rect.d.h)));
         if at.0 + size.0 > raw.width || at.1 + size.1 > raw.height {
             return None;
         }
@@ -69,10 +79,8 @@ impl Frame {
             return None;
         }
         let scale = edge as f64 / longest as f64;
-        let out = (
-            ((size.0 as f64 * scale).round() as usize).max(1),
-            ((size.1 as f64 * scale).round() as usize).max(1),
-        );
+        let out =
+            (((size.0 as f64 * scale).round() as usize).max(1), ((size.1 as f64 * scale).round() as usize).max(1));
 
         let cfa = &config.cfa;
         let period = (cfa.width, cfa.height);
@@ -86,7 +94,8 @@ impl Frame {
 
         let (black, white) = super::mosaic_levels(raw)?;
         let scale = [0, 1, 2, 3].map(|i| 1.0 / (white[i] - black[i]));
-        let colours = (0..period.1).flat_map(|row| (0..period.0).map(move |col| cfa.color_at(row, col) as u8)).collect();
+        let colours =
+            (0..period.1).flat_map(|row| (0..period.0).map(move |col| cfa.color_at(row, col) as u8)).collect();
         Some(Self { stride: raw.width, at, size, out, period, sites, colours, black, scale })
     }
 
@@ -138,12 +147,15 @@ impl Frame {
             .flat_map_iter(|at| {
                 let (x, y) = ((at * EXPOSURE_STRIDE) % width, (at * EXPOSURE_STRIDE) / width);
                 let sources = match bends {
-                    Some(profile) => centre.source(profile, fit, x, y).map(|(sx, sy)| (nearest(sx, width), nearest(sy, height))),
+                    Some(profile) => {
+                        centre.source(profile, fit, x, y).map(|(sx, sy)| (nearest(sx, width), nearest(sy, height)))
+                    }
                     None => [(x, y); 3],
                 };
                 let (gx, gy) = sources[1];
                 let gain = baseline * falloff.map_or(1.0, |profile| centre.gain(profile, gx, gy));
-                let pixel: [f32; 3] = [0, 1, 2].map(|channel| self.demosaicked(mosaic, sources[channel].0, sources[channel].1, channel) * gain);
+                let pixel: [f32; 3] = [0, 1, 2]
+                    .map(|channel| self.demosaicked(mosaic, sources[channel].0, sources[channel].1, channel) * gain);
                 pixel
             })
             .collect()
@@ -177,17 +189,28 @@ impl Frame {
         0.0
     }
 
-    fn mean<T: Copy + Into<f32>>(&self, mosaic: &[T], table: &Table, channel: usize, centre: (f32, f32), half: (f32, f32)) -> f32 {
+    fn mean<T: Copy + Into<f32>>(
+        &self,
+        mosaic: &[T],
+        table: &Table,
+        channel: usize,
+        centre: (f32, f32),
+        half: (f32, f32),
+    ) -> f32 {
         let (width, height) = (self.size.0 as f32, self.size.1 as f32);
         let centre = (centre.0.clamp(0.0, width), centre.1.clamp(0.0, height));
         let tent = TENT[channel];
         let mut grow = 1.0;
         loop {
-            let (left, right) = ((centre.0 - half.0 * grow).max(0.0).min(width), (centre.0 + half.0 * grow).min(width).max(0.0));
-            let (top, bottom) = ((centre.1 - half.1 * grow).max(0.0).min(height), (centre.1 + half.1 * grow).min(height).max(0.0));
+            let (left, right) =
+                ((centre.0 - half.0 * grow).max(0.0).min(width), (centre.0 + half.0 * grow).min(width).max(0.0));
+            let (top, bottom) =
+                ((centre.1 - half.1 * grow).max(0.0).min(height), (centre.1 + half.1 * grow).min(height).max(0.0));
             let whole = grow == 1.0;
-            let (first, across) = table.weigh(left, right, channel, whole && centre.0 - half.0 >= 0.0 && centre.0 + half.0 <= width);
-            let (start, downs) = table.weigh(top, bottom, channel, whole && centre.1 - half.1 >= 0.0 && centre.1 + half.1 <= height);
+            let (first, across) =
+                table.weigh(left, right, channel, whole && centre.0 - half.0 >= 0.0 && centre.0 + half.0 <= width);
+            let (start, downs) =
+                table.weigh(top, bottom, channel, whole && centre.1 - half.1 >= 0.0 && centre.1 + half.1 <= height);
             let last = ((right + tent).ceil() as usize).min(self.size.0).min(first + MOST_COLUMNS);
             let rows = start..((bottom + tent).ceil() as usize).min(self.size.1).min(start + MOST_COLUMNS);
 
@@ -297,7 +320,9 @@ mod tests {
         let mosaic = (0..width * height)
             .map(|at| 100 + (rgb[pattern[(at / width) % period][(at % width) % period] as usize] * 1000.0) as u16)
             .collect();
-        let sites = (0..period * 3).map(|at| (0..period).filter(|col| pattern[at / 3][*col] as usize == at % 3).collect()).collect::<Vec<Vec<usize>>>();
+        let sites = (0..period * 3)
+            .map(|at| (0..period).filter(|col| pattern[at / 3][*col] as usize == at % 3).collect())
+            .collect::<Vec<Vec<usize>>>();
         let frame = Frame {
             stride: width,
             at: (2, 4),
@@ -315,7 +340,14 @@ mod tests {
     #[test]
     fn a_flat_field_stays_flat_and_keeps_its_colour() {
         let bayer = [[0, 1, 0, 1, 0, 1], [1, 2, 1, 2, 1, 2], [0; 6], [0; 6], [0; 6], [0; 6]];
-        let xtrans = [[1, 1, 0, 1, 1, 2], [1, 1, 2, 1, 1, 0], [2, 0, 1, 0, 2, 1], [1, 1, 2, 1, 1, 0], [1, 1, 0, 1, 1, 2], [0, 2, 1, 2, 0, 1]];
+        let xtrans = [
+            [1, 1, 0, 1, 1, 2],
+            [1, 1, 2, 1, 1, 0],
+            [2, 0, 1, 0, 2, 1],
+            [1, 1, 2, 1, 1, 0],
+            [1, 1, 0, 1, 1, 2],
+            [0, 2, 1, 2, 0, 1],
+        ];
         for (pattern, period) in [(&bayer, 2), (&xtrans, 6)] {
             let rgb = [0.2, 0.5, 0.8];
             let (frame, mosaic) = flat(pattern, period, rgb, 126, 88);
@@ -353,7 +385,9 @@ mod tests {
         let (frame, mosaic) = flat(&bayer, 2, rgb, 126, 88);
         let table = Table::new((0.5, 3.0));
         let (width, height) = (frame.size.0 as f32, frame.size.1 as f32);
-        for centre in [(width + 9.0, 40.0), (-9.0, 40.0), (60.0, height + 9.0), (60.0, -9.0), (width + 30.0, height + 30.0)] {
+        for centre in
+            [(width + 9.0, 40.0), (-9.0, 40.0), (60.0, height + 9.0), (60.0, -9.0), (width + 30.0, height + 30.0)]
+        {
             for channel in 0..3 {
                 let value = frame.mean(&mosaic, &table, channel, centre, (0.77, 0.77));
                 assert!((value - rgb[channel]).abs() < 1e-3, "{centre:?} channel {channel}: {value}");
@@ -397,7 +431,12 @@ mod tests {
             for edge in [2400, 1920, 1024] {
                 let started = std::time::Instant::now();
                 match std::panic::catch_unwind(|| super::super::editor_proxy(Path::new(path), edge)) {
-                    Ok(Ok((proxy, full))) => println!("ok\t{edge}\t{}x{}\t{full:?}\t{:.2}s\t{path}", proxy.width, proxy.height, started.elapsed().as_secs_f32()),
+                    Ok(Ok((proxy, full))) => println!(
+                        "ok\t{edge}\t{}x{}\t{full:?}\t{:.2}s\t{path}",
+                        proxy.width,
+                        proxy.height,
+                        started.elapsed().as_secs_f32()
+                    ),
                     Ok(Err(err)) => println!("err\t{edge}\t{err}"),
                     Err(_) => {
                         println!("PANIC\t{edge}\t{path}");

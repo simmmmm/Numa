@@ -38,13 +38,20 @@ pub enum Output {
 
 pub type Overlay = u32;
 
-pub fn render(proxy: &LinearImage, plan: &Plan, overlay: Overlay, frugal: bool, output: Output) -> Result<Rendered, String> {
+pub fn render(
+    proxy: &LinearImage,
+    plan: &Plan,
+    overlay: Overlay,
+    frugal: bool,
+    output: Output,
+) -> Result<Rendered, String> {
     let gpu = ready(frugal).ok_or("no card ready")?;
     let gpu = &*gpu;
     let state = gpu.render.as_ref().ok_or("the render did not build on this card")?;
     let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(gpu, state, proxy, plan, overlay, output)));
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(gpu, state, proxy, plan, overlay, output)));
     let invalid = block_on(validation.pop());
     let out_of_memory = block_on(memory.pop());
     match (result, out_of_memory, invalid) {
@@ -215,7 +222,24 @@ impl Planes {
         let haze = if copy { copy_at + 3 * n } else { copy_at };
         let wide = haze + if haze_cells > 0 { 6 * haze_cells + 1 } else { 0 };
         let len = if moire { wide + 3 * n } else { wide };
-        Planes { log: 0, pair: n, ab: 3 * n, mid: 5 * n, small, s, pair_s: s + ns, ab_s: s + 3 * ns, base_s: s + 5 * ns, bloom_s: s + 6 * ns, partials, pivot: partials + workgroups, copy: copy_at, haze, wide, len }
+        Planes {
+            log: 0,
+            pair: n,
+            ab: 3 * n,
+            mid: 5 * n,
+            small,
+            s,
+            pair_s: s + ns,
+            ab_s: s + 3 * ns,
+            base_s: s + 5 * ns,
+            bloom_s: s + 6 * ns,
+            partials,
+            pivot: partials + workgroups,
+            copy: copy_at,
+            haze,
+            wide,
+            len,
+        }
     }
 }
 
@@ -323,7 +347,14 @@ fn packed(field: &[f32]) -> Vec<u32> {
     field.par_chunks(2).map(|pair| weight(pair[0]) | weight(pair.get(1).copied().unwrap_or(0.0)) << 16).collect()
 }
 
-fn pack(plan: &Plan, groups_x: u32, source_groups_x: u32, stride_px: u32, overlay: Overlay, fields_at: &[u32]) -> (Params, Vec<f32>, Vec<Adjust>, u64) {
+fn pack(
+    plan: &Plan,
+    groups_x: u32,
+    source_groups_x: u32,
+    stride_px: u32,
+    overlay: Overlay,
+    fields_at: &[u32],
+) -> (Params, Vec<f32>, Vec<Adjust>, u64) {
     let mut p: Params = bytemuck::Zeroable::zeroed();
     let mut tables: Vec<f32> = vec![0.0; 4];
     let mut flags = 0;
@@ -368,7 +399,8 @@ fn pack(plan: &Plan, groups_x: u32, source_groups_x: u32, stride_px: u32, overla
     p.misc[3] = plan.toe;
     p.tone_axis = [numa_render::card::TONE_LOW, numa_render::card::TONE_STEP, 0.0, 0.0];
     p.adjust = adjust_of(&plan.adjustments, &mut tables);
-    let masks: Vec<Adjust> = plan.masks.iter().zip(fields_at).map(|(mask, at)| mask_of(mask, *at, &mut tables)).collect();
+    let masks: Vec<Adjust> =
+        plan.masks.iter().zip(fields_at).map(|(mask, at)| mask_of(mask, *at, &mut tables)).collect();
     if !masks.is_empty() {
         flags |= MASKS;
     }
@@ -416,7 +448,10 @@ fn pack(plan: &Plan, groups_x: u32, source_groups_x: u32, stride_px: u32, overla
     if let Some(geometry) = &plan.geometry {
         flags |= GEOMETRY;
         let (transpose, flip_x, flip_y) = geometry.turn;
-        turn = u32::from(geometry.mirror) * MIRROR | u32::from(transpose) * TRANSPOSE | u32::from(flip_x) * FLIP_X | u32::from(flip_y) * FLIP_Y;
+        turn = (u32::from(geometry.mirror) * MIRROR)
+            | (u32::from(transpose) * TRANSPOSE)
+            | (u32::from(flip_x) * FLIP_X)
+            | (u32::from(flip_y) * FLIP_Y);
         if let Some(crop) = &geometry.crop {
             turn |= CROP;
             p.crop = [crop.size.0, crop.size.1, crop.centre.0, crop.centre.1];
@@ -472,19 +507,42 @@ pub(crate) fn build(device: &wgpu::Device) -> Option<State> {
         label: Some("render"),
         source: wgpu::ShaderSource::Wgsl(include_str!("render.wgsl").into()),
     });
-    let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, ty, count: None };
-    let storage = |read_only| wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None };
+    let entry = |binding: u32, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty,
+        count: None,
+    };
+    let storage = |read_only| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("render"),
         entries: &[
-            entry(0, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
             entry(1, storage(true)),
             entry(2, storage(false)),
             entry(3, storage(true)),
             entry(4, storage(false)),
             entry(5, storage(false)),
             entry(6, storage(false)),
-            entry(7, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Step>() as u64) }),
+            entry(
+                7,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Step>() as u64),
+                },
+            ),
             entry(8, storage(true)),
             entry(9, storage(true)),
             entry(10, storage(false)),
@@ -492,7 +550,11 @@ pub(crate) fn build(device: &wgpu::Device) -> Option<State> {
             entry(12, storage(false)),
         ],
     });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("render"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("render"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
     let pipeline = |name: &str| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(name),
@@ -503,13 +565,18 @@ pub(crate) fn build(device: &wgpu::Device) -> Option<State> {
             cache: None,
         })
     };
-    let (colour, geometry, blur_rows, finish) = (pipeline("colour"), pipeline("geometry"), pipeline("blur_rows"), pipeline("finish"));
-    let (mask_rows, mask_copy, mask, encode) = (pipeline("mask_rows"), pipeline("mask_copy"), pipeline("mask"), pipeline("encode"));
-    let (plane_rows, plane_cols, luma_log, luma_apply) = (pipeline("plane_rows"), pipeline("plane_cols"), pipeline("luma_log"), pipeline("luma_apply"));
-    let (subsample, pivot_sum, pivot_total, tone_apply) = (pipeline("subsample"), pipeline("pivot_sum"), pipeline("pivot_total"), pipeline("tone_apply"));
+    let (colour, geometry, blur_rows, finish) =
+        (pipeline("colour"), pipeline("geometry"), pipeline("blur_rows"), pipeline("finish"));
+    let (mask_rows, mask_copy, mask, encode) =
+        (pipeline("mask_rows"), pipeline("mask_copy"), pipeline("mask"), pipeline("encode"));
+    let (plane_rows, plane_cols, luma_log, luma_apply) =
+        (pipeline("plane_rows"), pipeline("plane_cols"), pipeline("luma_log"), pipeline("luma_apply"));
+    let (subsample, pivot_sum, pivot_total, tone_apply) =
+        (pipeline("subsample"), pipeline("pivot_sum"), pipeline("pivot_total"), pipeline("tone_apply"));
     let (haze_patches, haze_air, haze_apply) = (pipeline("haze_patches"), pipeline("haze_air"), pipeline("haze_apply"));
     let (settle, mask_settle, tail_log) = (pipeline("settle"), pipeline("mask_settle"), pipeline("tail_log"));
-    let (sharpen_apply, defringe_apply, moire_apply) = (pipeline("sharpen_apply"), pipeline("defringe_apply"), pipeline("moire_apply"));
+    let (sharpen_apply, defringe_apply, moire_apply) =
+        (pipeline("sharpen_apply"), pipeline("defringe_apply"), pipeline("moire_apply"));
     if let Some(error) = block_on(scope.pop()) {
         log::warn!("GPU: the render did not build ({error}); rendering on the processor");
         return None;
@@ -621,6 +688,25 @@ pub fn forget_proxies() {
     }
 }
 
+pub fn forget_frame(frame: &LinearImage) {
+    let key = key_of(frame.width, frame.height, &frame.data);
+    for frugal in [false, true] {
+        let gpu = ready(frugal);
+        let Some(state) = gpu.as_ref().and_then(|gpu| gpu.render.as_ref()) else { continue };
+
+        let mut work = state.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut resident = state.resident.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = resident.iter().position(|kept| kept.key == key) {
+            resident.remove(at).buffer.destroy();
+        }
+        if work.as_ref().is_some_and(|work| work.source == (frame.width, frame.height)) {
+            if let Some(work) = work.take() {
+                work.destroy();
+            }
+        }
+    }
+}
+
 struct Work {
     width: u32,
     height: u32,
@@ -650,7 +736,14 @@ struct Work {
 impl Work {
     fn new(device: &wgpu::Device, (width, height): (u32, u32), source: (u32, u32), slots: usize) -> Self {
         use wgpu::BufferUsages as U;
-        let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false });
+        let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size.max(16),
+                usage,
+                mapped_at_creation: false,
+            })
+        };
 
         let stride_px = width.next_multiple_of(64);
 
@@ -685,8 +778,10 @@ impl Work {
 
     fn fields_for(&mut self, queue: &wgpu::Queue, masks: &[MaskPlan]) -> Vec<u32> {
         let words = field_words(self.width, self.height);
-        let mut slot_of: Vec<Option<usize>> = masks.iter().map(|mask| self.slots.iter().position(|held| *held == Some(mask.key))).collect();
-        let mut free = (0..self.slots.len()).filter(|slot| !slot_of.contains(&Some(*slot))).collect::<Vec<_>>().into_iter();
+        let mut slot_of: Vec<Option<usize>> =
+            masks.iter().map(|mask| self.slots.iter().position(|held| *held == Some(mask.key))).collect();
+        let mut free =
+            (0..self.slots.len()).filter(|slot| !slot_of.contains(&Some(*slot))).collect::<Vec<_>>().into_iter();
         for (mask, slot) in masks.iter().zip(&mut slot_of) {
             if slot.is_none() {
                 let at = free.next().expect("a slot for every mask");
@@ -699,7 +794,21 @@ impl Work {
     }
 
     fn destroy(self) {
-        for buffer in [self.params, self.work, self.rows, self.out, self.hist, self.tables, self.back, self.steps, self.masks, self.fields, self.lin, self.planes, self.kept] {
+        for buffer in [
+            self.params,
+            self.work,
+            self.rows,
+            self.out,
+            self.hist,
+            self.tables,
+            self.back,
+            self.steps,
+            self.masks,
+            self.fields,
+            self.lin,
+            self.planes,
+            self.kept,
+        ] {
             buffer.destroy();
         }
     }
@@ -707,7 +816,13 @@ impl Work {
 
 type Dispatch<'a> = (&'a wgpu::ComputePipeline, (u32, u32), Step);
 
-fn dispatches<'a>(state: &'a State, plan: &Plan, (colour, kept): (bool, bool), (groups, source_groups): ((u32, u32), (u32, u32)), planes: &Planes) -> Vec<Dispatch<'a>> {
+fn dispatches<'a>(
+    state: &'a State,
+    plan: &Plan,
+    (colour, kept): (bool, bool),
+    (groups, source_groups): ((u32, u32), (u32, u32)),
+    planes: &Planes,
+) -> Vec<Dispatch<'a>> {
     let mut passes: Vec<Dispatch> = Vec::new();
     let frame = |pipeline, step: Step| (pipeline, groups, step);
     let whole = (plan.width, plan.height);
@@ -756,7 +871,14 @@ fn dispatches<'a>(state: &'a State, plan: &Plan, (colour, kept): (bool, bool), (
     passes
 }
 
-fn prefix<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, plan: &Plan, colour: bool, (groups, source_groups): ((u32, u32), (u32, u32)), planes: &Planes) {
+fn prefix<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    plan: &Plan,
+    colour: bool,
+    (groups, source_groups): ((u32, u32), (u32, u32)),
+    planes: &Planes,
+) {
     let whole = (plan.width, plan.height);
     if colour {
         passes.push((&state.colour, source_groups, Step::default()));
@@ -784,7 +906,15 @@ fn wide(mask: &MaskPlan) -> bool {
     mask.dehaze.is_some() || mask.denoise_luma.is_some() || mask.tail.is_some() || mask.local.is_some()
 }
 
-fn tail<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, whole: (u32, u32), groups: (u32, u32), tail: &Tail, planes: &Planes, copy: u32) {
+fn tail<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    whole: (u32, u32),
+    groups: (u32, u32),
+    tail: &Tail,
+    planes: &Planes,
+    copy: u32,
+) {
     let what = [0, 0, 0, copy];
     let blur = |passes: &mut Vec<Dispatch<'a>>, radius: u32, into: u32| {
         passes.push(box_rows(state, whole, radius, FEED_ONE, [planes.log, planes.pair, 0, 0]));
@@ -799,52 +929,115 @@ fn tail<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, whole: (u32, u32),
         if mixed {
             blur(passes, below + 1, planes.ab);
         }
-        let step = Step { what, at: [planes.log, planes.mid, planes.ab, 0], shape: [below, u32::from(mixed), 0, 0], numbers: [sharpen.amount, sharpen.t, sharpen.floor, 0.0], ..Step::default() };
+        let step = Step {
+            what,
+            at: [planes.log, planes.mid, planes.ab, 0],
+            shape: [below, u32::from(mixed), 0, 0],
+            numbers: [sharpen.amount, sharpen.t, sharpen.floor, 0.0],
+            ..Step::default()
+        };
         passes.push((&state.sharpen_apply, groups, step));
     }
     if let Some((amount, radius)) = tail.defringe {
         passes.push((&state.tail_log, groups, Step { what, ..Step::default() }));
         blur(passes, radius, planes.mid);
-        passes.push((&state.defringe_apply, groups, Step { what, at: [0, planes.mid, 0, 0], numbers: [amount, 0.0, 0.0, 0.0], ..Step::default() }));
+        passes.push((
+            &state.defringe_apply,
+            groups,
+            Step { what, at: [0, planes.mid, 0, 0], numbers: [amount, 0.0, 0.0, 0.0], ..Step::default() },
+        ));
     }
     if let Some((amount, near, far)) = tail.moire {
         let n = whole.0 * whole.1;
 
         for (radius, into) in [(near, planes.ab), (far, planes.wide)] {
             for channel in 0..3 {
-                passes.push(plane(&state.plane_rows, whole, n, radius, [channel, FEED_CHROMA, 0, copy], [0, planes.pair, 0, 0], 0.0));
+                passes.push(plane(
+                    &state.plane_rows,
+                    whole,
+                    n,
+                    radius,
+                    [channel, FEED_CHROMA, 0, copy],
+                    [0, planes.pair, 0, 0],
+                    0.0,
+                ));
                 passes.push(box_cols(state, whole, radius, EMIT_ONE, [planes.pair, into + channel * n, 0, 0], 0.0));
             }
         }
-        passes.push((&state.moire_apply, groups, Step { what, at: [0, planes.ab, planes.wide, 0], numbers: [amount, 0.0, 0.0, 0.0], ..Step::default() }));
+        passes.push((
+            &state.moire_apply,
+            groups,
+            Step { what, at: [0, planes.ab, planes.wide, 0], numbers: [amount, 0.0, 0.0, 0.0], ..Step::default() },
+        ));
     }
 }
 
-fn dehaze<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, groups: (u32, u32), haze: &HazeShape, planes: &Planes, what: [u32; 4]) {
+fn dehaze<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    groups: (u32, u32),
+    haze: &HazeShape,
+    planes: &Planes,
+    what: [u32; 4],
+) {
     let (grid_w, grid_h) = (haze.grid.0 as u32, haze.grid.1 as u32);
-    let step = Step { what, at: [planes.haze, 0, 0, 0], shape: [grid_w, grid_h, haze.cell as u32, haze.take as u32], numbers: [haze.strength, 0.0, 0.0, 0.0], ..Step::default() };
+    let step = Step {
+        what,
+        at: [planes.haze, 0, 0, 0],
+        shape: [grid_w, grid_h, haze.cell as u32, haze.take as u32],
+        numbers: [haze.strength, 0.0, 0.0, 0.0],
+        ..Step::default()
+    };
     passes.push((&state.haze_patches, (grid_w, grid_h), step));
     passes.push((&state.haze_air, (1, 1), step));
     passes.push((&state.haze_apply, groups, step));
 }
 
-fn denoise_luma<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, whole: (u32, u32), groups: (u32, u32), luma: &LumaShape, planes: &Planes, copy: u32) {
+fn denoise_luma<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    whole: (u32, u32),
+    groups: (u32, u32),
+    luma: &LumaShape,
+    planes: &Planes,
+    copy: u32,
+) {
     guided(state, passes, whole, luma.radius as u32, luma.floor, [planes.log, planes.pair, planes.ab, planes.mid]);
     if luma.contrast > 0.0 {
         let radius = 2 * luma.radius as u32;
         passes.push(box_rows(state, whole, radius, FEED_DIFFERENCE, [planes.log, planes.pair, 0, planes.mid]));
         passes.push(box_cols(state, whole, radius, EMIT_ONE, [planes.pair, planes.ab, 0, 0], 0.0));
     }
-    let step = Step { what: [0, 0, 0, copy], at: [0, planes.mid, planes.ab, 0], numbers: [luma.contrast, luma.luminance, 0.0, 0.0], ..Step::default() };
+    let step = Step {
+        what: [0, 0, 0, copy],
+        at: [0, planes.mid, planes.ab, 0],
+        numbers: [luma.contrast, luma.luminance, 0.0, 0.0],
+        ..Step::default()
+    };
     passes.push((&state.luma_apply, groups, step));
 }
 
-fn tone_map<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, whole: (u32, u32), groups: (u32, u32), local: &ToneShape, planes: &Planes, copy: u32) {
+fn tone_map<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    whole: (u32, u32),
+    groups: (u32, u32),
+    local: &ToneShape,
+    planes: &Planes,
+    copy: u32,
+) {
     let small = planes.small;
     let factor = ToneShape::SUBSAMPLE as u32;
     let epsilon = ToneShape::EPSILON;
     passes.push(plane(&state.subsample, small, small.0 * small.1, factor, [0; 4], [planes.log, planes.s, 0, 0], 0.0));
-    guided(state, passes, small, local.small_radius as u32, epsilon, [planes.s, planes.pair_s, planes.ab_s, planes.base_s]);
+    guided(
+        state,
+        passes,
+        small,
+        local.small_radius as u32,
+        epsilon,
+        [planes.s, planes.pair_s, planes.ab_s, planes.base_s],
+    );
     if let Some(radius) = local.bloom_radius {
         passes.push(box_rows(state, small, radius as u32, FEED_ONE, [planes.s, planes.pair_s, 0, 0]));
         passes.push(box_cols(state, small, radius as u32, EMIT_ONE, [planes.pair_s, planes.bloom_s, 0, 0], 0.0));
@@ -853,18 +1046,42 @@ fn tone_map<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, whole: (u32, u
         let radius = ToneShape::texture_radius(whole.0.max(whole.1) as f32) as u32;
         guided(state, passes, whole, radius, epsilon, [planes.log, planes.pair, planes.ab, planes.mid]);
     }
-    passes.push((&state.pivot_sum, groups, Step { at: [planes.base_s, planes.partials, 0, 0], shape: [small.0, small.1, 0, 0], ..Step::default() }));
-    passes.push((&state.pivot_total, (1, 1), Step { at: [planes.partials, planes.pivot, 0, 0], shape: [groups.0 * groups.1, 0, 0, 0], ..Step::default() }));
-    let more = [if local.bloom_radius.is_some() { planes.bloom_s } else { 0 }, if local.texture { planes.mid } else { 0 }, planes.pivot, 0];
+    passes.push((
+        &state.pivot_sum,
+        groups,
+        Step { at: [planes.base_s, planes.partials, 0, 0], shape: [small.0, small.1, 0, 0], ..Step::default() },
+    ));
+    passes.push((
+        &state.pivot_total,
+        (1, 1),
+        Step { at: [planes.partials, planes.pivot, 0, 0], shape: [groups.0 * groups.1, 0, 0, 0], ..Step::default() },
+    ));
+    let more = [
+        if local.bloom_radius.is_some() { planes.bloom_s } else { 0 },
+        if local.texture { planes.mid } else { 0 },
+        planes.pivot,
+        0,
+    ];
     let numbers = [local.base_scale, local.detail_scale, local.glow, local.texture_scale];
-    passes.push((&state.tone_apply, groups, Step { what: [0, 0, 0, copy], at: [planes.base_s, 0, 0, 0], shape: [small.0, small.1, 0, 0], more, numbers }));
+    passes.push((
+        &state.tone_apply,
+        groups,
+        Step { what: [0, 0, 0, copy], at: [planes.base_s, 0, 0, 0], shape: [small.0, small.1, 0, 0], more, numbers },
+    ));
 }
 
 fn box_rows(state: &State, (width, height): (u32, u32), radius: u32, feed: u32, at: [u32; 4]) -> Dispatch<'_> {
     plane(&state.plane_rows, (width, height), width * height, radius, [0, feed, 0, 0], at, 0.0)
 }
 
-fn box_cols(state: &State, (width, height): (u32, u32), radius: u32, emit: u32, at: [u32; 4], epsilon: f32) -> Dispatch<'_> {
+fn box_cols(
+    state: &State,
+    (width, height): (u32, u32),
+    radius: u32,
+    emit: u32,
+    at: [u32; 4],
+    epsilon: f32,
+) -> Dispatch<'_> {
     plane(&state.plane_cols, (width, height), width * height.div_ceil(SEGMENT), radius, [0, 0, emit, 0], at, epsilon)
 }
 
@@ -872,13 +1089,38 @@ const SEGMENT: u32 = 64;
 
 const HAZE_TAKE: usize = 16;
 
-fn plane(pipeline: &wgpu::ComputePipeline, (width, height): (u32, u32), invocations: u32, radius: u32, what: [u32; 4], at: [u32; 4], epsilon: f32) -> Dispatch<'_> {
+fn plane(
+    pipeline: &wgpu::ComputePipeline,
+    (width, height): (u32, u32),
+    invocations: u32,
+    radius: u32,
+    what: [u32; 4],
+    at: [u32; 4],
+    epsilon: f32,
+) -> Dispatch<'_> {
     let blocks = invocations.div_ceil(256);
     let groups = (blocks.min(32768), blocks.div_ceil(32768));
-    (pipeline, groups, Step { what, at, shape: [width, height, radius, groups.0], numbers: [epsilon, 0.0, 0.0, 0.0], ..Step::default() })
+    (
+        pipeline,
+        groups,
+        Step {
+            what,
+            at,
+            shape: [width, height, radius, groups.0],
+            numbers: [epsilon, 0.0, 0.0, 0.0],
+            ..Step::default()
+        },
+    )
 }
 
-fn guided<'a>(state: &'a State, passes: &mut Vec<Dispatch<'a>>, size: (u32, u32), radius: u32, epsilon: f32, [source, pair, ab, out]: [u32; 4]) {
+fn guided<'a>(
+    state: &'a State,
+    passes: &mut Vec<Dispatch<'a>>,
+    size: (u32, u32),
+    radius: u32,
+    epsilon: f32,
+    [source, pair, ab, out]: [u32; 4],
+) {
     passes.push(box_rows(state, size, radius, FEED_SQUARES, [source, pair, 0, 0]));
     passes.push(box_cols(state, size, radius, EMIT_AB, [pair, ab, 0, 0], epsilon));
     passes.push(box_rows(state, size, radius, FEED_PAIR, [ab, pair, 0, 0]));
@@ -889,10 +1131,17 @@ fn field_words(width: u32, height: u32) -> u64 {
     (u64::from(width) * u64::from(height)).div_ceil(2)
 }
 
-const WAIT: wgpu::PollType = wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(2)) };
+const WAIT: wgpu::PollType =
+    wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(2)) };
 
-fn read_back(gpu: &Gpu, back: &wgpu::Buffer, out_bytes: u64, read_frame: bool) -> Result<([u32; HISTOGRAM], Option<Vec<u8>>), String> {
-    let range = if read_frame { 0..out_bytes + HISTOGRAM as u64 * 4 } else { out_bytes..out_bytes + HISTOGRAM as u64 * 4 };
+fn read_back(
+    gpu: &Gpu,
+    back: &wgpu::Buffer,
+    out_bytes: u64,
+    read_frame: bool,
+) -> Result<([u32; HISTOGRAM], Option<Vec<u8>>), String> {
+    let range =
+        if read_frame { 0..out_bytes + HISTOGRAM as u64 * 4 } else { out_bytes..out_bytes + HISTOGRAM as u64 * 4 };
     let (sender, receiver) = std::sync::mpsc::channel();
     back.map_async(wgpu::MapMode::Read, range.clone(), move |result| {
         let _ = sender.send(result);
@@ -907,7 +1156,10 @@ fn read_back(gpu: &Gpu, back: &wgpu::Buffer, out_bytes: u64, read_frame: bool) -
         read_frame.then(|| {
             use rayon::prelude::*;
             let mut bytes = vec![0u8; frame.len()];
-            bytes.par_chunks_mut(1 << 20).zip(frame.par_chunks(1 << 20)).for_each(|(to, from)| to.copy_from_slice(from));
+            bytes
+                .par_chunks_mut(1 << 20)
+                .zip(frame.par_chunks(1 << 20))
+                .for_each(|(to, from)| to.copy_from_slice(from));
             bytes
         })
     };
@@ -915,11 +1167,22 @@ fn read_back(gpu: &Gpu, back: &wgpu::Buffer, out_bytes: u64, read_frame: bool) -
     Ok((histogram, bytes))
 }
 
-fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Overlay, output: Output) -> Result<Rendered, String> {
+fn run(
+    gpu: &Gpu,
+    state: &State,
+    proxy: &LinearImage,
+    plan: &Plan,
+    overlay: Overlay,
+    output: Output,
+) -> Result<Rendered, String> {
     let (width, height) = (plan.width, plan.height);
     let source = plan.source;
     let source_pixels = u64::from(source.0) * u64::from(source.1);
-    if (proxy.width, proxy.height) != source || proxy.data.len() as u64 != source_pixels * 3 || width == 0 || height == 0 {
+    if (proxy.width, proxy.height) != source
+        || proxy.data.len() as u64 != source_pixels * 3
+        || width == 0
+        || height == 0
+    {
         return Err("the plan is for another frame".into());
     }
     let pixels = u64::from(width) * u64::from(height);
@@ -931,12 +1194,12 @@ fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Over
         (blocks.min(32768), blocks.div_ceil(32768))
     };
     let (groups, source_groups) = (groups_of(pixels), groups_of(source_pixels));
-    let (proxy_key, src) = proxy_on_card(gpu, state, proxy);
-
     if plan.masks.len() > MAX_MASKS {
         return Err("more masks than the card takes".into());
     }
+
     let mut kept = state.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (proxy_key, src) = proxy_on_card(gpu, state, proxy);
     let stride_px = width.next_multiple_of(64);
 
     let slots = plan.masks.len().next_power_of_two();
@@ -952,7 +1215,12 @@ fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Over
     let table_bytes = (tables.len() * 4) as u64;
     if work.tables.size() < table_bytes {
         work.tables.destroy();
-        work.tables = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("render tables"), size: table_bytes.next_power_of_two(), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        work.tables = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render tables"),
+            size: table_bytes.next_power_of_two(),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
     }
 
     let colour_key = proxy_key ^ colour_key.rotate_left(1);
@@ -968,11 +1236,21 @@ fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Over
         let bytes = u64::from(width) * u64::from(height) * 12;
         if work.kept.size() < bytes {
             work.kept.destroy();
-            work.kept = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("render kept"), size: bytes, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+            work.kept = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("render kept"),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
         }
     }
 
-    if plan.dehaze.iter().chain(plan.masks.iter().filter_map(|mask| mask.dehaze.as_ref())).any(|haze| haze.take > HAZE_TAKE) {
+    if plan
+        .dehaze
+        .iter()
+        .chain(plan.masks.iter().filter_map(|mask| mask.dehaze.as_ref()))
+        .any(|haze| haze.take > HAZE_TAKE)
+    {
         return Err("more hazy patches than the card picks".into());
     }
     let planes = Planes::of(plan, groups.0 * groups.1);
@@ -986,7 +1264,12 @@ fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Over
             return Err("planes larger than the card binds".into());
         }
         work.planes.destroy();
-        work.planes = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("render planes"), size: plane_bytes, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        work.planes = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render planes"),
+            size: plane_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
     }
     let work = &*work;
     gpu.queue.write_buffer(&work.params, 0, bytemuck::bytes_of(&params));
@@ -1001,18 +1284,37 @@ fn run(gpu: &Gpu, state: &State, proxy: &LinearImage, plan: &Plan, overlay: Over
         .enumerate()
         .map(|(binding, buffer)| wgpu::BindGroupEntry { binding: binding as u32, resource: buffer.as_entire_binding() })
         .collect();
-    entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &work.steps, offset: 0, size: wgpu::BufferSize::new(std::mem::size_of::<Step>() as u64) }) });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 7,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer: &work.steps,
+            offset: 0,
+            size: wgpu::BufferSize::new(std::mem::size_of::<Step>() as u64),
+        }),
+    });
     entries.push(wgpu::BindGroupEntry { binding: 8, resource: work.masks.as_entire_binding() });
     entries.push(wgpu::BindGroupEntry { binding: 9, resource: work.fields.as_entire_binding() });
     entries.push(wgpu::BindGroupEntry { binding: 10, resource: work.lin.as_entire_binding() });
     entries.push(wgpu::BindGroupEntry { binding: 11, resource: work.planes.as_entire_binding() });
     entries.push(wgpu::BindGroupEntry { binding: 12, resource: work.kept.as_entire_binding() });
-    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("render"), layout: &state.layout, entries: &entries });
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("render"),
+        layout: &state.layout,
+        entries: &entries,
+    });
 
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.clear_buffer(&work.hist, 0, None);
     {
-        let steps: Vec<u8> = dispatches.iter().flat_map(|(_, _, step)| bytemuck::bytes_of(step).iter().copied().chain(std::iter::repeat_n(0, STEP as usize - std::mem::size_of::<Step>()))).collect();
+        let steps: Vec<u8> = dispatches
+            .iter()
+            .flat_map(|(_, _, step)| {
+                bytemuck::bytes_of(step)
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat_n(0, STEP as usize - std::mem::size_of::<Step>()))
+            })
+            .collect();
         gpu.queue.write_buffer(&work.steps, 0, &steps);
         let mut pass = encoder.begin_compute_pass(&Default::default());
         for (k, (pipeline, groups, _)) in dispatches.iter().enumerate() {

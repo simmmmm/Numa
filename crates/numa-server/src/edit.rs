@@ -87,14 +87,22 @@ fn reframe(document: &mut Document, rect: [f32; 4], angle: f32, (width, height):
         return;
     }
     let map = numa_core::image::between_frames(width, height, (rect, angle), was, document.perspective());
-    let (wide, high) = numa_render::raster_size((rect[2] * width).max(1.0) as u32, (rect[3] * height).max(1.0) as u32, numa_render::MASK_RASTER);
+    let (wide, high) = numa_render::raster_size(
+        (rect[2] * width).max(1.0) as u32,
+        (rect[3] * height).max(1.0) as u32,
+        numa_render::MASK_RASTER,
+    );
     for mask in masks.iter_mut() {
         mask.remap(map, wide, high);
     }
     document.set_masks(masks);
 }
 
-pub async fn frame(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Response, Fail> {
+pub async fn frame(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Response, Fail> {
     let photo = server.home.photo(&me, id, crate::grants::Level::Edit)?;
     let document = document(&server, &photo).await?;
     let _one = server.renders.acquire().await.map_err(Fail::internal)?;
@@ -108,23 +116,42 @@ pub async fn frame(State(server): State<Arc<Server>>, Signed(me): Signed, Path(i
         let (width, height) = (image.width() as f32, image.height() as f32);
         let view = numa_core::image::crop_in_view(width, height, rect, angle, document.perspective());
         let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode_image(&image).map_err(|err| err.to_string())?;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
+            .encode_image(&image)
+            .map_err(|err| err.to_string())?;
         Ok((jpeg, view, angle))
     })
     .await
     .map_err(Fail::internal)?
     .map_err(Fail::internal)?;
     let said = format!("{},{},{},{},{angle}", view[0], view[1], view[2], view[3]);
-    Ok(([(header::CONTENT_TYPE, "image/jpeg".to_string()), (header::CACHE_CONTROL, "no-store".to_string()), (header::HeaderName::from_static("x-numa-crop"), said)], jpeg).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::HeaderName::from_static("x-numa-crop"), said),
+        ],
+        jpeg,
+    )
+        .into_response())
 }
 
-pub async fn get(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
+pub async fn get(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
     let photo = server.home.photo(&me, id, crate::grants::Level::Edit)?;
     let document = document(&server, &photo).await?;
     Ok(Json(shown(&document)))
 }
 
-pub async fn post(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(change): Json<Change>) -> Result<Json<Value>, Fail> {
+pub async fn post(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(change): Json<Change>,
+) -> Result<Json<Value>, Fail> {
     let photo = server.home.photo(&me, id, crate::grants::Level::Edit)?;
     let _one = server.editing.lock(id).await;
     let mut document = document(&server, &photo).await?;
@@ -149,7 +176,10 @@ pub async fn post(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id
     }
     if change.crop.is_some() || change.view.is_some() {
         let probe = document.clone();
-        let size = tokio::task::spawn_blocking(move || frame_size(&probe)).await.map_err(Fail::internal)?.map_err(Fail::internal)?;
+        let size = tokio::task::spawn_blocking(move || frame_size(&probe))
+            .await
+            .map_err(Fail::internal)?
+            .map_err(Fail::internal)?;
         let perspective = document.perspective();
         let (rect, angle) = match (change.view, change.crop) {
 
@@ -190,7 +220,10 @@ async fn with_scene<T: Send + 'static>(
     let asked = Scene::asked(&document);
     let kept = server.home.ask(move |catalog| catalog.scene(id, &asked)).await?;
     let _one = server.renders.acquire().await.map_err(Fail::internal)?;
-    let (document, read, made) = tokio::task::spawn_blocking(move || work(document, kept)).await.map_err(Fail::internal)?.map_err(Fail::internal)?;
+    let (document, read, made) = tokio::task::spawn_blocking(move || work(document, kept))
+        .await
+        .map_err(Fail::internal)?
+        .map_err(Fail::internal)?;
     if let Some(read) = read {
         server.home.ask(move |catalog| catalog.save_scene(id, &read)).await?.map_err(Fail::internal)?;
     }
@@ -251,7 +284,12 @@ fn press(mut document: Document, kept: Option<Scene>) -> Result<(Document, Optio
     let _applied = auto::tone(&small, subject.as_ref(), &document).apply(&mut document);
     let read = match kept {
         Some(_) => None,
-        None => Some(auto::scene::read(&document, &working, found.filter(|_| Scene::same_frame(&document)), Default::default())),
+        None => Some(auto::scene::read(
+            &document,
+            &working,
+            found.filter(|_| Scene::same_frame(&document)),
+            Default::default(),
+        )),
     };
     let scene = kept.as_ref().or(read.as_ref()).expect("kept or read just now");
     if let plan::Level::Apply { rect, angle, .. } = plan::level(scene, &document) {
@@ -267,7 +305,8 @@ fn press(mut document: Document, kept: Option<Scene>) -> Result<(Document, Optio
         }
         false => Vec::new(),
     };
-    let crops = crops.into_iter().map(|crop| json!({ "rect": crop.rect, "aspect": crop.aspect, "why": crop.why })).collect();
+    let crops =
+        crops.into_iter().map(|crop| json!({ "rect": crop.rect, "aspect": crop.aspect, "why": crop.why })).collect();
     Ok((document, read, crops))
 }
 
@@ -341,7 +380,10 @@ mod tests {
         quarter(&mut document);
         assert_eq!(document.rotation(), 90.0);
         let (turned, _) = document.crop().unwrap();
-        assert!((turned[2] - was[3]).abs() < 1e-6 && (turned[3] - was[2]).abs() < 1e-6, "width and height trade places");
+        assert!(
+            (turned[2] - was[3]).abs() < 1e-6 && (turned[3] - was[2]).abs() < 1e-6,
+            "width and height trade places"
+        );
         for _ in 0..3 {
             quarter(&mut document);
         }

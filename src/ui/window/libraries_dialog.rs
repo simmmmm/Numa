@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn libraries_dialog(state: &App, window: &adw::ApplicationWindow) {
     let dialog = adw::Dialog::new();
-    dialog.set_title("Libraries");
+    dialog.set_title("Folders");
     dialog.set_content_width(560);
     dialog.set_content_height(520);
 
@@ -19,9 +19,12 @@ pub(super) fn libraries_dialog(state: &App, window: &adw::ApplicationWindow) {
     add.set_tooltip_text(Some("Add a folder"));
     add.add_css_class("flat");
     add.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] window,
-        #[weak] dialog,
+        #[strong]
+        state,
+        #[weak]
+        window,
+        #[weak]
+        dialog,
         move |_| {
             dialog.close();
             add_library_dialog(&state, &window);
@@ -41,13 +44,20 @@ pub(super) fn libraries_dialog(state: &App, window: &adw::ApplicationWindow) {
         let counted = state.catalog.photo_count(library.id);
         let row = adw::EntryRow::new();
 
-        let place = if super::home_sync::is_cache_only(&library) { String::new() } else { format!(" · {}", library.path.display()) };
-        set_row_title(&row, &match (counted.as_ref(), library.path.is_dir()) {
-            (Ok(count), true) => format!("{count} photo(s){place}"),
+        let place = if super::home_sync::is_cache_only(&library) {
+            String::new()
+        } else {
+            format!(" · {}", library.path.display())
+        };
+        set_row_title(
+            &row,
+            &match (counted.as_ref(), library.path.is_dir()) {
+                (Ok(count), true) => format!("{count} photo(s){place}"),
 
-            (Ok(count), false) => format!("Not connected · {count} photo(s) remembered{place}"),
-            (Err(_), _) => format!("Not connected{place}"),
-        });
+                (Ok(count), false) => format!("Not connected · {count} photo(s) remembered{place}"),
+                (Err(_), _) => format!("Not connected{place}"),
+            },
+        );
         row.set_text(&library.label());
         row.set_show_apply_button(true);
 
@@ -80,10 +90,14 @@ fn connect_rename(
     library: &Library,
 ) {
     row.connect_apply(glib::clone!(
-        #[strong] state,
-        #[strong] library,
-        #[weak] dialog,
-        #[weak] window,
+        #[strong]
+        state,
+        #[strong]
+        library,
+        #[weak]
+        dialog,
+        #[weak]
+        window,
         move |row| {
             let name = row.text().trim().to_string();
             let confirm = adw::AlertDialog::new(
@@ -122,21 +136,20 @@ fn connect_rename(
     ));
 }
 
-fn locate_button(
-    state: &App,
-    window: &adw::ApplicationWindow,
-    dialog: &adw::Dialog,
-    library: &Library,
-) -> gtk::Button {
+fn locate_button(state: &App, window: &adw::ApplicationWindow, dialog: &adw::Dialog, library: &Library) -> gtk::Button {
     let locate = gtk::Button::from_icon_name("folder-open-symbolic");
     locate.set_tooltip_text(Some("Find this folder where it is now"));
     locate.set_valign(gtk::Align::Center);
     locate.add_css_class("flat");
     locate.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] library,
-        #[weak] dialog,
-        #[weak] window,
+        #[strong]
+        state,
+        #[strong]
+        library,
+        #[weak]
+        dialog,
+        #[weak]
+        window,
         move |_| {
             let (again, dialog, parent) = (state.clone(), dialog.clone(), window.clone());
             find_library_folder(&state, &window, &library, move || {
@@ -148,7 +161,12 @@ fn locate_button(
     locate
 }
 
-pub(super) fn find_library_folder(state: &App, parent: &adw::ApplicationWindow, library: &Library, then: impl FnOnce() + 'static) {
+pub(super) fn find_library_folder(
+    state: &App,
+    parent: &adw::ApplicationWindow,
+    library: &Library,
+    then: impl FnOnce() + 'static,
+) {
     let picker = gtk::FileDialog::new();
     picker.set_title(&format!("Where is {} now?", library.label()));
     let (state, library, parent) = (state.clone(), library.clone(), parent.clone());
@@ -158,7 +176,7 @@ pub(super) fn find_library_folder(state: &App, parent: &adw::ApplicationWindow, 
 
         if !path.join(numa::io::catalog::LIBRARY_DIR).join("catalog.db").is_file() {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-            return state.toast(&format!("{name} has no Numa library in it"));
+            return state.toast(&format!("{name} has no Numa folder in it"));
         }
         match state.catalog.relocate_library(library.id, &path) {
             Ok(()) => {
@@ -184,14 +202,20 @@ fn remove_button(
     remove.set_valign(gtk::Align::Center);
     remove.add_css_class("flat");
     remove.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[weak]
+        window,
         move |_| {
             let again = glib::clone!(
-                #[strong] state,
-                #[weak] dialog,
-                #[weak] window,
+                #[strong]
+                state,
+                #[weak]
+                dialog,
+                #[weak]
+                window,
                 move || {
                     dialog.close();
                     libraries_dialog(&state, &window);
@@ -203,7 +227,13 @@ fn remove_button(
     remove
 }
 
-pub(super) fn confirm_remove_library(state: &App, window: &adw::ApplicationWindow, library: Library, count: Option<i64>, removed: impl Fn() + 'static) {
+pub(super) fn confirm_remove_library(
+    state: &App,
+    window: &adw::ApplicationWindow,
+    library: Library,
+    count: Option<i64>,
+    removed: impl Fn() + 'static,
+) {
 
     let which = match count {
         Some(count) => format!("The {count} photograph(s)"),

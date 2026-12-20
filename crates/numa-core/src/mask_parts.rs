@@ -5,7 +5,10 @@ pub enum MaskPart {
     Class(u16),
     Point(usize),
 
-    Stroke { at: usize, run: usize },
+    Stroke {
+        at: usize,
+        run: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

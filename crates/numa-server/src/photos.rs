@@ -16,20 +16,29 @@ use crate::grants::Level;
 use crate::home::when;
 use crate::{Fail, Server};
 
-pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
+pub async fn detail(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
     let photo = server.home.photo(&me, id, Level::View)?;
     let path = photo.path.clone();
     let video = numa_io::video::is_video(&path);
 
-    let (summary, spot) = if video { (None, None) } else {
+    let (summary, spot) = if video {
+        (None, None)
+    } else {
         let (server, photo) = (server.clone(), photo.clone());
-        tokio::task::spawn_blocking(move || (numa_io::raw::summary(&path), crate::map::spot_of(&server, &photo))).await.map_err(Fail::internal)?
+        tokio::task::spawn_blocking(move || (numa_io::raw::summary(&path), crate::map::spot_of(&server, &photo)))
+            .await
+            .map_err(Fail::internal)?
     };
     let (people, albums, caption, info) = server
         .home
         .ask(move |catalog| {
             let people = catalog.people(library_of(id)).unwrap_or_default();
-            let people: Vec<String> = people.into_iter().filter(|(_, ids)| ids.contains(&id)).map(|(name, _)| name).collect();
+            let people: Vec<String> =
+                people.into_iter().filter(|(_, ids)| ids.contains(&id)).map(|(name, _)| name).collect();
             let albums = catalog.albums_of(&[id]).unwrap_or_default().remove(&id).unwrap_or_default();
             (people, albums, catalog.caption(id).ok().flatten(), catalog.info(id).unwrap_or_default())
         })
@@ -37,7 +46,9 @@ pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(
 
     let library: Vec<_> = server.home.library(library_of(id)).into_iter().collect();
     let by = crate::by::owners(&server, &library).await?.remove(&id);
-    let chosen = library.first().is_some_and(|library| server.store.author(library.id, &crate::manage::within(library, &photo.path)).is_some());
+    let chosen = library
+        .first()
+        .is_some_and(|library| server.store.author(library.id, &crate::manage::within(library, &photo.path)).is_some());
     let summary = summary.as_ref();
 
     let exposure: Vec<String> = [
@@ -49,7 +60,8 @@ pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(
     .into_iter()
     .flatten()
     .collect();
-    let size = summary.map(|summary| summary.sensor).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| format!("{w} × {h}"));
+    let size =
+        summary.map(|summary| summary.sensor).filter(|(w, h)| *w > 0 && *h > 0).map(|(w, h)| format!("{w} × {h}"));
     let film = video.then(|| numa_io::video::probe(&photo.path)).flatten();
     let mut said = json!({
         "id": id,
@@ -82,6 +94,13 @@ pub async fn detail(State(server): State<Arc<Server>>, Signed(me): Signed, Path(
     if let Some((w, h)) = film.and_then(|film| film.size) {
         said["size"] = json!(format!("{w} × {h}"));
     }
+
+    let clock = server.home.ask(move |catalog| catalog.clock_of(id)).await?;
+    if let Some(clock) = clock.filter(|clock| clock.adjusted) {
+        said["adjusted"] = json!(true);
+        said["zone"] = json!(clock.zone);
+        said["file_taken"] = json!(clock.own);
+    }
     said.as_object_mut().expect("an object").extend(crate::map::said(spot).as_object().cloned().unwrap_or_default());
     Ok(Json(said))
 }
@@ -91,15 +110,20 @@ fn sharpness(server: &Server, photo: &Photo) -> Option<String> {
     numa_io::notes::issues(photo, &scale).into_iter().find(|said| said.starts_with("soft"))
 }
 
-pub async fn sharpness_now(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
+pub async fn sharpness_now(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
     let mut photo = server.home.photo(&me, id, Level::View)?;
     if photo.sharpness.is_none() {
         let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
         let path = photo.path.clone();
-        let (frame, faces, face_sharpness, _) = tokio::task::spawn_blocking(move || numa_io::analysis::measure_photo(&path))
-            .await
-            .map_err(Fail::internal)?
-            .map_err(Fail::unreadable)?;
+        let (frame, faces, face_sharpness, _) =
+            tokio::task::spawn_blocking(move || numa_io::analysis::measure_photo(&path))
+                .await
+                .map_err(Fail::internal)?
+                .map_err(Fail::unreadable)?;
 
         photo.sharpness = Some(frame.sharpness);
         photo.blown = Some(frame.blown);
@@ -122,16 +146,39 @@ pub struct Edge {
     v: Option<String>,
 }
 
-pub async fn thumb(state: State<Arc<Server>>, signed: Signed, id: Path<i64>, Query(asked): Query<Edge>, headers: HeaderMap) -> Result<Response, Fail> {
+pub async fn thumb(
+    state: State<Arc<Server>>,
+    signed: Signed,
+    id: Path<i64>,
+    Query(asked): Query<Edge>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
     let edge = match asked.edge.unwrap_or(256) {
         0..=320 => thumbs::LIBRARY_EDGE,
         _ => thumbs::STEPS[0],
     };
-    picture(state, signed, id, edge, asked.v, headers).await
+    picture(state, signed, id, edge, asked.v, headers, false).await
 }
 
-pub async fn preview(state: State<Arc<Server>>, signed: Signed, id: Path<i64>, Query(asked): Query<Edge>, headers: HeaderMap) -> Result<Response, Fail> {
-    picture(state, signed, id, 2048, asked.v, headers).await
+pub async fn preview(
+    state: State<Arc<Server>>,
+    signed: Signed,
+    id: Path<i64>,
+    Query(asked): Query<Edge>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
+    picture(state, signed, id, 2048, asked.v, headers, false).await
+}
+
+pub async fn cover(
+    state: State<Arc<Server>>,
+    signed: Signed,
+    id: Path<i64>,
+    Query(asked): Query<Edge>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
+    let edge = thumbs::cover_edge(asked.edge.unwrap_or(2048));
+    picture(state, signed, id, edge, asked.v, headers, true).await
 }
 
 pub(crate) fn version(photo: &Photo) -> Option<String> {
@@ -157,7 +204,18 @@ pub(crate) async fn edits(server: &Server, photo: &Photo) -> Result<Option<Strin
     server.home.ask(move |catalog| catalog.edits_json(id)).await?.map_err(Fail::internal)
 }
 
-async fn picture(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, edge: u32, asked: Option<String>, headers: HeaderMap) -> Result<Response, Fail> {
+async fn picture(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    edge: u32,
+    asked: Option<String>,
+    headers: HeaderMap,
+    develop: bool,
+) -> Result<Response, Fail> {
+    if me.sight.level(id) == Level::None && me.sight.blurred.contains(&id) {
+        return blurred(&server, id).await;
+    }
     let photo = server.home.photo(&me, id, Level::View)?;
     let caching = caching(version(&photo).as_deref(), asked.as_deref());
 
@@ -168,13 +226,19 @@ async fn picture(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id)
         (true, false) => thumbs::STEPS[0],
     };
     let edits = if video { None } else { edits(&server, &photo).await? };
-    let tag = format!("\"{:x}\"", fnv(&format!("{}\0{}\0{edge}\0{}", photo.path.display(), photo.mtime, edits.as_deref().unwrap_or(""))));
+    let edits = if develop && !video { thumbs::developed(&photo.path, edits) } else { edits };
+    let tag = format!(
+        "\"{:x}\"",
+        fnv(&format!("{}\0{}\0{edge}\0{}", photo.path.display(), photo.mtime, edits.as_deref().unwrap_or("")))
+    );
     if headers.get(header::IF_NONE_MATCH).is_some_and(|asked| asked.as_bytes() == tag.as_bytes()) {
-        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag), (header::CACHE_CONTROL, caching.to_string())]).into_response());
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag), (header::CACHE_CONTROL, caching.to_string())])
+            .into_response());
     }
     let (kept, id) = (photo.aspect, photo.id);
 
-    let near = (edge == thumbs::LIBRARY_EDGE).then(|| thumbs::in_cache(&photo.path, photo.mtime, edge, edits.as_deref()));
+    let near =
+        (edge == thumbs::LIBRARY_EDGE).then(|| thumbs::in_cache(&photo.path, photo.mtime, edge, edits.as_deref()));
     let bytes = match &near {
         Some(near) => tokio::fs::read(near).await.ok(),
         None => None,
@@ -193,15 +257,20 @@ async fn picture(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id)
             let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
             tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
                 let image = match video {
-                    true => crate::video::poster(&photo.path, photo.mtime, edge).unwrap_or_else(|_| crate::video::placeholder(&photo.path, edge)),
+                    true => crate::video::poster(&photo.path, photo.mtime, edge)
+                        .unwrap_or_else(|_| crate::video::placeholder(&photo.path, edge)),
                     false => thumbs::load(&photo.path, photo.mtime, edge, edits.as_deref())?,
                 };
 
-                if let Some(bytes) = thumbs::cached(&photo.path, photo.mtime, edge, edits.as_deref()).and_then(|file| std::fs::read(file).ok()) {
+                if let Some(bytes) = thumbs::cached(&photo.path, photo.mtime, edge, edits.as_deref())
+                    .and_then(|file| std::fs::read(file).ok())
+                {
                     return Ok(bytes);
                 }
                 let mut bytes = Vec::new();
-                image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg).map_err(|err| err.to_string())?;
+                image
+                    .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+                    .map_err(|err| err.to_string())?;
                 Ok(bytes)
             })
             .await
@@ -213,17 +282,54 @@ async fn picture(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id)
         bring_near(near, bytes.clone());
     }
     reshape(&server, id, kept, &bytes).await;
-    let headers = [(header::CONTENT_TYPE, "image/jpeg".to_string()), (header::CACHE_CONTROL, caching.to_string()), (header::ETAG, tag)];
+    let headers = [
+        (header::CONTENT_TYPE, "image/jpeg".to_string()),
+        (header::CACHE_CONTROL, caching.to_string()),
+        (header::ETAG, tag),
+    ];
+    Ok((headers, bytes).into_response())
+}
+
+async fn blurred(server: &Server, id: i64) -> Result<Response, Fail> {
+    let photo =
+        server.home.any_photo(id).ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such photograph.".into()))?;
+    let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let image = thumbs::load(&photo.path, photo.mtime, thumbs::LIBRARY_EDGE, None)?;
+        let (width, height) = image.dimensions();
+
+        let small = image::imageops::resize(
+            &image,
+            12,
+            (12 * height / width.max(1)).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+        let soft = image::imageops::resize(&small, width, height, image::imageops::FilterType::Triangle);
+        let mut bytes = Vec::new();
+        soft.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .map_err(|err| err.to_string())?;
+        Ok(bytes)
+    })
+    .await
+    .map_err(Fail::internal)?
+    .map_err(Fail::unreadable)?;
+    let headers = [
+        (header::CONTENT_TYPE, "image/jpeg".to_string()),
+
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ];
     Ok((headers, bytes).into_response())
 }
 
 fn apart(photo: &FilePath) -> bool {
     use std::os::unix::fs::MetadataExt;
-    static APART: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, bool>>> = std::sync::Mutex::new(None);
+    static APART: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, bool>>> =
+        std::sync::Mutex::new(None);
     let Some(folder) = photo.parent() else { return false };
     let mut apart = APART.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     *apart.get_or_insert_with(Default::default).entry(folder.to_path_buf()).or_insert_with(|| {
-        let device = |dir: &FilePath| dir.ancestors().find_map(|dir| std::fs::metadata(dir).ok()).map(|meta| meta.dev());
+        let device =
+            |dir: &FilePath| dir.ancestors().find_map(|dir| std::fs::metadata(dir).ok()).map(|meta| meta.dev());
         device(folder) != device(&thumbs::cache_dir())
     })
 }
@@ -233,7 +339,11 @@ fn bring_near(near: std::path::PathBuf, bytes: Vec<u8>) {
         static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let temp = near.with_extension(format!("{}.{count}.near", std::process::id()));
-        let written = near.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&temp, &bytes)).and_then(|()| std::fs::rename(&temp, &near));
+        let written = near
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&temp, &bytes))
+            .and_then(|()| std::fs::rename(&temp, &near));
         if written.is_err() {
             let _ = std::fs::remove_file(&temp);
         }
@@ -245,7 +355,10 @@ pub fn reshaped(kept: Option<f32>, shape: f32) -> bool {
 }
 
 async fn reshape(server: &Arc<Server>, id: i64, kept: Option<f32>, picture: &[u8]) {
-    let size = image::ImageReader::new(std::io::Cursor::new(picture)).with_guessed_format().ok().and_then(|reader| reader.into_dimensions().ok());
+    let size = image::ImageReader::new(std::io::Cursor::new(picture))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok());
     let Some(shape) = size.map(|(width, height)| width as f32 / height.max(1) as f32) else { return };
     if !reshaped(kept, shape) {
         return;
@@ -262,13 +375,19 @@ fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3))
 }
 
-pub async fn original(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Response, Fail> {
+pub async fn original(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Response, Fail> {
     file(&server.home.photo(&me, id, Level::Edit)?).await
 }
 
 async fn file(photo: &Photo) -> Result<Response, Fail> {
     let name = photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let file = tokio::fs::File::open(&photo.path).await.map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
+    let file = tokio::fs::File::open(&photo.path)
+        .await
+        .map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
     let length = file.metadata().await.map(|meta| meta.len()).ok();
     let mut response = Body::from_stream(tokio_util::io::ReaderStream::new(file)).into_response();
     let headers = response.headers_mut();
@@ -291,7 +410,8 @@ fn kind(path: &FilePath) -> &'static str {
 }
 
 pub fn attachment(name: &str) -> HeaderValue {
-    let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._- ".contains(c) { c } else { '_' }).collect();
+    let plain: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._- ".contains(c) { c } else { '_' }).collect();
     let encoded: String = name
         .bytes()
         .map(|byte| match byte {
@@ -299,35 +419,55 @@ pub fn attachment(name: &str) -> HeaderValue {
             _ => format!("%{byte:02X}"),
         })
         .collect();
-    HeaderValue::from_str(&format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}")).unwrap_or(HeaderValue::from_static("attachment"))
+    HeaderValue::from_str(&format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{encoded}"))
+        .unwrap_or(HeaderValue::from_static("attachment"))
 }
 
-pub async fn jpeg(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Query(asked): Query<Edge>) -> Result<Response, Fail> {
+pub async fn jpeg(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Query(asked): Query<Edge>,
+) -> Result<Response, Fail> {
     let photo = server.home.photo(&me, id, Level::View)?;
     let edge = asked.edge.map(|edge| edge.clamp(256, 8192));
     let settings = jpeg_settings(&server);
+
+    let time = server.home.ask(move |catalog| catalog.time_of(id).ok().flatten()).await?;
     if edge.is_none() && !photo.edited && kind(&photo.path) == "image/jpeg" {
 
-        let file = tokio::fs::read(&photo.path).await.map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
-        if let Some(bytes) = numa_io::export::restamped(&file, &settings) {
+        let file = tokio::fs::read(&photo.path)
+            .await
+            .map_err(|_| Fail(StatusCode::NOT_FOUND, "The file is no longer there.".into()))?;
+        if let Some(bytes) = numa_io::export::restamped(&file, &settings, time.as_ref()) {
             let name = photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            return Ok(([(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")), (header::CONTENT_DISPOSITION, attachment(&name))], bytes).into_response());
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+                    (header::CONTENT_DISPOSITION, attachment(&name)),
+                ],
+                bytes,
+            )
+                .into_response());
         }
     }
     let edits = match edits(&server, &photo).await? {
         Some(edits) => edits,
-        None => serde_json::to_string(&numa_core::document::Document::new(photo.path.to_string_lossy().into_owned())).map_err(Fail::internal)?,
+        None => serde_json::to_string(&numa_core::document::Document::new(photo.path.to_string_lossy().into_owned()))
+            .map_err(Fail::internal)?,
     };
-    let stem = photo.path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "photograph".into());
+    let stem =
+        photo.path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_else(|| "photograph".into());
     let scratch = server.data.join("tmp").join(format!("{id}-{}.jpg", std::process::id()));
     let _turn = server.renders.acquire().await.map_err(Fail::internal)?;
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         if let Some(edge) = edge {
-            return develop(&photo, edge, &edits, scratch.parent().unwrap_or(&scratch), &settings);
+            return develop(&photo, edge, &edits, scratch.parent().unwrap_or(&scratch), &settings, time);
         }
         let image = thumbs::render(&photo.path, u32::MAX, &edits)?;
         std::fs::create_dir_all(scratch.parent().unwrap_or(&scratch)).map_err(|err| err.to_string())?;
-        let written = numa_io::export::save(&image, &scratch, &settings, Some(&photo.path));
+        let about = numa_io::export::Description { time, ..Default::default() };
+        let written = numa_io::export::save_described(&image, &scratch, &settings, Some(&photo.path), &about);
         let bytes = written.and_then(|()| std::fs::read(&scratch).map_err(|err| err.to_string()));
         let _ = std::fs::remove_file(&scratch);
         bytes
@@ -336,7 +476,10 @@ pub async fn jpeg(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id
     .map_err(Fail::internal)?
     .map_err(|err| Fail(StatusCode::UNPROCESSABLE_ENTITY, format!("Numa could not develop this photograph: {err}")))?;
     let name = edge.map_or_else(|| format!("{stem}.jpg"), |edge| format!("{stem} {edge}.jpg"));
-    let headers = [(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")), (header::CONTENT_DISPOSITION, attachment(&name))];
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+        (header::CONTENT_DISPOSITION, attachment(&name)),
+    ];
     Ok((headers, bytes).into_response())
 }
 
@@ -347,7 +490,14 @@ pub(crate) fn jpeg_settings(server: &Server) -> numa_io::export::ExportSettings 
     shared(server.store.setting(CREATOR).unwrap_or_default(), server.store.setting(COPYRIGHT).unwrap_or_default())
 }
 
-pub(crate) fn develop(photo: &Photo, edge: u32, edits: &str, scratch: &std::path::Path, settings: &numa_io::export::ExportSettings) -> Result<Vec<u8>, String> {
+pub(crate) fn develop(
+    photo: &Photo,
+    edge: u32,
+    edits: &str,
+    scratch: &std::path::Path,
+    settings: &numa_io::export::ExportSettings,
+    time: Option<numa_io::catalog::SetTime>,
+) -> Result<Vec<u8>, String> {
     let mut image = numa_io::thumbs::render(&photo.path, edge, edits)?;
     if edge < u32::MAX && image.width().max(image.height()) < edge {
         let whole = numa_io::thumbs::render(&photo.path, u32::MAX, edits)?;
@@ -360,7 +510,8 @@ pub(crate) fn develop(photo: &Photo, edge: u32, edits: &str, scratch: &std::path
     let file = scratch.join(format!("jpeg-{}-{}-{at}.jpg", std::process::id(), photo.id));
     std::fs::create_dir_all(scratch).map_err(|err| err.to_string())?;
     let settings = numa_io::export::ExportSettings { quality: 95, ..settings.clone() };
-    let written = numa_io::export::save(&image, &file, &settings, Some(&photo.path));
+    let about = numa_io::export::Description { time, ..Default::default() };
+    let written = numa_io::export::save_described(&image, &file, &settings, Some(&photo.path), &about);
     let bytes = written.and_then(|()| std::fs::read(&file).map_err(|err| err.to_string()));
     let _ = std::fs::remove_file(&file);
     bytes
@@ -389,7 +540,11 @@ pub async fn rights(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
     Ok(Json(json!({ "creator": settings.creator, "copyright": settings.copyright })))
 }
 
-pub async fn rights_put(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Rights>) -> Result<Json<Value>, Fail> {
+pub async fn rights_put(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Rights>,
+) -> Result<Json<Value>, Fail> {
     admin(&me)?;
     for (key, value) in [(CREATOR, &asked.creator), (COPYRIGHT, &asked.copyright)] {
         server.store.set_setting(key, value.trim()).map_err(Fail::internal)?;
@@ -397,7 +552,13 @@ pub async fn rights_put(State(server): State<Arc<Server>>, Signed(me): Signed, J
     Ok(Json(json!({ "creator": asked.creator.trim(), "copyright": asked.copyright.trim() })))
 }
 
-pub async fn edits_put(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, headers: HeaderMap, body: Bytes) -> Result<Json<Value>, Fail> {
+pub async fn edits_put(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, Fail> {
     let photo = server.home.photo(&me, id, Level::Edit)?;
     let _one = server.editing.lock(id).await;
     if numa_core::document::schema_of(&String::from_utf8_lossy(&body)) > numa_core::document::SCHEMA {
@@ -415,12 +576,17 @@ pub async fn edits_put(State(server): State<Arc<Server>>, Signed(me): Signed, Pa
     let kept = server.home.ask(move |catalog| catalog.edits_json(id)).await?.map_err(Fail::internal)?;
     let incoming = serde_json::to_string(&document).map_err(Fail::internal)?;
     let conflict = server.store.put_edits(id, base, kept.as_deref(), &incoming);
-    let Json(mut answer) = changed(&server, id, move |catalog| catalog.save_edits(id, &document).map_err(String::from)).await?;
+    let Json(mut answer) =
+        changed(&server, id, move |catalog| catalog.save_edits(id, &document).map_err(String::from)).await?;
     answer["conflict"] = json!(conflict);
     Ok(Json(answer))
 }
 
-pub async fn edits_get(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
+pub async fn edits_get(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
     let photo = server.home.photo(&me, id, Level::View)?;
 
     let edits = server.home.ask(move |catalog| catalog.edits_json(id)).await?.map_err(Fail::internal)?;
@@ -434,9 +600,16 @@ pub struct Marks {
     flag: String,
 
     label: Option<String>,
+
+    time: Option<String>,
 }
 
-pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(marks): Json<Marks>) -> Result<Json<Value>, Fail> {
+pub async fn marks(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(marks): Json<Marks>,
+) -> Result<Json<Value>, Fail> {
     server.home.photo(&me, id, Level::Edit)?;
     let flag = flag_from(&marks.flag)?;
     if marks.rating > 5 {
@@ -444,10 +617,28 @@ pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Path(i
     }
 
     let (rating, label) = (marks.rating, marks.label.as_deref().map(label_from).transpose()?);
+    let time = marks.time.map(|time| numa_io::catalog::SetTime::parse(&time));
+    let home = server.clone();
     server
         .home
         .ask(move |catalog| {
-            catalog.set_rating(id, rating).and_then(|()| catalog.set_flag(id, flag)).and_then(|()| label.map_or(Ok(()), |label| catalog.set_label(id, label)))
+            let marked = catalog
+                .set_rating(id, rating)
+                .and_then(|()| catalog.set_flag(id, flag))
+                .and_then(|()| label.map_or(Ok(()), |label| catalog.set_label(id, label)));
+            let retimed = time.filter(|time| catalog.time_of(id).ok().as_ref() != Some(time));
+            let timed = match &retimed {
+                Some(Some(time)) => {
+                    catalog.set_time(&[id], time.seconds, Some(time.zone.as_deref().unwrap_or_default()))
+                }
+                Some(None) => catalog.reset_time(&[id]),
+                None => Ok(()),
+            };
+
+            if retimed.is_some() {
+                home.home.shelve(Some(library_of(id)), catalog);
+            }
+            marked.and(timed)
         })
         .await?
         .map_err(Fail::internal)?;
@@ -458,7 +649,12 @@ pub async fn marks(State(server): State<Arc<Server>>, Signed(me): Signed, Path(i
     Ok(Json(json!({ "updated": server.store.touch(id) })))
 }
 
-pub async fn info(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(said): Json<Info>) -> Result<Json<Value>, Fail> {
+pub async fn info(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(said): Json<Info>,
+) -> Result<Json<Value>, Fail> {
     server.home.photo(&me, id, Level::Edit)?;
     let info = said.tidy();
     if let Some(why) = info.refused() {
@@ -474,7 +670,12 @@ pub struct Caption {
     caption: String,
 }
 
-pub async fn caption(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(said): Json<Caption>) -> Result<Json<Value>, Fail> {
+pub async fn caption(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(said): Json<Caption>,
+) -> Result<Json<Value>, Fail> {
     server.home.photo(&me, id, Level::Edit)?;
     let limit = numa_io::catalog::CAPTION_LIMIT;
     if numa_io::catalog::tidy_caption(&said.caption).chars().count() > limit {
@@ -588,24 +789,91 @@ mod tests {
         assert!(filters["labels"].as_array().unwrap().iter().any(|row| row[0] == "blue"), "{filters}");
 
         let library = numa_io::catalog::library_of(id);
-        let rows = ask("GET", &format!("/api/v1/libraries/{library}/photos?gone=1&rules=0"), Some(&fixture.sam), "", "").json();
+        let rows =
+            ask("GET", &format!("/api/v1/libraries/{library}/photos?gone=1&rules=0"), Some(&fixture.sam), "", "")
+                .json();
         let rows: Vec<numa_io::home::sync::Remote> = serde_json::from_value(rows).unwrap();
-        assert!(rows.iter().filter(|row| row.deleted.is_none()).all(|row| row.label.is_some() && row.info.is_some()), "said for every photograph");
+        assert!(
+            rows.iter().filter(|row| row.deleted.is_none()).all(|row| row.label.is_some() && row.info.is_some()),
+            "said for every photograph"
+        );
         let row = rows.iter().find(|row| row.id == id.to_string()).unwrap();
-        assert_eq!((row.label.as_deref(), row.info.as_ref().map(|info| info.title.as_str())), (Some("blue"), Some("The ferry")));
+        assert_eq!(
+            (row.label.as_deref(), row.info.as_ref().map(|info| info.title.as_str())),
+            (Some("blue"), Some("The ferry"))
+        );
         assert_eq!(numa_io::home::sync::rules_after(&Default::default(), &rows), numa_io::home::sync::RULES);
+        assert!(
+            rows.iter().filter(|row| row.deleted.is_none()).all(|row| row.time.is_some()),
+            "LIB-075: said for every photograph"
+        );
 
         let server = &fixture.server;
         let photo = server.home.any_photo(id).unwrap();
         let kept = server.home.blocking(move |catalog| crate::manage::keep(catalog, &photo, None)).unwrap();
-        server.home.blocking(move |catalog| catalog.set_label(id, numa_io::catalog::Label::None).and_then(|()| catalog.set_info(id, &numa_io::catalog::Info::default()))).unwrap().unwrap();
+        server
+            .home
+            .blocking(move |catalog| {
+                catalog
+                    .set_label(id, numa_io::catalog::Label::None)
+                    .and_then(|()| catalog.set_info(id, &numa_io::catalog::Info::default()))
+            })
+            .unwrap()
+            .unwrap();
         let path = server.home.any_photo(id).unwrap().path;
         server.home.blocking(move |catalog| crate::manage::give(catalog, id, &path, &kept));
-        let (label, info) = server.home.blocking(move |catalog| (catalog.label(id).unwrap(), catalog.info(id).unwrap())).unwrap();
+        let (label, info) =
+            server.home.blocking(move |catalog| (catalog.label(id).unwrap(), catalog.info(id).unwrap())).unwrap();
         assert_eq!((label, info.title.as_str()), (numa_io::catalog::Label::Blue, "The ferry"));
 
         assert_eq!(put("marks", r#"{"rating":0,"flag":"none","label":"none"}"#).status, 200);
         assert_eq!(put("info", "{}").status, 200);
+    }
+
+    #[test]
+    fn a_time_set_by_hand_is_kept_listed_and_reset() {
+        use crate::share::tests::http::{account, ask, fixture};
+        let fixture = fixture();
+        let who = account("Time Setter", crate::grants::Level::Edit);
+        let id = fixture.timed;
+        let time = |body: String| ask("POST", "/api/v1/photos/time", Some(&who), &body, "").status;
+        let detail = || ask("GET", &format!("/api/v1/photos/{id}"), Some(&who), "", "").json();
+        let file = detail()["taken"].as_i64().unwrap();
+        assert_eq!(time(format!(r#"{{"ids":[{id}],"set":1785592920,"zone":"+9"}}"#)), 200);
+        let said = detail();
+        assert_eq!(
+            (said["taken"].as_i64(), said["adjusted"].as_bool(), said["zone"].as_str()),
+            (Some(1_785_592_920), Some(true), Some("+09:00"))
+        );
+        assert_eq!(said["file_taken"].as_i64().or(Some(file)), Some(file));
+        assert_eq!(server_taken(fixture, id), Some(1_785_592_920), "on the shelf at once");
+        assert_eq!(time(format!(r#"{{"ids":[{id}],"shift":-3600}}"#)), 200);
+        assert_eq!(detail()["taken"].as_i64(), Some(1_785_589_320));
+        assert_eq!(time(format!(r#"{{"ids":[{id}],"set":1,"zone":"nine"}}"#)), 400);
+        assert_eq!(time(format!(r#"{{"ids":[{id}]}}"#)), 400);
+
+        let library = numa_io::catalog::library_of(id);
+        let rows =
+            ask("GET", &format!("/api/v1/libraries/{library}/photos?rules=0"), Some(&fixture.sam), "", "").json();
+        let rows: Vec<numa_io::home::sync::Remote> = serde_json::from_value(rows).unwrap();
+        assert_eq!(
+            rows.iter().find(|row| row.id == id.to_string()).and_then(|row| row.time.as_deref()),
+            Some("1785589320 +09:00")
+        );
+
+        let put = |body: &str| ask("PUT", &format!("/api/v1/photos/{id}/marks"), Some(&who), body, "").status;
+        assert_eq!(put(r#"{"rating":0,"flag":"none"}"#), 200);
+        assert_eq!(detail()["taken"].as_i64(), Some(1_785_589_320));
+        assert_eq!(put(r#"{"rating":0,"flag":"none","time":""}"#), 200);
+        assert_eq!((detail()["taken"].as_i64(), detail()["adjusted"].as_bool()), (Some(file), None));
+        assert_eq!(put(r#"{"rating":0,"flag":"none","time":"1785592920"}"#), 200);
+        assert_eq!(server_taken(fixture, id), Some(1_785_592_920));
+        assert_eq!(time(format!(r#"{{"ids":[{id}],"reset":true}}"#)), 200);
+        assert_eq!(detail()["taken"].as_i64(), Some(file));
+    }
+
+    fn server_taken(fixture: &crate::share::tests::http::Fixture, id: i64) -> Option<i64> {
+        fixture.server.home.any_photo(id).and_then(|photo| photo.taken)
     }
 
     #[test]

@@ -29,7 +29,9 @@ fn run(label: &str, document: &Document, failures: &mut Vec<String>) {
         let out = catch_unwind(AssertUnwindSafe(|| numa_render::apply_stack(document, &source, 1.0)));
         match out {
             Err(cause) => {
-                let why = cause.downcast_ref::<String>().cloned()
+                let why = cause
+                    .downcast_ref::<String>()
+                    .cloned()
                     .or_else(|| cause.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_default();
                 failures.push(format!("{label} @ {w}x{h}: panicked: {why}"));
@@ -73,7 +75,10 @@ fn sliders_at_their_ends_on_awkward_frames() {
         ("crop at 45°", Box::new(|d| d.set_crop([0.0, 0.0, 1.0, 1.0], 45.0))),
         ("quarter turn", Box::new(|d| d.set_rotation(90.0))),
         ("mirrored", Box::new(|d| d.set_mirrored(true))),
-        ("perspective", Box::new(|d| d.set_perspective(Perspective { vertical: 100.0, horizontal: -100.0, aspect: 100.0 }))),
+        (
+            "perspective",
+            Box::new(|d| d.set_perspective(Perspective { vertical: 100.0, horizontal: -100.0, aspect: 100.0 })),
+        ),
         ("crop at edge", Box::new(|d| d.set_crop([0.99, 0.99, 0.01, 0.01], 0.0))),
     ];
     for (label, apply) in geometry {
@@ -104,7 +109,12 @@ fn sliders_at_their_ends_on_awkward_frames() {
 fn a_crop_is_never_more_than_twice_the_frame() {
     let source = frame(17, 11);
     let mut failures = Vec::new();
-    for rect in [[0.0, 0.0, 1000.0, 1000.0], [0.0, 0.0, 50.0, 50.0], [-0.5, -0.5, 2.0, 2.0], [f32::NAN, 0.0, f32::INFINITY, 1.0]] {
+    for rect in [
+        [0.0, 0.0, 1000.0, 1000.0],
+        [0.0, 0.0, 50.0, 50.0],
+        [-0.5, -0.5, 2.0, 2.0],
+        [f32::NAN, 0.0, f32::INFINITY, 1.0],
+    ] {
         let mut document = Document::new("a.RAF".into());
         document.set_crop(rect, 0.0);
         let out = numa_render::apply_stack(&document, &source, 1.0);

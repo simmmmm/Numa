@@ -72,7 +72,9 @@ pub(super) fn ensure_full_resolution(state: &App) {
         }
 
         let kept = match (&photo.full_working, &photo.full_working_key) {
-            (Some(frame), Some((held_key, FullHeld::Parts(parts)))) if *held_key == key => Some((frame.clone(), parts.clone())),
+            (Some(frame), Some((held_key, FullHeld::Parts(parts)))) if *held_key == key => {
+                Some((frame.clone(), parts.clone()))
+            }
             _ => None,
         };
         (photo.source.clone(), photo.document.clone(), key, photo.full_native.clone(), needs, kept, photo.full_size)
@@ -159,7 +161,9 @@ impl FullHeld {
     pub(super) fn bytes(&self, frame: &LinearImage) -> usize {
         match self {
             FullHeld::Whole => frame.data.len() * 4,
-            FullHeld::Parts(parts) => parts.iter().map(|[_, _, width, height]| *width as usize * *height as usize * 12).sum(),
+            FullHeld::Parts(parts) => {
+                parts.iter().map(|[_, _, width, height]| *width as usize * *height as usize * 12).sum()
+            }
         }
     }
 }
@@ -208,7 +212,9 @@ impl Native {
         });
         let (kept_frame, mut parts) = kept.map_or((None, Vec::new()), |(frame, parts)| (Some(frame), parts));
         let area = |[_, _, w, h]: [u32; 4]| w as u64 * h as u64;
-        let Some(part) = part.filter(|part| (parts.iter().copied().map(area).sum::<u64>() + area(*part)) * 2 < area(whole)) else {
+        let Some(part) =
+            part.filter(|part| (parts.iter().copied().map(area).sum::<u64>() + area(*part)) * 2 < area(whole))
+        else {
             let developed = match self {
                 Native::Whole(full) => render::to_working_space(document, &**full, inputs),
                 Native::Parts(regions) => render::to_working_space(document, regions.region(whole), inputs),
@@ -224,16 +230,22 @@ impl Native {
         laps.lap("develop");
         let developed = render::to_working_space(document, region, inputs);
         laps.lap("colour stage");
-        let mut frame = LinearImage::new(width, height, vec![0.0; width as usize * height as usize * 3]).with_film_mode(developed.film_mode.clone());
+        let mut frame = LinearImage::new(width, height, vec![0.0; width as usize * height as usize * 3])
+            .with_film_mode(developed.film_mode.clone());
         frame.white_point = developed.white_point;
         if let Some(kept) = &kept_frame {
             for &rect in &parts {
-                place(&mut frame, rect, |row| &kept.data[((rect[1] + row) * width + rect[0]) as usize * 3..][..rect[2] as usize * 3]);
+                place(&mut frame, rect, |row| {
+                    &kept.data[((rect[1] + row) * width + rect[0]) as usize * 3..][..rect[2] as usize * 3]
+                });
             }
         }
         place(&mut frame, part, |row| &developed.data[(row * part[2]) as usize * 3..][..part[2] as usize * 3]);
         laps.lap("placed");
-        laps.report(&format!("full-resolution part {}×{}", part[2], part[3]), std::path::Path::new(&document.source.path));
+        laps.report(
+            &format!("full-resolution part {}×{}", part[2], part[3]),
+            std::path::Path::new(&document.source.path),
+        );
         parts.push(part);
         (frame, FullHeld::Parts(parts))
     }
@@ -251,7 +263,7 @@ impl Native {
             height,
             data: vec![0.0; width as usize * height as usize * 3],
             white_point: region.white_point,
-            profile: region.profile.clone(),
+            profile: region.profile,
             clip: region.clip,
             rendering: region.rendering.clone(),
             film_mode: region.film_mode.clone(),
@@ -274,7 +286,7 @@ fn cut(full: &LinearImage, [x, y, width, height]: [u32; 4]) -> LinearImage {
         height,
         data,
         white_point: full.white_point,
-        profile: full.profile.clone(),
+        profile: full.profile,
         clip: full.clip,
         rendering: full.rendering.clone(),
         film_mode: full.film_mode.clone(),
@@ -294,10 +306,7 @@ pub(super) fn fit_scale(state: &App) -> f64 {
     let Some((width, height)) = displayed_size(state) else {
         return 1.0;
     };
-    let (available_x, available_y) = (
-        state.zooming.scroller.width() as f64,
-        state.zooming.scroller.height() as f64,
-    );
+    let (available_x, available_y) = (state.zooming.scroller.width() as f64, state.zooming.scroller.height() as f64);
 
     if width == 0 || height == 0 || available_x <= 0.0 || available_y <= 0.0 {
         return 1.0;
@@ -335,9 +344,7 @@ pub(super) fn zoom_about_centre(state: &App, zoom: f64) {
 
     let before = (effective_zoom(state) / device_scale(state)).max(1e-6);
 
-    let focus = [&horizontal, &vertical].map(|adjustment| {
-        (adjustment.value() + adjustment.page_size() / 2.0) / before
-    });
+    let focus = [&horizontal, &vertical].map(|adjustment| (adjustment.value() + adjustment.page_size() / 2.0) / before);
 
     zoom_keeping(state, zoom, focus);
 }

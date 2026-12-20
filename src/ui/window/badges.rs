@@ -71,7 +71,18 @@ pub(super) fn make_card(state: &App) -> gtk::Widget {
     caption.append(&name);
 
     name.set_can_target(false);
-    for part in [rating.upcast_ref::<gtk::Widget>(), top.upcast_ref(), marks.upcast_ref(), home_fetch::card_bar().upcast_ref()] {
+
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.add_css_class("select-check");
+    check.set_halign(gtk::Align::Start);
+    check.set_valign(gtk::Align::Start);
+    for part in [
+        rating.upcast_ref::<gtk::Widget>(),
+        top.upcast_ref(),
+        marks.upcast_ref(),
+        home_fetch::card_bar().upcast_ref(),
+        check.upcast_ref(),
+    ] {
         part.set_can_target(false);
         card.add_overlay(part);
     }
@@ -84,9 +95,12 @@ fn rate_from_card(state: &App, card: &gtk::Overlay, stars: &gtk::Label) {
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_PRIMARY);
     click.connect_pressed(glib::clone!(
-        #[strong] state,
-        #[weak] card,
-        #[weak] stars,
+        #[strong]
+        state,
+        #[weak]
+        card,
+        #[weak]
+        stars,
         move |gesture, _, x, _| {
 
             if gesture.device().is_some_and(|device| device.source() == gtk::gdk::InputSource::Touchscreen) {
@@ -105,7 +119,8 @@ fn rate_from_card(state: &App, card: &gtk::Overlay, stars: &gtk::Label) {
 
     let hover = gtk::EventControllerMotion::new();
     hover.connect_motion(glib::clone!(
-        #[weak] stars,
+        #[weak]
+        stars,
         move |_, x, _| {
             let markup = hover_stars(star_under(x, stars.width()));
 
@@ -115,9 +130,12 @@ fn rate_from_card(state: &App, card: &gtk::Overlay, stars: &gtk::Label) {
         }
     ));
     hover.connect_leave(glib::clone!(
-        #[strong] state,
-        #[weak] card,
-        #[weak] stars,
+        #[strong]
+        state,
+        #[weak]
+        card,
+        #[weak]
+        stars,
         move |_| {
             let Ok(id) = card.widget_name().parse::<i64>() else { return };
             if let Some(photo) = state.grid.cards.borrow().get(&id) {
@@ -236,6 +254,13 @@ pub(super) fn bind_card(state: &App, card: &gtk::Widget, index: usize) {
     mark_card(state, card, &parts, photo, burst.map(|size| size as usize));
 }
 
+pub(super) fn bind_photo(state: &App, card: &gtk::Widget, photo: &Photo) -> Option<gtk::Picture> {
+    let parts = CardParts::of(card)?;
+    parts.picture.set_paintable(None::<&gtk::gdk::Paintable>);
+    mark_card(state, card, &parts, photo, None);
+    Some(parts.picture)
+}
+
 fn mark_card(state: &App, card: &gtk::Widget, parts: &CardParts, photo: &Photo, burst: Option<usize>) {
     parts.name.set_text(&photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
     parts.stars.set_markup(&hover_stars(photo.rating));
@@ -311,6 +336,50 @@ pub(super) fn strip_badge_text(rating: u8, flag: Flag) -> String {
     card_badge(rating, flag, None, false).0
 }
 
+fn card_tooltip(photo: &Photo, scale: &numa_cull::Scale) -> String {
+    use numa::io::notes::{cull_detail_lines, DetailLine};
+    let name = photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut text = format!("<b>{}</b>", glib::markup_escape_text(&name));
+    let Some(lines) = cull_detail_lines(photo, scale) else { return text };
+    let mut noticed: Vec<String> = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    for line in &lines {
+        match *line {
+            DetailLine::Sharpness { sharpness, soft_below } => {
+                noticed.push(if sharpness < soft_below { "Soft" } else { "Sharp" }.to_string())
+            }
+            DetailLine::Blown { blown, raw, holds, a_lot } if raw.unwrap_or(blown) > a_lot || blown > a_lot => {
+                noticed.push(if holds { "Blown in the JPEG, the raw holds it" } else { "Blown highlights" }.to_string())
+            }
+            DetailLine::DeepShadow { share } if share >= 20.0 => noticed.push("Deep shadows".to_string()),
+            DetailLine::Spread { contrast, blank } if contrast < blank => noticed.push("Almost empty".to_string()),
+            DetailLine::EyesClosed => noticed.push("Eyes closed?".to_string()),
+            DetailLine::Faces { count, .. } => {
+                noticed.push(format!("{count} {}", if count == 1 { "face" } else { "faces" }))
+            }
+            DetailLine::Shutter { seconds, focal35, stops, named_past } => {
+                taken.push(match seconds >= 1.0 {
+                    true => format!("{seconds:.1} s"),
+                    false => format!("1/{:.0} s", 1.0 / seconds),
+                });
+                taken.push(format!("{focal35:.0} mm"));
+                if stops > named_past {
+                    noticed.push("Slow for the lens".to_string());
+                }
+            }
+            DetailLine::Suggested { stars } => taken.push(format!("suggested ★ {stars:.1}")),
+            _ => {}
+        }
+    }
+    for part in [noticed, taken] {
+        if !part.is_empty() {
+            text.push('\n');
+            text.push_str(&glib::markup_escape_text(&part.join(" · ")));
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,46 +403,4 @@ mod tests {
         assert_eq!(star_under(-3.0, 70), 1);
         assert_eq!(star_under(75.0, 70), 5);
     }
-}
-
-fn card_tooltip(photo: &Photo, scale: &numa_cull::Scale) -> String {
-    use numa::io::notes::{cull_detail_lines, DetailLine};
-    let name = photo.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut text = format!("<b>{}</b>", glib::markup_escape_text(&name));
-    let Some(lines) = cull_detail_lines(photo, scale) else { return text };
-    let mut noticed: Vec<String> = Vec::new();
-    let mut taken: Vec<String> = Vec::new();
-    for line in &lines {
-        match *line {
-            DetailLine::Sharpness { sharpness, soft_below } => {
-                noticed.push(if sharpness < soft_below { "Soft" } else { "Sharp" }.to_string())
-            }
-            DetailLine::Blown { blown, raw, holds, a_lot } if raw.unwrap_or(blown) > a_lot || blown > a_lot => {
-                noticed.push(if holds { "Blown in the JPEG, the raw holds it" } else { "Blown highlights" }.to_string())
-            }
-            DetailLine::DeepShadow { share } if share >= 20.0 => noticed.push("Deep shadows".to_string()),
-            DetailLine::Spread { contrast, blank } if contrast < blank => noticed.push("Almost empty".to_string()),
-            DetailLine::EyesClosed => noticed.push("Eyes closed?".to_string()),
-            DetailLine::Faces { count, .. } => noticed.push(format!("{count} {}", if count == 1 { "face" } else { "faces" })),
-            DetailLine::Shutter { seconds, focal35, stops, named_past } => {
-                taken.push(match seconds >= 1.0 {
-                    true => format!("{seconds:.1} s"),
-                    false => format!("1/{:.0} s", 1.0 / seconds),
-                });
-                taken.push(format!("{focal35:.0} mm"));
-                if stops > named_past {
-                    noticed.push("Slow for the lens".to_string());
-                }
-            }
-            DetailLine::Suggested { stars } => taken.push(format!("suggested ★ {stars:.1}")),
-            _ => {}
-        }
-    }
-    for part in [noticed, taken] {
-        if !part.is_empty() {
-            text.push('\n');
-            text.push_str(&glib::markup_escape_text(&part.join(" · ")));
-        }
-    }
-    text
 }

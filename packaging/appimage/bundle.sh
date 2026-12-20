@@ -56,7 +56,8 @@ install -Dm644 -t "$APPDIR/usr/share/doc/adwaita-icon-theme" \
 echo "bundled $(ls "$ICONS/scalable/actions" | wc -l) symbolic icons"
 
 EXTRA=()
-for soname in libfribidi.so.0 libharfbuzz.so.0 libvulkan.so.1 libgpg-error.so.0 libcom_err.so.2; do
+for soname in libfribidi.so.0 libharfbuzz.so.0 libvulkan.so.1 libgpg-error.so.0 libcom_err.so.2 \
+    libgphoto2.so.6 libgphoto2_port.so.12 libusb-1.0.so.0; do
     for dir in /usr/local/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu; do
         if [[ -e "$dir/$soname" ]]; then
             EXTRA+=(--library "$dir/$soname")
@@ -115,6 +116,19 @@ for gone in GTK_THEME GDK_BACKEND; do
     fi
 done
 echo "startup hook corrected: GTK_THEME and GDK_BACKEND left alone"
+
+for drivers in libgphoto2 libgphoto2_port; do
+    cp -r "/usr/lib/x86_64-linux-gnu/$drivers" "$APPDIR/usr/lib/"
+done
+find "$APPDIR/usr/lib/libgphoto2" "$APPDIR/usr/lib/libgphoto2_port" -name '*.so' \
+    -exec patchelf --set-rpath '$ORIGIN/../..' {} \;
+CAMLIBS_DIR="$(basename "$(ls -d "$APPDIR"/usr/lib/libgphoto2/*/ | head -1)")"
+IOLIBS_DIR="$(basename "$(ls -d "$APPDIR"/usr/lib/libgphoto2_port/*/ | head -1)")"
+cat > "$APPDIR/apprun-hooks/gphoto2.sh" <<EOF
+export CAMLIBS="\$APPDIR/usr/lib/libgphoto2/$CAMLIBS_DIR"
+export IOLIBS="\$APPDIR/usr/lib/libgphoto2_port/$IOLIBS_DIR"
+EOF
+echo "bundled libgphoto2's drivers: camlibs $CAMLIBS_DIR, iolibs $IOLIBS_DIR"
 
 DOCS="$APPDIR/usr/share/doc"
 

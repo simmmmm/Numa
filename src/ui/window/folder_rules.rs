@@ -6,7 +6,13 @@ const PREVIEW: i32 = 240;
 pub(super) type Answer = Option<(FolderRule, Vec<PathBuf>, Vec<PathBuf>)>;
 type Then = Box<dyn Fn(Answer)>;
 
-pub(super) fn ask(state: &App, root: &Path, counted: Arc<numa::io::catalog::Walk>, told: Option<Rc<add_library::Told>>, then: impl Fn(Answer) + 'static) {
+pub(super) fn ask(
+    state: &App,
+    root: &Path,
+    counted: Arc<numa::io::catalog::Walk>,
+    told: Option<Rc<add_library::Told>>,
+    then: impl Fn(Answer) + 'static,
+) {
     if let Some(told) = told {
         wizard_list::ask(vec![root.to_path_buf()], None, counted, told, Box::new(then));
         return;
@@ -19,7 +25,13 @@ pub(super) fn ask(state: &App, root: &Path, counted: Arc<numa::io::catalog::Walk
     });
 }
 
-pub(super) fn ask_known(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf, usize)>, told: Option<Rc<add_library::Told>>, then: impl Fn(Answer) + 'static) {
+pub(super) fn ask_known(
+    state: &App,
+    roots: Vec<PathBuf>,
+    folders: Vec<(PathBuf, usize)>,
+    told: Option<Rc<add_library::Told>>,
+    then: impl Fn(Answer) + 'static,
+) {
     match told {
         Some(told) => wizard_list::ask(roots, Some(folders), Arc::default(), told, Box::new(then)),
         None => choose(state, roots, folders, Box::new(then)),
@@ -29,7 +41,12 @@ pub(super) fn ask_known(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf,
 async fn count(root: &Path, counted: &numa::io::catalog::Walk) -> Vec<(PathBuf, usize)> {
     let first = root.to_path_buf();
     let loose = gio::spawn_blocking(move || {
-        std::fs::read_dir(&first).into_iter().flatten().flatten().filter(|entry| entry.path().is_file() && raw::is_supported(&entry.path())).count()
+        std::fs::read_dir(&first)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_file() && raw::is_supported(&entry.path()))
+            .count()
     })
     .await
     .unwrap_or(0);
@@ -45,7 +62,8 @@ async fn count(root: &Path, counted: &numa::io::catalog::Walk) -> Vec<(PathBuf, 
 fn choose(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf, usize)>, then: Then) {
     let libraries = rules::made_in(&roots, &folders, FolderRule::Every).libraries;
     if libraries.len() < 2 {
-        let paths = if libraries.is_empty() { roots } else { libraries.into_iter().map(|(folder, _)| folder).collect() };
+        let paths =
+            if libraries.is_empty() { roots } else { libraries.into_iter().map(|(folder, _)| folder).collect() };
         then(Some((FolderRule::Every, paths, Vec::new())));
         return;
     }
@@ -54,8 +72,10 @@ fn choose(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf, usize)>, then
     let confirmed: Rc<Cell<bool>> = Rc::default();
     let then: Rc<RefCell<Option<Then>>> = Rc::new(RefCell::new(Some(then)));
     let cancelled: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong] confirmed,
-        #[strong] then,
+        #[strong]
+        confirmed,
+        #[strong]
+        then,
         move || {
             if !confirmed.get() {
                 if let Some(then) = then.borrow_mut().take() {
@@ -69,13 +89,18 @@ fn choose(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf, usize)>, then
     let Preview { add, shelves, foot, .. } = preview;
     let libraries = Rc::new(libraries);
     let changed: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong] libraries,
-        #[strong] left_out,
-        #[weak] add,
-        #[weak] foot,
+        #[strong]
+        libraries,
+        #[strong]
+        left_out,
+        #[weak]
+        add,
+        #[weak]
+        foot,
         move || {
             let left_out = left_out.borrow();
-            let kept: Vec<&(PathBuf, usize)> = libraries.iter().filter(|(folder, _)| !left_out.contains(folder)).collect();
+            let kept: Vec<&(PathBuf, usize)> =
+                libraries.iter().filter(|(folder, _)| !left_out.contains(folder)).collect();
             foot.set_text(&foot_line(kept.iter().map(|(_, count)| count).sum()));
             add.set_label(&add_label(kept.len()));
             add.set_sensitive(!kept.is_empty());
@@ -87,7 +112,8 @@ fn choose(state: &App, roots: Vec<PathBuf>, folders: Vec<(PathBuf, usize)>, then
         confirmed.set(true);
         close();
         let left_out = left_out.borrow().clone();
-        let kept: Vec<PathBuf> = libraries.iter().map(|(folder, _)| folder.clone()).filter(|folder| !left_out.contains(folder)).collect();
+        let kept: Vec<PathBuf> =
+            libraries.iter().map(|(folder, _)| folder.clone()).filter(|folder| !left_out.contains(folder)).collect();
         if let Some(then) = then.borrow_mut().take() {
             then(Some((FolderRule::Every, kept, left_out)));
         }
@@ -122,8 +148,11 @@ struct Preview {
 
 fn heading_for(roots: &[PathBuf]) -> String {
     match roots {
-        [root] => format!("Your libraries in {}", root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())),
-        _ => "Your libraries".to_string(),
+        [root] => format!(
+            "Your folders in {}",
+            root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())
+        ),
+        _ => "Your folders".to_string(),
     }
 }
 
@@ -142,10 +171,15 @@ fn preview(roots: &[PathBuf]) -> Preview {
     let never = gtk::Label::new(Some("Untick any you do not want. Numa never moves or changes your folders."));
     never.add_css_class("dim-label");
     never.set_wrap(true);
+    never.add_css_class("body");
     never.set_justify(gtk::Justification::Center);
     content.append(&never);
 
-    let shelves = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).height_request(PREVIEW).vexpand(true).build();
+    let shelves = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .height_request(PREVIEW)
+        .vexpand(true)
+        .build();
     let frame = gtk::Frame::new(None);
     frame.add_css_class("view");
     frame.set_child(Some(&shelves));
@@ -154,7 +188,7 @@ fn preview(roots: &[PathBuf]) -> Preview {
     foot.add_css_class("dim-label");
     foot.add_css_class("numeric");
     content.append(&foot);
-    let add = kit::primary_button("Add Libraries");
+    let add = kit::primary_button("Add Folders");
     Preview { content, add, shelves, foot }
 }
 
@@ -168,8 +202,8 @@ fn foot_line(photos: usize) -> String {
 
 pub(super) fn add_label(libraries: usize) -> String {
     match libraries {
-        0 | 1 => "Add Library".to_string(),
-        n => format!("Add {n} Libraries"),
+        0 | 1 => "Add Folder".to_string(),
+        n => format!("Add {n} Folders"),
     }
 }
 
@@ -180,8 +214,8 @@ mod tests {
     #[test]
     fn the_foot_and_the_button_say_what_add_takes() {
         assert_eq!(foot_line(33), "33 photographs \u{b7} nothing is processed until you add");
-        assert_eq!(add_label(17), "Add 17 Libraries");
-        assert_eq!(add_label(1), "Add Library");
-        assert_eq!(heading_for(&["/m/Trips".into()]), "Your libraries in Trips");
+        assert_eq!(add_label(17), "Add 17 Folders");
+        assert_eq!(add_label(1), "Add Folder");
+        assert_eq!(heading_for(&["/m/Trips".into()]), "Your folders in Trips");
     }
 }

@@ -27,7 +27,7 @@ pub enum Kind {
 }
 
 const TEXTS: [(&str, &str, &str, &str); 7] = [
-    ("scan", "Looking for Photographs", "Looking for new and changed photographs", "Every library looked through"),
+    ("scan", "Looking for Photographs", "Looking for new and changed photographs", "Every folder looked through"),
     ("thumbnails", "Thumbnails", "Making thumbnails, edits applied", "Every photograph has its thumbnails"),
     ("analyse", "Faces, Sharpness and Bursts", "Finding faces and measuring sharpness", "Every photograph analysed"),
     ("words", "Search in Words", "Reading what is in each photograph", "Every photograph read for words"),
@@ -172,7 +172,8 @@ pub async fn status(State(server): State<Arc<Server>>, Signed(me): Signed) -> Js
                 Is::Waiting => ("waiting", "Waits its turn".to_string()),
                 Is::Running => ("running", job.stage.unwrap_or(running).to_string()),
             };
-            let library = job.library.and_then(|id| seen.iter().find(|library| library.id == id)).map(|library| library.label());
+            let library =
+                job.library.and_then(|id| seen.iter().find(|library| library.id == id)).map(|library| library.label());
             json!({
                 "job": key, "name": name, "state": state, "doing": doing, "library": library,
                 "done": job.done, "total": job.total, "all": job.all,
@@ -194,7 +195,13 @@ pub async fn status(State(server): State<Arc<Server>>, Signed(me): Signed) -> Js
         .downloads()
         .iter()
         .map(|download| {
-            let grown = download.parts.iter().filter_map(|part| std::fs::metadata(part).ok()).map(|meta| meta.len()).max().unwrap_or(0);
+            let grown = download
+                .parts
+                .iter()
+                .filter_map(|part| std::fs::metadata(part).ok())
+                .map(|meta| meta.len())
+                .max()
+                .unwrap_or(0);
             let done = if download.state == "done" { download.total } else { grown.min(download.total) };
             json!({ "name": download.name, "state": download.state, "done": done, "total": download.total })
         })

@@ -22,7 +22,28 @@ pub const TERMS: usize = 20;
 
 fn features(rgb: [f32; 3]) -> [f64; TERMS] {
     let [r, g, b] = rgb.map(f64::from);
-    [1.0, r, g, b, r * r, g * g, b * b, r * g, r * b, g * b, r * r * r, g * g * g, b * b * b, r * g * b, r * r * g, r * r * b, g * g * r, g * g * b, b * b * r, b * b * g]
+    [
+        1.0,
+        r,
+        g,
+        b,
+        r * r,
+        g * g,
+        b * b,
+        r * g,
+        r * b,
+        g * b,
+        r * r * r,
+        g * g * g,
+        b * b * b,
+        r * g * b,
+        r * r * g,
+        r * r * b,
+        g * g * r,
+        g * g * b,
+        b * b * r,
+        b * b * g,
+    ]
 }
 
 impl LookFit {
@@ -102,7 +123,8 @@ pub fn fit_with(pairs: &[([f32; 3], [f32; 3])], anchor_share: f64) -> Option<Loo
     const GRID: usize = 6;
     let anchor = anchor_share * pairs.len() as f64 / (GRID * GRID * GRID) as f64;
     for index in 0..GRID * GRID * GRID {
-        let rgb = [index % GRID, (index / GRID) % GRID, index / (GRID * GRID)].map(|step| step as f32 / (GRID - 1) as f32);
+        let rgb =
+            [index % GRID, (index / GRID) % GRID, index / (GRID * GRID)].map(|step| step as f32 / (GRID - 1) as f32);
         add(rgb, rgb, anchor);
     }
     for i in 0..TERMS {
@@ -116,7 +138,10 @@ pub fn fit_with(pairs: &[([f32; 3], [f32; 3])], anchor_share: f64) -> Option<Loo
         row[i] += 1e-9 * trace;
     }
     let beta = solve(normal, right)?;
-    let terms = (0..3).flat_map(|channel| (0..TERMS).map(move |i| (channel, i))).map(|(channel, i)| beta[i][channel] as f32).collect();
+    let terms = (0..3)
+        .flat_map(|channel| (0..TERMS).map(move |i| (channel, i)))
+        .map(|(channel, i)| beta[i][channel] as f32)
+        .collect();
     Some(LookFit { terms, knee: knee.clamp(KNEE_FLOOR, 1.0) })
 }
 
@@ -163,12 +188,16 @@ mod tests {
     use super::*;
 
     fn cube(steps: usize) -> Vec<[f32; 3]> {
-        (0..steps * steps * steps).map(|i| [i % steps, (i / steps) % steps, i / (steps * steps)].map(|s| s as f32 / (steps - 1) as f32)).collect()
+        (0..steps * steps * steps)
+            .map(|i| [i % steps, (i / steps) % steps, i / (steps * steps)].map(|s| s as f32 / (steps - 1) as f32))
+            .collect()
     }
 
     #[test]
     fn a_smooth_look_is_found_again() {
-        let look = |p: [f32; 3]| [0.03 + 0.95 * p[0] + 0.02 * p[1] * p[1], 0.02 + 0.9 * p[1] + 0.05 * p[0] * p[2], 0.01 + 0.85 * p[2]];
+        let look = |p: [f32; 3]| {
+            [0.03 + 0.95 * p[0] + 0.02 * p[1] * p[1], 0.02 + 0.9 * p[1] + 0.05 * p[0] * p[2], 0.01 + 0.85 * p[2]]
+        };
         let pairs: Vec<_> = cube(17).into_iter().map(|p| (p, look(p))).collect();
         let fit = fit_with(&pairs, 0.0).unwrap();
         for (ours, camera) in pairs.iter().step_by(97) {
@@ -179,10 +208,12 @@ mod tests {
 
     #[test]
     fn a_grey_frame_leaves_colours_alone() {
-        let pairs: Vec<_> = (0..2000).map(|i| {
-            let v = 0.05 + 0.85 * i as f32 / 2000.0;
-            ([v; 3], [(v * 1.1).min(1.0); 3])
-        }).collect();
+        let pairs: Vec<_> = (0..2000)
+            .map(|i| {
+                let v = 0.05 + 0.85 * i as f32 / 2000.0;
+                ([v; 3], [(v * 1.1).min(1.0); 3])
+            })
+            .collect();
         let fit = fit(&pairs).unwrap();
         for colour in [[0.9, 0.1, 0.1], [0.1, 0.8, 0.2], [0.2, 0.2, 0.9], [0.9, 0.8, 0.1]] {
             let got = fit.apply(colour);

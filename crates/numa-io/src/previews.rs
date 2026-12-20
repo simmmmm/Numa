@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use half::slice::HalfFloatSliceExt;
-use numa_core::color::{CameraProfile, Calibration, SecondCalibration};
+use numa_core::color::{Calibration, CameraProfile, SecondCalibration};
 use numa_core::image::LinearImage;
 
 use crate::catalog::LIBRARY_DIR;
@@ -74,7 +74,8 @@ fn place_for(path: &Path, made: &str, extension: &str) -> Option<Place> {
     let within: Vec<String> = within.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
 
     let text = format!("{VERSION}\0{}\0{modified}\0{}\0{made}", within.join("/"), meta.len());
-    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
+    let hash =
+        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
     Some(Place { file: dir.join(format!("{hash:016x}.{extension}")), dir })
 }
 
@@ -118,7 +119,13 @@ fn read_embedding(place: &Place, frame: &image::RgbImage) -> Option<numa_render:
         let rank = read.word()? as usize;
         let shape: Vec<usize> = (0..rank).map(|_| read.word().map(|dim| dim as usize)).collect::<Option<_>>()?;
         let count: usize = shape.iter().product();
-        let halves: Vec<half::f16> = read.take(count * 2)?.chunks_exact(2).map(|pair| half::f16::from_le_bytes([pair[0], pair[1]])).collect();
+        let halves: Vec<half::f16> = read
+            .take(count * 2)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| half::f16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
         if !read.0.is_empty() {
             return None;
         }
@@ -130,7 +137,10 @@ fn read_embedding(place: &Place, frame: &image::RgbImage) -> Option<numa_render:
         let _ = std::fs::remove_file(&place.file);
         return None;
     };
-    let _ = std::fs::File::options().write(true).open(&place.file).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(&place.file)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
     numa_render::sam::from_kept(frame, image, covered)
 }
 
@@ -168,7 +178,10 @@ fn read(place: &Place, path: &Path) -> Option<(LinearImage, (u32, u32))> {
         log::info!("previews in {}: read in {read} ms, a decode took {decoded}", place.dir.display());
     }
 
-    let _ = std::fs::File::options().write(true).open(&place.file).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(&place.file)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
     kept
 }
 
@@ -178,7 +191,9 @@ fn write(place: &Place, proxy: &LinearImage, full: (u32, u32)) {
     for value in [proxy.width, proxy.height, full.0, full.1] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let floats = |bytes: &mut Vec<u8>, values: &[f32]| values.iter().for_each(|value| bytes.extend_from_slice(&value.to_le_bytes()));
+    let floats = |bytes: &mut Vec<u8>, values: &[f32]| {
+        values.iter().for_each(|value| bytes.extend_from_slice(&value.to_le_bytes()))
+    };
     match proxy.profile {
         Some(profile) => {
             let kind = if profile.second.is_some() { 2 } else { 1 };
@@ -258,14 +273,21 @@ fn parse(bytes: &[u8], path: &Path) -> Option<(LinearImage, (u32, u32))> {
     let film = read.word()? as usize;
     let film_mode = Some(String::from_utf8(read.take(film)?.to_vec()).ok()?).filter(|film| !film.is_empty());
     let count = width as usize * height as usize * 3;
-    let halves: Vec<half::f16> = read.take(count * 2)?.chunks_exact(2).map(|pair| half::f16::from_le_bytes([pair[0], pair[1]])).collect();
+    let halves: Vec<half::f16> = read
+        .take(count * 2)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| half::f16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
     if !read.0.is_empty() {
         return None;
     }
     let mut data = vec![0.0f32; count];
     halves.convert_to_f32_slice(&mut data);
 
-    let mut image = LinearImage::new(width, height, data).with_rendering(raw::rendering_of(path)).with_film_mode(film_mode);
+    let mut image =
+        LinearImage::new(width, height, data).with_rendering(raw::rendering_of(path)).with_film_mode(film_mode);
     image.clip = clip;
     image.profile = profile;
     Some((image, (full_width, full_height)))
@@ -339,9 +361,21 @@ mod tests {
     fn a_kept_proxy_reads_back() {
         let dir = std::env::temp_dir().join(format!("numa-previews-{}", std::process::id()));
         let place = Place { file: dir.join("test.proxy"), dir: dir.clone() };
-        let profile = CameraProfile { as_shot: [2.0, 1.0, 1.5], xyz_to_cam: [[0.5, 0.1, 0.0]; 3], cam_to_srgb: [[1.2, -0.1, -0.1]; 3], second: Some(SecondCalibration { xyz_to_cam: [[0.6, 0.2, 0.1]; 3], kelvin: [6504.0, 2856.0] }), calibration: Some(Calibration { camera: [[[0.9, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.5]]; 2], forward: Some([[[0.6, 0.2, 0.1]; 3], [[0.5, 0.3, 0.2]; 3]]) }) };
+        let profile = CameraProfile {
+            as_shot: [2.0, 1.0, 1.5],
+            xyz_to_cam: [[0.5, 0.1, 0.0]; 3],
+            cam_to_srgb: [[1.2, -0.1, -0.1]; 3],
+            second: Some(SecondCalibration { xyz_to_cam: [[0.6, 0.2, 0.1]; 3], kelvin: [6504.0, 2856.0] }),
+            calibration: Some(Calibration {
+                camera: [[[0.9, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.5]]; 2],
+                forward: Some([[[0.6, 0.2, 0.1]; 3], [[0.5, 0.3, 0.2]; 3]]),
+            }),
+        };
         let data: Vec<f32> = (0..6 * 4 * 3).map(|at| at as f32 / 50.0).collect();
-        let proxy = LinearImage::new(6, 4, data.clone()).with_profile(profile).with_clip(2.25).with_film_mode(Some("Velvia".into()));
+        let proxy = LinearImage::new(6, 4, data.clone())
+            .with_profile(profile)
+            .with_clip(2.25)
+            .with_film_mode(Some("Velvia".into()));
         write(&place, &proxy, (600, 400));
 
         let bytes = std::fs::read(&place.file).unwrap();

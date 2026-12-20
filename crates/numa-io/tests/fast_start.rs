@@ -27,7 +27,10 @@ fn build(root: &Path, libraries: usize, photos: usize) -> PathBuf {
         let files = (0..photos)
             .map(|k| {
                 let (file, mtime) = (folder.join(format!("DSC{k:05}.JPG")), 1_700_000_000 + k as i64);
-                std::fs::File::create(&file).unwrap().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(mtime as u64)).unwrap();
+                std::fs::File::create(&file)
+                    .unwrap()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(mtime as u64))
+                    .unwrap();
                 (file, mtime, Stamp { taken: Some(1_600_000_000 + k as i64 * 60), camera: "FUJIFILM|X-T5|1".into() })
             })
             .collect();
@@ -39,7 +42,13 @@ fn build(root: &Path, libraries: usize, photos: usize) -> PathBuf {
 
 fn lists(home: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(home.parent().unwrap().join("offline"))
-        .map(|entries| entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "db")).collect())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "db"))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -72,7 +81,11 @@ fn many_libraries_open_quickly() {
     let backups: Vec<PathBuf> = (0..LIBRARIES).map(|at| root.join(format!("libraries/{at}/.numa/backups"))).collect();
 
     let (opened, read, catalog) = open_all(&home);
-    eprintln!("ordinary start: {} ms opening {LIBRARIES} libraries, {} ms reading every photograph", opened.as_millis(), read.as_millis());
+    eprintln!(
+        "ordinary start: {} ms opening {LIBRARIES} folders, {} ms reading every photograph",
+        opened.as_millis(),
+        read.as_millis()
+    );
     drop(catalog);
 
     age(&lists(&home), Duration::from_secs(2 * 24 * 3600));
@@ -87,7 +100,10 @@ fn many_libraries_open_quickly() {
     eprintln!("a week later (copies): {} ms opening", opened.as_millis());
     drop(catalog);
     numa_io::catalog::finish_chores();
-    assert!(backups.iter().all(|dir| std::fs::read_dir(dir).is_ok_and(|mut found| found.next().is_some())), "every library copied");
+    assert!(
+        backups.iter().all(|dir| std::fs::read_dir(dir).is_ok_and(|mut found| found.next().is_some())),
+        "every folder copied"
+    );
 
     if std::env::var_os("NUMA_FAST_START_KEEP").is_none() {
         let _ = std::fs::remove_dir_all(&root);

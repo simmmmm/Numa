@@ -73,7 +73,8 @@ fn mosaic(raw: &rawler::RawImage, demosaic: Demosaic, balance: [f32; 3]) -> Opti
     }
 
     let (black, white) = super::mosaic_levels(raw)?;
-    let whole = rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
+    let whole =
+        rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
     let active = raw.active_area.unwrap_or(whole);
     let crop = match xtrans {
         true => raw.crop_area,
@@ -84,7 +85,8 @@ fn mosaic(raw: &rawler::RawImage, demosaic: Demosaic, balance: [f32; 3]) -> Opti
         Some(crop) => crop,
         None => rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), active.d),
     };
-    let crop = if crop.d == active.d { rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), active.d) } else { crop };
+    let crop =
+        if crop.d == active.d { rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), active.d) } else { crop };
     let shifted = config.cfa.shift(active.p.x, active.p.y);
     let cfa = std::array::from_fn(|row| std::array::from_fn(|col| shifted.color_at(row, col) as u8));
 
@@ -155,14 +157,23 @@ mod tests {
 
     fn frames() -> Vec<PathBuf> {
         if let Some(folder) = std::env::var_os("NUMA_GPU_RAWS") {
-            let entries = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>();
-            let mut found: Vec<PathBuf> =
-                entries(Path::new(&folder)).into_iter().flat_map(|path| if path.is_dir() { entries(&path) } else { vec![path] }).filter(|path| is_raw(path)).collect();
+            let entries = |dir: &Path| {
+                std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>()
+            };
+            let mut found: Vec<PathBuf> = entries(Path::new(&folder))
+                .into_iter()
+                .flat_map(|path| if path.is_dir() { entries(&path) } else { vec![path] })
+                .filter(|path| is_raw(path))
+                .collect();
             found.sort();
             return found;
         }
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
-        ["Olympus/E-M1MarkII.ORF", "Fujifilm/X-T5.RAF"].iter().map(|name| corpus.join(name)).filter(|path| path.is_file()).collect()
+        ["Olympus/E-M1MarkII.ORF", "Fujifilm/X-T5.RAF"]
+            .iter()
+            .map(|name| corpus.join(name))
+            .filter(|path| path.is_file())
+            .collect()
     }
 
     fn decoded(path: &Path) -> (rawler::RawImage, (bool, bool, bool)) {
@@ -173,7 +184,8 @@ mod tests {
         let flips = metadata
             .as_ref()
             .and_then(|meta| meta.exif.orientation)
-            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
+            .and_then(rawler::Orientation::from_u16)
+            .unwrap_or(rawler::Orientation::Normal)
             .to_flips();
         (raw, flips)
     }
@@ -188,8 +200,15 @@ mod tests {
         Some(lens)
     }
 
-    fn on_processor(raw: &rawler::RawImage, path: &Path, lens: Option<&LensProfile>, stage: Stage, flips: (bool, bool, bool)) -> LinearImage {
-        let (developed, markesteijn) = demosaic_on_processor(raw.clone(), path, Demosaic::Best, balance(camera_profile(raw).as_ref())).unwrap();
+    fn on_processor(
+        raw: &rawler::RawImage,
+        path: &Path,
+        lens: Option<&LensProfile>,
+        stage: Stage,
+        flips: (bool, bool, bool),
+    ) -> LinearImage {
+        let (developed, markesteijn) =
+            demosaic_on_processor(raw.clone(), path, Demosaic::Best, balance(camera_profile(raw).as_ref())).unwrap();
         let baseline = 2.0f32.powf(BASELINE_EV);
         let dim = developed.dim();
         let mut data = flat(developed);
@@ -214,8 +233,14 @@ mod tests {
         }
     }
 
-    fn on_card(raw: &rawler::RawImage, lens: Option<&LensProfile>, stage: Stage, flips: (bool, bool, bool)) -> LinearImage {
-        let mosaic = mosaic(raw, Demosaic::Best, balance(camera_profile(raw).as_ref())).expect("a frame the card develops");
+    fn on_card(
+        raw: &rawler::RawImage,
+        lens: Option<&LensProfile>,
+        stage: Stage,
+        flips: (bool, bool, bool),
+    ) -> LinearImage {
+        let mosaic =
+            mosaic(raw, Demosaic::Best, balance(camera_profile(raw).as_ref())).expect("a frame the card develops");
         let baseline = 2.0f32.powf(BASELINE_EV);
         let job = numa_gpu::Job {
             false_colour: (mosaic.xtrans && stage >= Stage::FalseColour).then_some(BLACK_FLOOR * baseline),
@@ -258,7 +283,10 @@ mod tests {
         };
         let (a, b) = (render(a), render(b));
         let steps: Vec<u8> = a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).collect();
-        (steps.iter().copied().max().unwrap_or(0), steps.iter().filter(|step| **step > 0).count() as f64 / steps.len() as f64)
+        (
+            steps.iter().copied().max().unwrap_or(0),
+            steps.iter().filter(|step| **step > 0).count() as f64 / steps.len() as f64,
+        )
     }
 
     #[test]
@@ -272,7 +300,14 @@ mod tests {
         }
         let half = std::env::var("NUMA_GPU_HALF").as_deref() == Ok("1");
         let stages = match std::env::var_os("NUMA_GPU_RAWS") {
-            Some(_) => vec![Stage::Demosaic, Stage::Vignetting, Stage::Geometry, Stage::FalseColour, Stage::Turned, Stage::Proxy],
+            Some(_) => vec![
+                Stage::Demosaic,
+                Stage::Vignetting,
+                Stage::Geometry,
+                Stage::FalseColour,
+                Stage::Turned,
+                Stage::Proxy,
+            ],
             None => vec![Stage::FalseColour, Stage::Proxy],
         };
         for path in frames {
@@ -293,7 +328,10 @@ mod tests {
                     "{} {stage:?}: max {most:.2e} at {at:?}, mean {mean:.2e}, >1e-3 {:.4}%{}",
                     path.file_name().unwrap().to_string_lossy(),
                     far * 100.0,
-                    rendered.map_or(String::new(), |(step, moved)| format!(", 8-bit max {step}, moved {:.4}%", moved * 100.0)),
+                    rendered.map_or(String::new(), |(step, moved)| format!(
+                        ", 8-bit max {step}, moved {:.4}%",
+                        moved * 100.0
+                    )),
                 );
 
                 let (most_mean, most_far, most_moved) = match half {

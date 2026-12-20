@@ -3,9 +3,10 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub mod sync;
 pub mod album_sync;
+pub mod moved;
 pub mod same;
+pub mod sync;
 
 pub const PORT: u16 = 8283;
 
@@ -33,11 +34,45 @@ pub fn base(address: &str) -> String {
     if address.contains("://") {
         return address.to_string();
     }
+    if !own_network(address) {
+        return format!("https://{address}");
+    }
     let host = address.split('/').next().unwrap_or_default();
     let has_port = host.rsplit_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_ok());
     match has_port {
         true => format!("http://{address}"),
         false => format!("http://{address}:{PORT}"),
+    }
+}
+
+pub fn http_outside(address: &str) -> bool {
+    base(address).starts_with("http://") && !own_network(address)
+}
+
+fn own_network(address: &str) -> bool {
+    let rest = address.trim().split_once("://").map_or(address.trim(), |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) if port.parse::<u16>().is_ok() => host,
+            _ => authority,
+        },
+    }
+    .to_ascii_lowercase();
+    if host == "localhost" || [".localhost", ".local", ".ts.net"].iter().any(|end| host.ends_with(end)) {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || (a == 100 && (64..=127).contains(&b))
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            let first = ip.segments()[0];
+            ip.is_loopback() || first & 0xffc0 == 0xfe80 || first & 0xfe00 == 0xfc00
+        }
+        Err(_) => !host.contains('.'),
     }
 }
 
@@ -70,8 +105,7 @@ pub fn open_link(uri: &str) -> Option<(String, String)> {
     }
     let (server, photo) = (server?, photo?);
     let web = server.starts_with("http://") || server.starts_with("https://");
-    let id = !photo.is_empty() && photo.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    (web && id).then_some((server, photo))
+    (web && plain_id(&photo)).then_some((server, photo))
 }
 
 fn unescaped(text: &str) -> Option<String> {
@@ -138,8 +172,15 @@ pub fn await_code(listener: std::net::TcpListener, patience: std::time::Duration
         };
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+
         let mut head = [0u8; 2048];
-        let read = stream.read(&mut head).unwrap_or(0);
+        let mut read = 0;
+        while read < head.len() && !head[..read].windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut head[read..]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => read += n,
+            }
+        }
         let code = app_code(String::from_utf8_lossy(&head[..read]).lines().next().unwrap_or(""));
         let (status, said) = match code {
             Some(_) => ("200 OK", "Signed in. Go back to Numa."),
@@ -154,7 +195,10 @@ pub fn await_code(listener: std::net::TcpListener, patience: std::time::Duration
 }
 
 pub fn logout(address: &str) -> Vec<OsString> {
-    curl(words(&["--max-time", "10", "--request", "POST", "--header", "@-"]), format!("{}/api/v1/logout", base(address)))
+    curl(
+        words(&["--max-time", "10", "--request", "POST", "--header", "@-"]),
+        format!("{}/api/v1/logout", base(address)),
+    )
 }
 
 pub fn send(address: &str, file: &Path, sha256: &str) -> Vec<OsString> {
@@ -182,7 +226,7 @@ pub fn edits(address: &str, id: &str, file: &Path, seen: Option<i64>) -> Vec<OsS
     curl(rest, format!("{}/api/v1/photos/{}/edits", base(address), escaped(id)))
 }
 
-fn escaped(name: &str) -> String {
+pub(crate) fn escaped(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
@@ -251,12 +295,20 @@ pub fn sent(out: &str) -> Result<Sent, Failure> {
     Ok(Sent { id: answer.id, duplicate: answer.duplicate })
 }
 
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 fn id_text<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    Ok(match serde_json::Value::deserialize(from)? {
+    let id = match serde_json::Value::deserialize(from)? {
         serde_json::Value::String(id) => id,
         serde_json::Value::Null => String::new(),
         other => other.to_string(),
-    })
+    };
+    match id.is_empty() || plain_id(&id) {
+        true => Ok(id),
+        false => Err(serde::de::Error::custom("an id Numa Home does not make")),
+    }
 }
 
 pub fn taken(out: &str) -> Result<(), Failure> {
@@ -264,7 +316,9 @@ pub fn taken(out: &str) -> Result<(), Failure> {
 }
 
 pub fn originals(paths: &[PathBuf]) -> Vec<usize> {
-    let key = |path: &Path| (path.parent().map(Path::to_path_buf), path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()));
+    let key = |path: &Path| {
+        (path.parent().map(Path::to_path_buf), path.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()))
+    };
     let raws: HashSet<_> = paths.iter().filter(|path| crate::raw::is_raw(path)).map(|path| key(path)).collect();
     (0..paths.len()).filter(|&at| crate::raw::is_raw(&paths[at]) || !raws.contains(&key(&paths[at]))).collect()
 }
@@ -287,13 +341,39 @@ mod tests {
     }
 
     #[test]
+    fn a_name_off_the_house_network_is_https() {
+        assert_eq!(base("photos.example.org"), "https://photos.example.org");
+        assert_eq!(base("nas"), "http://nas:8283");
+        assert_eq!(base("100.101.1.2"), "http://100.101.1.2:8283");
+        assert!(http_outside("http://photos.example.org"));
+        assert!(http_outside("http://8.8.8.8:8283"));
+        assert!(!http_outside("http://10.0.0.5:8283") && !http_outside("http://nas.ts.net"));
+        assert!(!http_outside("photos.example.org") && !http_outside("https://photos.example.org"));
+    }
+
+    #[test]
+    fn a_server_names_no_file_with_its_ids_or_paths() {
+        assert!(open_link("numa://home/open?server=https%3A%2F%2Fa.b&photo=..%2Fx").is_none());
+        assert!(sent("{\"id\":\"../../x\"}\n200").is_err());
+        assert_eq!(sent("{\"id\":42}\n200").map(|sent| sent.id).ok().as_deref(), Some("42"));
+        let listed = |path: &str| sync::photos(&format!("[{{\"id\":1,\"path\":{path:?}}}]\n200"));
+        assert!(listed("2026/a.raf").is_ok());
+        assert!(listed("../a.raf").is_err() && listed("/etc/a.raf").is_err() && listed("").is_err());
+        assert_eq!(sync::folder_name(".."), "Folder ..");
+        assert_eq!(sync::folder_name("Japan/2026"), "Japan-2026");
+    }
+
+    #[test]
     fn an_open_in_numa_link_is_read_or_refused() {
         let link = |uri| open_link(uri);
         assert_eq!(
             link("numa://home/open?server=http%3A%2F%2Flocalhost%3A8297&photo=4294967301"),
             Some(("http://localhost:8297".into(), "4294967301".into()))
         );
-        assert_eq!(link("numa://home/open?photo=7&server=https%3A%2F%2Fphotos.example.org"), Some(("https://photos.example.org".into(), "7".into())));
+        assert_eq!(
+            link("numa://home/open?photo=7&server=https%3A%2F%2Fphotos.example.org"),
+            Some(("https://photos.example.org".into(), "7".into()))
+        );
         assert_eq!(link("numa://home/open?server=http%3A%2F%2Fnas&photo=../7"), None);
         assert_eq!(link("numa://home/open?server=file%3A%2F%2F%2Fetc&photo=7"), None);
         assert_eq!(link("numa://home/open?server=http%3A%2F%2Fnas%2&photo=7"), None);
@@ -304,9 +384,18 @@ mod tests {
     #[test]
     fn an_app_signs_in_through_the_browser() {
         let code = "ab".repeat(32);
-        assert_eq!(app_page("https://photos.example.org", "c0ffee", "Sam's desk", 40123), "https://photos.example.org/?app=c0ffee&device=Sam%27s%20desk&to=40123");
+        assert_eq!(
+            app_page("https://photos.example.org", "c0ffee", "Sam's desk", 40123),
+            "https://photos.example.org/?app=c0ffee&device=Sam%27s%20desk&to=40123"
+        );
         assert_eq!(app_code(&format!("GET /?code={code} HTTP/1.1")), Some(code.clone()));
-        for wrong in ["GET /?code=short HTTP/1.1".to_string(), format!("POST /?code={code} HTTP/1.1"), format!("GET /elsewhere?code={code} HTTP/1.1"), format!("GET /?code={}zz HTTP/1.1", &code[2..]), String::new()] {
+        for wrong in [
+            "GET /?code=short HTTP/1.1".to_string(),
+            format!("POST /?code={code} HTTP/1.1"),
+            format!("GET /elsewhere?code={code} HTTP/1.1"),
+            format!("GET /?code={}zz HTTP/1.1", &code[2..]),
+            String::new(),
+        ] {
             assert_eq!(app_code(&wrong), None, "{wrong}");
         }
         assert!(!app_token("nas").iter().any(|arg| arg.to_string_lossy().contains("secret")));
@@ -334,7 +423,12 @@ mod tests {
     fn the_token_and_the_password_never_go_on_the_command_line() {
         let account = Account { address: "nas".into(), name: "Amelie".into(), token: "secret-token".into() };
         let file = Path::new("/tmp/My photo #1.RAF");
-        for argv in [send(&account.address, file, "ab12"), edits(&account.address, "7", file, None), logout("nas"), login("nas")] {
+        for argv in [
+            send(&account.address, file, "ab12"),
+            edits(&account.address, "7", file, None),
+            logout("nas"),
+            login("nas"),
+        ] {
             assert!(!argv.iter().any(|arg| arg.to_string_lossy().contains("secret")), "{argv:?}");
             assert_eq!(argv[0], "curl");
         }
@@ -359,11 +453,20 @@ mod tests {
     fn the_answers_are_read() {
         assert_eq!(sent("{\"id\":7,\"duplicate\":false}\n201"), Ok(Sent { id: "7".into(), duplicate: false }));
         assert_eq!(sent("{\"id\":\"a1\",\"duplicate\":true}\n200"), Ok(Sent { id: "a1".into(), duplicate: true }));
-        assert_eq!(signed_in("{\"token\":\"t\",\"name\":\"Fred\",\"admin\":false}\n200"), Ok(("t".into(), "Fred".into())));
+        assert_eq!(
+            signed_in("{\"token\":\"t\",\"name\":\"Fred\",\"admin\":false}\n200"),
+            Ok(("t".into(), "Fred".into()))
+        );
         assert_eq!(sent("\n000"), Err(Failure::Unreachable));
         assert_eq!(sent(""), Err(Failure::Unreachable));
-        assert_eq!(signed_in("{\"error\":\"Wrong name or password\"}\n401"), Err(Failure::SignIn("Wrong name or password".into())));
-        assert_eq!(sent("{\"error\":\"The file changed on the way\"}\n400"), Err(Failure::Said("The file changed on the way".into())));
+        assert_eq!(
+            signed_in("{\"error\":\"Wrong name or password\"}\n401"),
+            Err(Failure::SignIn("Wrong name or password".into()))
+        );
+        assert_eq!(
+            sent("{\"error\":\"The file changed on the way\"}\n400"),
+            Err(Failure::Said("The file changed on the way".into()))
+        );
         assert_eq!(sent("<html>bad gateway</html>\n502"), Err(Failure::Said("The server answered 502".into())));
         assert_eq!(taken("\n204"), Ok(()));
     }
@@ -371,7 +474,9 @@ mod tests {
     #[test]
     fn a_pairs_jpeg_stays_behind_its_raw() {
         let paths: Vec<PathBuf> =
-            ["/a/DSCF1.RAF", "/a/DSCF1.JPG", "/a/DSCF2.JPG", "/b/DSCF1.JPG", "/a/dscf3.raf", "/a/DSCF3.HEIF"].map(PathBuf::from).to_vec();
+            ["/a/DSCF1.RAF", "/a/DSCF1.JPG", "/a/DSCF2.JPG", "/b/DSCF1.JPG", "/a/dscf3.raf", "/a/DSCF3.HEIF"]
+                .map(PathBuf::from)
+                .to_vec();
         assert_eq!(originals(&paths), vec![0, 2, 3, 4]);
     }
 }

@@ -34,7 +34,7 @@ enum Section {
 }
 
 const HOME: [(Section, &str); 9] = [
-    (Section::Library, "Library"),
+    (Section::Library, "Folder"),
     (Section::People, "People"),
     (Section::Places, "Places"),
     (Section::Cameras, "Cameras"),
@@ -45,7 +45,8 @@ const HOME: [(Section, &str); 9] = [
     (Section::Things, "Things Numa Saw"),
 ];
 
-const OWN: [(Section, &str); 3] = [(Section::Analyse, "Analyse"), (Section::Type, "File Type"), (Section::Folder, "Folder")];
+const OWN: [(Section, &str); 3] =
+    [(Section::Analyse, "Analyse"), (Section::Type, "File Type"), (Section::Folder, "Folder")];
 
 const FLAGS: [(&str, Flag); 3] = [("Picked", Flag::Picked), ("Rejected", Flag::Rejected), ("No Flag", Flag::None)];
 
@@ -79,7 +80,8 @@ fn pipeline(state: &App, filter: &Filter) -> Vec<Photo> {
 }
 
 fn people_of(state: &App, photos: &[Photo]) -> HashMap<i64, Vec<String>> {
-    let libraries: std::collections::BTreeSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    let libraries: std::collections::BTreeSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
     let mut named: HashMap<i64, Vec<String>> = HashMap::new();
     for library in libraries {
         for (name, ids) in state.catalog.people(library).unwrap_or_default() {
@@ -90,8 +92,13 @@ fn people_of(state: &App, photos: &[Photo]) -> HashMap<i64, Vec<String>> {
 }
 
 fn infos_of(state: &App, photos: &[Photo]) -> HashMap<i64, Info> {
-    let libraries: std::collections::BTreeSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
-    libraries.into_iter().flat_map(|library| state.catalog.infos(library).unwrap_or_default()).map(|(id, (info, _))| (id, info)).collect()
+    let libraries: std::collections::BTreeSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    libraries
+        .into_iter()
+        .flat_map(|library| state.catalog.infos(library).unwrap_or_default())
+        .map(|(id, (info, _))| (id, info))
+        .collect()
 }
 
 fn filed(infos: &HashMap<i64, Info>, photo: &Photo, keyword: &str) -> bool {
@@ -99,7 +106,8 @@ fn filed(infos: &HashMap<i64, Info>, photo: &Photo, keyword: &str) -> bool {
 }
 
 fn cameras_of(state: &App, photos: &[Photo]) -> HashMap<i64, String> {
-    let libraries: std::collections::BTreeSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    let libraries: std::collections::BTreeSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
     libraries
         .into_iter()
         .filter_map(|library| state.catalog.bodies(library).ok())
@@ -127,12 +135,40 @@ fn keeps(state: &App, seen: &Seen, photo: &Photo, own: Section) -> bool {
         (Section::Label, filter.label.is_none_or(|label| photo.label == label)),
         (Section::Flag, filter.flag.is_none_or(|flag| photo.flag == flag)),
         (Section::Type, filter.file_type.admits(&photo.path)),
-        (Section::Folder, folder.as_ref().zip(seen.root.as_ref()).is_none_or(|(folder, root)| photo.path.starts_with(root.join(folder)))),
-        (Section::People, narrow.person.as_ref().is_none_or(|person| seen.people.get(&photo.id).is_some_and(|names| names.iter().any(|name| same(name, person))))),
-        (Section::Places, narrow.place.as_ref().is_none_or(|place| spots::town_of(photo).is_some_and(|town| spots::named(town, place)))),
-        (Section::Cameras, narrow.camera.as_ref().is_none_or(|camera| seen.cameras.get(&photo.id).is_some_and(|name| same(name, camera)))),
+        (
+            Section::Folder,
+            folder
+                .as_ref()
+                .zip(seen.root.as_ref())
+                .is_none_or(|(folder, root)| photo.path.starts_with(root.join(folder))),
+        ),
+        (
+            Section::People,
+            narrow.person.as_ref().is_none_or(|person| {
+                seen.people.get(&photo.id).is_some_and(|names| names.iter().any(|name| same(name, person)))
+            }),
+        ),
+        (
+            Section::Places,
+            narrow
+                .place
+                .as_ref()
+                .is_none_or(|place| spots::town_of(photo).is_some_and(|town| spots::named(town, place))),
+        ),
+        (
+            Section::Cameras,
+            narrow
+                .camera
+                .as_ref()
+                .is_none_or(|camera| seen.cameras.get(&photo.id).is_some_and(|name| same(name, camera))),
+        ),
         (Section::Dates, narrow.date.as_ref().is_none_or(|date| dated(photo, date))),
-        (Section::Things, words::thing(state).is_none_or(|thing| seen.saw.as_ref().is_some_and(|saw| saw.get(&photo.id).is_some_and(|things| things.contains(&thing))))),
+        (
+            Section::Things,
+            words::thing(state).is_none_or(|thing| {
+                seen.saw.as_ref().is_some_and(|saw| saw.get(&photo.id).is_some_and(|things| things.contains(&thing)))
+            }),
+        ),
     ];
 
     let keyword = narrow.keyword.as_ref().is_none_or(|keyword| filed(&seen.infos, photo, keyword));
@@ -149,8 +185,14 @@ pub(super) fn narrow(state: &App, photos: &mut Vec<Photo>) {
     let infos = narrow.keyword.as_ref().map(|_| infos_of(state, photos)).unwrap_or_default();
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     photos.retain(|photo| {
-        narrow.person.as_ref().is_none_or(|person| people.get(&photo.id).is_some_and(|names| names.iter().any(|name| same(name, person))))
-            && narrow.place.as_ref().is_none_or(|place| spots::town_of(photo).is_some_and(|town| spots::named(town, place)))
+        narrow
+            .person
+            .as_ref()
+            .is_none_or(|person| people.get(&photo.id).is_some_and(|names| names.iter().any(|name| same(name, person))))
+            && narrow
+                .place
+                .as_ref()
+                .is_none_or(|place| spots::town_of(photo).is_some_and(|town| spots::named(town, place)))
             && narrow.camera.as_ref().is_none_or(|camera| cameras.get(&photo.id).is_some_and(|name| same(name, camera)))
             && narrow.date.as_ref().is_none_or(|date| dated(photo, date))
             && narrow.keyword.as_ref().is_none_or(|keyword| filed(&infos, photo, keyword))
@@ -164,12 +206,23 @@ pub(super) fn suggestions(state: &App, ready: Rc<dyn Fn()>) -> Vec<tokens::Sugge
         seen_now(state, move || ready())
     };
     spots::read(state, &seen.photos, move || ready());
-    let within = |section: Section| -> Vec<&Photo> { seen.photos.iter().filter(|photo| keeps(state, &seen, photo, section)).collect() };
-    let suggest = |token: Token, name: &str, aside: String, count: usize| Suggestion { token, name: name.to_string(), aside, count };
+    let within = |section: Section| -> Vec<&Photo> {
+        seen.photos.iter().filter(|photo| keeps(state, &seen, photo, section)).collect()
+    };
+    let suggest = |token: Token, name: &str, aside: String, count: usize| Suggestion {
+        token,
+        name: name.to_string(),
+        aside,
+        count,
+    };
     let mut all = Vec::new();
     if let Some(saw) = &seen.saw {
         let photos = within(Section::Things);
-        for (thing, n) in tally(photos.iter().flat_map(|photo| saw.get(&photo.id).into_iter().flatten().map(|at| numa::io::words::THINGS[*at]))) {
+        for (thing, n) in tally(
+            photos
+                .iter()
+                .flat_map(|photo| saw.get(&photo.id).into_iter().flatten().map(|at| numa::io::words::THINGS[*at])),
+        ) {
             if let Some(at) = numa::io::words::THINGS.iter().position(|known| *known == thing) {
                 all.push(suggest(Token::Thing(at), thing, String::new(), n));
             }
@@ -190,15 +243,32 @@ pub(super) fn suggestions(state: &App, ready: Rc<dyn Fn()>) -> Vec<tokens::Sugge
         let aside = if country.is_empty() { String::new() } else { format!(", {country}") };
         all.push(suggest(Token::Place(name.to_string()), name, aside, n));
     }
-    for (name, n) in tally(within(Section::People).iter().flat_map(|photo| seen.people.get(&photo.id).into_iter().flatten().map(String::as_str))) {
+    for (name, n) in tally(
+        within(Section::People)
+            .iter()
+            .flat_map(|photo| seen.people.get(&photo.id).into_iter().flatten().map(String::as_str)),
+    ) {
         all.push(suggest(Token::Person(name.to_string()), name, String::new(), n));
     }
 
-    let levels: Vec<Vec<String>> = seen.photos.iter().filter(|photo| keeps(state, &seen, photo, Section::Library)).filter_map(|photo| seen.infos.get(&photo.id)).map(|info| info.every_level().into_iter().chain(info.keywords.iter().filter(|keyword| keyword.contains('|')).cloned()).collect()).collect();
+    let levels: Vec<Vec<String>> = seen
+        .photos
+        .iter()
+        .filter(|photo| keeps(state, &seen, photo, Section::Library))
+        .filter_map(|photo| seen.infos.get(&photo.id))
+        .map(|info| {
+            info.every_level()
+                .into_iter()
+                .chain(info.keywords.iter().filter(|keyword| keyword.contains('|')).cloned())
+                .collect()
+        })
+        .collect();
     for (keyword, n) in tally(levels.iter().flatten().map(String::as_str)) {
         all.push(suggest(Token::Keyword(keyword.to_string()), keyword, String::new(), n));
     }
-    for (camera, n) in tally(within(Section::Cameras).iter().filter_map(|photo| seen.cameras.get(&photo.id).map(String::as_str))) {
+    for (camera, n) in
+        tally(within(Section::Cameras).iter().filter_map(|photo| seen.cameras.get(&photo.id).map(String::as_str)))
+    {
         all.push(suggest(Token::Camera(camera.to_string()), camera, String::new(), n));
     }
 
@@ -214,7 +284,8 @@ fn library_suggestions(state: &App) -> Vec<tokens::Suggestion> {
     let narrowing = *state.libraries.narrow.borrow() != Narrow::default() || words::searching(state);
     let mut counts: HashMap<i64, usize> = HashMap::new();
     if narrowing {
-        let mut photos = state.catalog.photos_everywhere(&Filter { all_libraries: true, ..Filter::default() }).unwrap_or_default();
+        let mut photos =
+            state.catalog.photos_everywhere(&Filter { all_libraries: true, ..Filter::default() }).unwrap_or_default();
         narrow(state, &mut photos);
         words::narrow(state, &mut photos);
         photos.iter().for_each(|photo| *counts.entry(numa::io::catalog::library_of(photo.id)).or_default() += 1);
@@ -229,7 +300,12 @@ fn library_suggestions(state: &App) -> Vec<tokens::Suggestion> {
                 false => places::row(state, &place).count as usize,
             };
             let name = places::name_of(state, &place);
-            (count > 0).then(|| tokens::Suggestion { token: tokens::Token::Library(place), name, aside: String::new(), count })
+            (count > 0).then(|| tokens::Suggestion {
+                token: tokens::Token::Library(place),
+                name,
+                aside: String::new(),
+                count,
+            })
         })
         .collect()
 }
@@ -263,7 +339,7 @@ pub(super) fn build(state: &App) -> gtk::MenuButton {
     });
     let button = gtk::MenuButton::new();
     button.set_label("Filter");
-    button.set_tooltip_text(Some("Narrow by library, person, place, camera, date, flag, rating or what Numa saw"));
+    button.set_tooltip_text(Some("Narrow by folder, person, place, camera, date, flag, rating or what Numa saw"));
     button.set_popover(Some(&popover));
     button
 }
@@ -279,11 +355,21 @@ fn seen(menu: &Menu) -> Rc<Seen> {
 }
 
 fn seen_now(state: &App, ready: impl Fn() + 'static) -> Seen {
-    let filter = Filter { min_rating: 0, flag: None, file_type: FileType::Any, ..state.libraries.filter.borrow().clone() };
+    let filter =
+        Filter { min_rating: 0, flag: None, file_type: FileType::Any, ..state.libraries.filter.borrow().clone() };
     let photos = pipeline(state, &filter);
     let saw = words::seen_in(state, &photos, ready);
-    let root = (!filter.spans_libraries()).then(|| state.libraries.current.borrow().as_ref().map(|library| library.path.clone())).flatten();
-    Seen { people: people_of(state, &photos), cameras: cameras_of(state, &photos), infos: infos_of(state, &photos), saw, root, photos }
+    let root = (!filter.spans_libraries())
+        .then(|| state.libraries.current.borrow().as_ref().map(|library| library.path.clone()))
+        .flatten();
+    Seen {
+        people: people_of(state, &photos),
+        cameras: cameras_of(state, &photos),
+        infos: infos_of(state, &photos),
+        saw,
+        root,
+        photos,
+    }
 }
 
 fn again(menu: &Menu) {
@@ -362,11 +448,17 @@ fn said(state: &App, section: Section) -> String {
         Section::Places => narrow.place.clone().unwrap_or_default(),
         Section::Cameras => narrow.camera.clone().unwrap_or_default(),
         Section::Dates => narrow.date.as_deref().map(tokens::date_label).unwrap_or_default(),
-        Section::Flag => FLAGS.iter().find(|(_, flag)| filter.flag == Some(*flag)).map(|(label, _)| label.to_string()).unwrap_or_default(),
+        Section::Flag => FLAGS
+            .iter()
+            .find(|(_, flag)| filter.flag == Some(*flag))
+            .map(|(label, _)| label.to_string())
+            .unwrap_or_default(),
         Section::Rating if filter.min_rating > 0 => rated(filter.min_rating),
         Section::Rating => String::new(),
         Section::Label => filter.label.map(Label::word).unwrap_or_default().to_string(),
-        Section::Things => words::thing(state).map(|thing| numa::io::words::THINGS[thing].to_string()).unwrap_or_default(),
+        Section::Things => {
+            words::thing(state).map(|thing| numa::io::words::THINGS[thing].to_string()).unwrap_or_default()
+        }
         Section::Analyse => match (filter.only_questionable, filter.best_of_burst) {
             (true, true) => "Both".to_string(),
             (true, false) => "Questionable".to_string(),
@@ -378,7 +470,9 @@ fn said(state: &App, section: Section) -> String {
             FileType::Raw => "RAW Only".to_string(),
             FileType::NotRaw => "JPEG and Others".to_string(),
         },
-        Section::Folder => state.libraries.folder.borrow().as_ref().map(|folder| folder.display().to_string()).unwrap_or_default(),
+        Section::Folder => {
+            state.libraries.folder.borrow().as_ref().map(|folder| folder.display().to_string()).unwrap_or_default()
+        }
     }
 }
 
@@ -389,10 +483,21 @@ fn top(menu: &Menu) {
     let things = numa::io::words::installed();
     let open = |section: Section, label: &'static str| -> (gtk::ListBoxRow, Rc<dyn Fn()>) {
         let menu = menu.clone();
-        (line(label, &said(state, section), None, true, false), Rc::new(move || choices(&menu, section, label, gtk::StackTransitionType::SlideLeft)))
+        (
+            line(label, &said(state, section), None, true, false),
+            Rc::new(move || choices(&menu, section, label, gtk::StackTransitionType::SlideLeft)),
+        )
     };
-    let home: Vec<_> = HOME.iter().filter(|(section, _)| *section != Section::Things || things).map(|(section, label)| open(*section, label)).collect();
-    let own: Vec<_> = OWN.iter().filter(|(section, _)| *section != Section::Folder || folders).map(|(section, label)| open(*section, label)).collect();
+    let home: Vec<_> = HOME
+        .iter()
+        .filter(|(section, _)| *section != Section::Things || things)
+        .map(|(section, label)| open(*section, label))
+        .collect();
+    let own: Vec<_> = OWN
+        .iter()
+        .filter(|(section, _)| *section != Section::Folder || folders)
+        .map(|(section, label)| open(*section, label))
+        .collect();
     let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     page.append(&list(home));
     page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -412,6 +517,7 @@ fn note(text: &str) -> gtk::Label {
     let note = gtk::Label::new(Some(text));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.set_max_width_chars(36);
     note.add_css_class("dim-label");
     note.set_margin_start(12);
@@ -497,15 +603,24 @@ fn options(menu: &Menu, section: Section, seen: &Seen, within: &[&Photo]) -> (Ve
         Section::Analyse => rows = analyse_choices(menu, seen, &filter),
         Section::Folder => rows = folder_choices(menu, seen, within),
         Section::People => {
-            for (name, n) in tally(within.iter().flat_map(|photo| seen.people.get(&photo.id).into_iter().flatten().map(String::as_str))) {
+            for (name, n) in tally(
+                within.iter().flat_map(|photo| seen.people.get(&photo.id).into_iter().flatten().map(String::as_str)),
+            ) {
                 let (name, on) = (name.to_string(), same(narrow.person.as_deref(), name));
-                rows.push((line(&name, &count(n), Some(on), false, false), narrowing(menu, move |narrow| narrow.person = (!on).then(|| name.clone()))));
+                rows.push((
+                    line(&name, &count(n), Some(on), false, false),
+                    narrowing(menu, move |narrow| narrow.person = (!on).then(|| name.clone())),
+                ));
             }
         }
         Section::Cameras => {
-            for (camera, n) in tally(within.iter().filter_map(|photo| seen.cameras.get(&photo.id).map(String::as_str))) {
+            for (camera, n) in tally(within.iter().filter_map(|photo| seen.cameras.get(&photo.id).map(String::as_str)))
+            {
                 let (camera, on) = (camera.to_string(), same(narrow.camera.as_deref(), camera));
-                rows.push((line(&camera, &count(n), Some(on), false, false), narrowing(menu, move |narrow| narrow.camera = (!on).then(|| camera.clone()))));
+                rows.push((
+                    line(&camera, &count(n), Some(on), false, false),
+                    narrowing(menu, move |narrow| narrow.camera = (!on).then(|| camera.clone())),
+                ));
             }
         }
         Section::Dates => {
@@ -514,35 +629,50 @@ fn options(menu: &Menu, section: Section, seen: &Seen, within: &[&Photo]) -> (Ve
             years.sort_by(|a, b| b.0.cmp(a.0));
             for (year, n) in years {
                 let (year, on) = (year.to_string(), narrow.date.as_deref() == Some(year));
-                rows.push((line(&year, &count(n), Some(on), false, false), narrowing(menu, move |narrow| narrow.date = (!on).then(|| year.clone()))));
+                rows.push((
+                    line(&year, &count(n), Some(on), false, false),
+                    narrowing(menu, move |narrow| narrow.date = (!on).then(|| year.clone())),
+                ));
             }
         }
         Section::Flag => {
             for (label, flag) in FLAGS {
                 let on = filter.flag == Some(flag);
                 let n = within.iter().filter(|photo| photo.flag == flag).count();
-                rows.push((line(label, &count(n), Some(on), false, false), filtering(menu, move |filter| filter.flag = (!on).then_some(flag))));
+                rows.push((
+                    line(label, &count(n), Some(on), false, false),
+                    filtering(menu, move |filter| filter.flag = (!on).then_some(flag)),
+                ));
             }
         }
         Section::Label => {
             for label in Label::ALL.into_iter().chain([Label::None]) {
                 let on = filter.label == Some(label);
                 let n = within.iter().filter(|photo| photo.label == label).count();
-                rows.push((line(label.word(), &count(n), Some(on), false, false), filtering(menu, move |filter| filter.label = (!on).then_some(label))));
+                rows.push((
+                    line(label.word(), &count(n), Some(on), false, false),
+                    filtering(menu, move |filter| filter.label = (!on).then_some(label)),
+                ));
             }
         }
         Section::Rating => {
             for stars in 1..=5u8 {
                 let on = filter.min_rating == stars;
                 let n = within.iter().filter(|photo| photo.rating >= stars).count();
-                rows.push((line(&rated(stars), &count(n), Some(on), false, false), filtering(menu, move |filter| filter.min_rating = if on { 0 } else { stars })));
+                rows.push((
+                    line(&rated(stars), &count(n), Some(on), false, false),
+                    filtering(menu, move |filter| filter.min_rating = if on { 0 } else { stars }),
+                ));
             }
         }
         Section::Type => {
             for (label, kind) in [("RAW Only", FileType::Raw), ("JPEG and Others", FileType::NotRaw)] {
                 let on = filter.file_type == kind;
                 let n = within.iter().filter(|photo| kind.admits(&photo.path)).count();
-                rows.push((line(label, &count(n), Some(on), false, false), filtering(menu, move |filter| filter.file_type = if on { FileType::Any } else { kind })));
+                rows.push((
+                    line(label, &count(n), Some(on), false, false),
+                    filtering(menu, move |filter| filter.file_type = if on { FileType::Any } else { kind }),
+                ));
             }
         }
     }
@@ -560,13 +690,22 @@ fn library_choices(menu: &Menu) -> Vec<Choice> {
         })
     };
     let mut rows = vec![(
-        line("All Libraries", &count(places::row(state, &Place::Everywhere).count as usize), Some(matches!(here, Place::Everywhere)), false, false),
+        line(
+            "All Folders",
+            &count(places::row(state, &Place::Everywhere).count as usize),
+            Some(matches!(here, Place::Everywhere)),
+            false,
+            false,
+        ),
         going(Place::Everywhere),
     )];
     for place in state.libraries.places.borrow().iter().filter(|place| matches!(place, Place::Library(_))) {
         let chosen = matches!((&here, place), (Place::Library(a), Place::Library(b)) if a.id == b.id);
         let read = places::row(state, place);
-        rows.push((line(&places::name_of(state, place), &count(read.count as usize), Some(chosen), false, false), going(place.clone())));
+        rows.push((
+            line(&places::name_of(state, place), &count(read.count as usize), Some(chosen), false, false),
+            going(place.clone()),
+        ));
     }
     rows
 }
@@ -580,7 +719,10 @@ fn place_choices(menu: &Menu, seen: &Seen, within: &[&Photo], chosen: Option<&st
     let mut rows = Vec::new();
     let place = |name: &str, n: usize, indent: bool| -> Choice {
         let (name, on) = (name.to_string(), chosen.is_some_and(|chosen| chosen.eq_ignore_ascii_case(name)));
-        (line(&name, &count(n), Some(on), false, indent), narrowing(menu, move |narrow| narrow.place = (!on).then(|| name.clone())))
+        (
+            line(&name, &count(n), Some(on), false, indent),
+            narrowing(menu, move |narrow| narrow.place = (!on).then(|| name.clone())),
+        )
     };
     for (country, n) in tally(towns.iter().map(|town| town.country.as_str())) {
         rows.push(place(country, n, false));
@@ -601,7 +743,10 @@ fn thing_choices(menu: &Menu, seen: &Seen, within: &[&Photo]) -> (Vec<Choice>, V
         return (Vec::new(), vec!["Numa has not read these photographs for what is in them yet.".to_string()]);
     };
     let chosen = words::thing(&menu.state);
-    let names: Vec<&str> = within.iter().flat_map(|photo| saw.get(&photo.id).into_iter().flatten().map(|at| numa::io::words::THINGS[*at])).collect();
+    let names: Vec<&str> = within
+        .iter()
+        .flat_map(|photo| saw.get(&photo.id).into_iter().flatten().map(|at| numa::io::words::THINGS[*at]))
+        .collect();
     let mut rows = Vec::new();
     for (thing, n) in tally(names.into_iter()) {
         let Some(at) = numa::io::words::THINGS.iter().position(|known| *known == thing) else { continue };
@@ -631,7 +776,10 @@ fn analyse_choices(menu: &Menu, seen: &Seen, filter: &Filter) -> Vec<Choice> {
             best_of_burst: !questionable || filter.best_of_burst,
             ..filter.clone()
         };
-        let n = pipeline(&menu.state, &pass).iter().filter(|photo| keeps(&menu.state, seen, photo, Section::Analyse)).count();
+        let n = pipeline(&menu.state, &pass)
+            .iter()
+            .filter(|photo| keeps(&menu.state, seen, photo, Section::Analyse))
+            .count();
         let deed = filtering(menu, move |filter| match questionable {
             true => filter.only_questionable = !on,
             false => filter.best_of_burst = !on,

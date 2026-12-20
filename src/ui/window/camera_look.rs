@@ -15,6 +15,7 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let line = gtk::Label::new(None);
     line.set_xalign(0.0);
     line.set_wrap(true);
+    line.add_css_class("body");
     line.add_css_class("note");
     let switch = gtk::Switch::new();
     switch.set_valign(gtk::Align::Center);
@@ -22,7 +23,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let head = named_row("Camera Look", &switch);
     head.set_tooltip_text(Some("Follow this photo's own camera JPEG: its film simulation and recipe"));
     switch.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |switch| {
             if !state.applying.get() {
                 choose(&state, switch.is_active());
@@ -35,7 +37,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let strength = strength_scale();
     let row = slider_row(state, "Strength", &strength, Readout::Positive(0));
     strength.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |strength| {
             if state.applying.get() {
                 return;
@@ -137,7 +140,12 @@ fn fit_open(state: &App) {
                     let Some(photo) = open.as_mut().filter(|photo| photo.document.source.path == path) else { return };
                     let waiting = std::iter::once(&mut photo.document.camera_look)
                         .chain(photo.history.states.iter_mut().map(|step| &mut step.camera_look))
-                        .chain(photo.before_preset.iter_mut().flat_map(|on| [&mut on.left.camera_look, &mut on.base.camera_look]));
+                        .chain(
+                            photo
+                                .before_preset
+                                .iter_mut()
+                                .flat_map(|on| [&mut on.left.camera_look, &mut on.base.camera_look]),
+                        );
                     for look in waiting.flatten().filter(|look| look.fit.is_none()) {
                         look.fit = Some(fit.clone());
                     }

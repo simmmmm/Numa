@@ -149,7 +149,8 @@ fn point_of(rows: &[Row], width: usize, height: usize) -> Option<Lean> {
     }
 
     const STRIPS: usize = 16;
-    let strip = |row: &Row| (((row.x * half + width as f32 / 2.0) / width as f32 * STRIPS as f32) as usize).min(STRIPS - 1);
+    let strip =
+        |row: &Row| (((row.x * half + width as f32 / 2.0) / width as f32 * STRIPS as f32) as usize).min(STRIPS - 1);
     let mut seed = 0x2545_f491u32;
     let draws: Vec<f32> = (0..48)
         .filter_map(|_| {
@@ -181,7 +182,13 @@ fn median(rows: &[Row]) -> f32 {
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let half = sorted.iter().map(|s| s.1).sum::<f32>() / 2.0;
     let mut sum = 0.0;
-    sorted.iter().find(|s| { sum += s.1; sum >= half }).map_or(0.0, |s| s.0)
+    sorted
+        .iter()
+        .find(|s| {
+            sum += s.1;
+            sum >= half
+        })
+        .map_or(0.0, |s| s.0)
 }
 
 fn irls(rows: &[Row], start: (f32, f32), times: impl Fn(&Row) -> f32, rounds: usize) -> Option<((f32, f32), f32)> {
@@ -220,7 +227,9 @@ fn irls(rows: &[Row], start: (f32, f32), times: impl Fn(&Row) -> f32, rounds: us
 pub fn verticals(votes: &[Vote], width: usize, height: usize) -> Option<Lean> {
     let middle = width as f32 / 2.0;
     let rows = rows_of(votes, width, height, |vote| {
-        !NEVER.contains(&vote.class) && (vote.x - middle).abs() <= width as f32 * 0.4 && vote.gy.abs() < vote.gx.abs() * STEEP
+        !NEVER.contains(&vote.class)
+            && (vote.x - middle).abs() <= width as f32 * 0.4
+            && vote.gy.abs() < vote.gx.abs() * STEEP
     });
     let lean = point_of(&rows, width, height)?;
 
@@ -235,7 +244,8 @@ pub fn verticals(votes: &[Vote], width: usize, height: usize) -> Option<Lean> {
     let half = height as f32 / 2.0;
     let mut strips = [0.0f32; STRIPS];
     for row in rows.iter().filter(|row| (row.lean - lean.lean - lean.reach * row.across).abs() <= 0.01) {
-        let at = ((-row.across * half + middle) / width as f32 * STRIPS as f32).clamp(0.0, (STRIPS - 1) as f32) as usize;
+        let at =
+            ((-row.across * half + middle) / width as f32 * STRIPS as f32).clamp(0.0, (STRIPS - 1) as f32) as usize;
         strips[at] += row.weight;
     }
     let total: f32 = strips.iter().sum();
@@ -251,9 +261,15 @@ pub fn verticals(votes: &[Vote], width: usize, height: usize) -> Option<Lean> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Verdict {
-    Level { angle: f32, by: Source },
+    Level {
+        angle: f32,
+        by: Source,
+    },
 
-    Offer { angle: f32, by: Source },
+    Offer {
+        angle: f32,
+        by: Source,
+    },
     Refused(Refusal),
 }
 

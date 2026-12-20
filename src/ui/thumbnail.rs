@@ -120,11 +120,13 @@ fn pump() {
     while !PAUSED.get() && IN_FLIGHT.get() < max_concurrent() {
         let Some(job) = next_job() else { return };
 
-        let rendering = job.edits.is_some() && !thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref());
+        let rendering =
+            job.edits.is_some() && !thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref());
         RENDERING.set(RENDERING.get() || rendering);
         IN_FLIGHT.set(IN_FLIGHT.get() + 1);
         glib::spawn_future_local(async move {
-            let (path, mtime, max_edge, edits, fit, card) = (job.path, job.mtime, job.max_edge, job.edits, job.fit, job.card);
+            let (path, mtime, max_edge, edits, fit, card) =
+                (job.path, job.mtime, job.max_edge, job.edits, job.fit, job.card);
             let loaded = gtk::gio::spawn_blocking(move || {
                 let edits = edits.as_deref();
                 let decoded = !thumbs::is_cached(&path, mtime, max_edge, edits);
@@ -175,7 +177,9 @@ fn next_job() -> Option<Job> {
             let at = match RENDERING.get() {
                 false => 0,
 
-                true => queue.iter().position(|job| job.edits.is_none() || thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref()))?,
+                true => queue.iter().position(|job| {
+                    job.edits.is_none() || thumbs::is_cached(&job.path, job.mtime, job.max_edge, job.edits.as_deref())
+                })?,
             };
             queue.remove(at)
         })?;

@@ -40,7 +40,8 @@ fn main() {
 
     for (key, name) in [("subject", "wildlife10.jpg"), ("hair", "portrait22.jpg")] {
         let image = photo(dir, name);
-        let alpha = render::matte::subject(&image, image.width() as usize, image.height() as usize).expect("matting model");
+        let alpha =
+            render::matte::subject(&image, image.width() as usize, image.height() as usize).expect("matting model");
         save(&alpha, out, &format!("{key}.png"));
     }
 
@@ -73,14 +74,18 @@ fn main() {
     said.insert("faces".into(), faces_said.into());
 
     let mut animals = serde_json::Map::new();
-    for name in ["wildlife4.jpg"] {
+    {
+        let name = "wildlife4.jpg";
         let image = photo(dir, name);
         let found = render::segment::of(&image).expect("segmentation model");
         let guess = render::classify::animal(&found);
         if let Some(group) = found.found().into_iter().find(|group| group.name == "Animal") {
             save(&found.alpha(&group.classes), out, &format!("animal-{}.png", name.trim_end_matches(".jpg")));
         }
-        animals.insert(name.into(), guess.map(|guess| serde_json::json!([guess.name, guess.confidence])).unwrap_or_default());
+        animals.insert(
+            name.into(),
+            guess.map(|guess| serde_json::json!([guess.name, guess.confidence])).unwrap_or_default(),
+        );
     }
     said.insert("animals".into(), animals.into());
 

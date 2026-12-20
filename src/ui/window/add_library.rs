@@ -15,10 +15,11 @@ pub(super) struct Told {
 
 pub(super) fn add_library_then(state: &App, window: &adw::ApplicationWindow, told: Option<Rc<Told>>) {
     let dialog = gtk::FileDialog::new();
-    dialog.set_title("Add Folder to Library");
+    dialog.set_title("Add Folder to Numa");
 
     let beside = state
-        .libraries.current
+        .libraries
+        .current
         .borrow()
         .as_ref()
         .and_then(|library| library.path.parent().map(Path::to_path_buf))
@@ -41,14 +42,15 @@ pub(super) fn add_library_then(state: &App, window: &adw::ApplicationWindow, tol
         let chosen = path.clone();
         let asking = state.clone();
         folder_rules::ask(&asking, &path, read.clone(), told.clone(), move |folders| {
-            let (state, window, chosen, read, told) = (state.clone(), window.clone(), chosen.clone(), read.clone(), told.clone());
+            let (state, window, chosen, read, told) =
+                (state.clone(), window.clone(), chosen.clone(), read.clone(), told.clone());
             glib::spawn_future_local(async move {
                 match folders {
                     Some((rule, folders, left_out)) => {
                         folder_offers::keep(&state, &chosen, rule, &folders, &left_out);
                         let added = add_libraries(&state, &window, &chosen, folders, read, told).await;
 
-                        from_apps::offer(&state, added, true);
+                        from_apps::offer(&state, added);
                     }
                     None => {
                         if let Some(told) = &told {
@@ -75,7 +77,9 @@ pub(super) async fn add_libraries(
     let mut failed: Vec<String> = Vec::new();
     for folder in &folders {
         let done = match state.catalog.add_library(folder) {
-            Ok(library) => sync_library_counted(state, &library, "Reading the folder…", walk.clone()).await.map(|count| (library, count)),
+            Ok(library) => sync_library_counted(state, &library, "Reading the folder…", walk.clone())
+                .await
+                .map(|count| (library, count)),
             Err(err) => Err(err),
         };
         match done {
@@ -97,7 +101,7 @@ pub(super) async fn add_libraries(
         state.toast(&match (added.len(), photos) {
             (1, 0) => format!("No photos found in {}", added[0].0.path.display()),
             (1, n) => format!("Added {n} photo(s) from {}", added[0].0.path.display()),
-            (libraries, _) => format!("Added {libraries} libraries from {}", chosen.display()),
+            (libraries, _) => format!("Added {libraries} folders from {}", chosen.display()),
         });
     } else if failed.is_empty() {
         state.toast(&format!("No photos found in {}", chosen.display()));
@@ -143,8 +147,8 @@ pub(super) fn open_path(state: &App, window: &adw::ApplicationWindow, path: Path
         let state = state.clone();
         glib::spawn_future_local(async move {
 
-            if let Err(err) = sync_library_beside(&state, &library, "Reading the library…").await {
-                state.toast(&format!("Could not read the library: {err}"));
+            if let Err(err) = sync_library_beside(&state, &library, "Reading the folder…").await {
+                state.toast(&format!("Could not read the folder: {err}"));
                 return;
             }
             show_opened(&state, library, &path, false);
@@ -158,10 +162,10 @@ pub(super) fn open_path(state: &App, window: &adw::ApplicationWindow, path: Path
 
     let Some(folder) = path.parent().map(Path::to_path_buf) else { return };
     let alert = adw::AlertDialog::new(
-        Some("Add this folder as a library?"),
+        Some("Add this folder to Numa?"),
         Some(&format!(
-            "Edits are kept in a library, inside its folder, so a photograph is opened as part of one. \
-             “{}” is not in any library yet.",
+            "Edits are kept in a folder Numa knows, so a photograph is opened as part of one. \
+             “{}” is not one yet.",
             folder.display()
         )),
     );
@@ -203,6 +207,6 @@ pub(super) fn show_opened(state: &App, library: Library, path: &Path, editor: bo
                 open_photo(state, id);
             }
         }
-        None => state.toast("The photograph is not in the library"),
+        None => state.toast("The photograph is not in the folder"),
     }
 }

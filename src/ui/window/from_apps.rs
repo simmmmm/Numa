@@ -8,7 +8,6 @@ fn called(kind: Kind) -> &'static str {
     }
 }
 const USE_ITS_FOLDERS: &str = "Use Its Folders";
-const MENU_ENTRY: &str = "Read Lightroom or darktable…";
 const NOT_HERE: &str = "Its folders are not on this computer";
 
 async fn found() -> Vec<Rc<Read>> {
@@ -32,7 +31,13 @@ async fn found() -> Vec<Rc<Read>> {
 }
 
 fn row_line(read: &Read) -> String {
-    let names: Vec<String> = read.roots.iter().map(|root| root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())).collect();
+    let names: Vec<String> = read
+        .roots
+        .iter()
+        .map(|root| {
+            root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())
+        })
+        .collect();
     let names = match names.len() {
         0..=3 => names.join(", "),
         n => format!("{} and {} more", names[..3].join(", "), n - 3),
@@ -53,7 +58,8 @@ pub(super) fn rows(state: &App, window: &adw::ApplicationWindow, told: Rc<add_li
     list.set_margin_end(24);
     let (state, window) = (state.clone(), window.clone());
     glib::spawn_future_local(glib::clone!(
-        #[weak] list,
+        #[weak]
+        list,
         async move {
             for read in found().await {
                 let row = adw::ActionRow::new();
@@ -68,9 +74,12 @@ pub(super) fn rows(state: &App, window: &adw::ApplicationWindow, told: Rc<add_li
                 button.set_valign(gtk::Align::Center);
                 button.set_sensitive(read.photo_count() > 0);
                 button.connect_clicked(glib::clone!(
-                    #[strong] state,
-                    #[strong] window,
-                    #[strong] told,
+                    #[strong]
+                    state,
+                    #[strong]
+                    window,
+                    #[strong]
+                    told,
                     move |_| use_folders(&state, &window, read.clone(), Some(told.clone()))
                 ));
                 row.add_suffix(&button);
@@ -91,7 +100,8 @@ fn use_folders(state: &App, window: &adw::ApplicationWindow, read: Rc<Read>, tol
     let (state, window) = (state.clone(), window.clone());
     let asking = state.clone();
     folder_rules::ask_known(&asking, read.roots.clone(), read.folders.clone(), told.clone(), move |answer| {
-        let (state, window, read, walk, told, first) = (state.clone(), window.clone(), read.clone(), walk.clone(), told.clone(), first.clone());
+        let (state, window, read, walk, told, first) =
+            (state.clone(), window.clone(), read.clone(), walk.clone(), told.clone(), first.clone());
         glib::spawn_future_local(async move {
             let Some((rule, folders, left_out)) = answer else {
                 if let Some(told) = &told {
@@ -102,8 +112,10 @@ fn use_folders(state: &App, window: &adw::ApplicationWindow, read: Rc<Read>, tol
 
             if read.kind == Kind::Lightroom {
                 for root in &read.roots {
-                    let under: Vec<PathBuf> = folders.iter().filter(|folder| folder.starts_with(root)).cloned().collect();
-                    let out: Vec<PathBuf> = left_out.iter().filter(|folder| folder.starts_with(root)).cloned().collect();
+                    let under: Vec<PathBuf> =
+                        folders.iter().filter(|folder| folder.starts_with(root)).cloned().collect();
+                    let out: Vec<PathBuf> =
+                        left_out.iter().filter(|folder| folder.starts_with(root)).cloned().collect();
                     folder_offers::keep(&state, root, rule, &under, &out);
                 }
             }
@@ -151,8 +163,10 @@ fn took_line(from: &str, photos: usize, albums: usize) -> String {
 
 fn holding(reads: &[Rc<Read>], paths: &[PathBuf]) -> (Vec<Rc<Read>>, usize) {
     let inside = |photo: &&catalogues::Marked| paths.iter().any(|path| photo.path.starts_with(path));
-    let held: Vec<Rc<Read>> = reads.iter().filter(|read| read.photos.iter().any(|photo| inside(&photo))).cloned().collect();
-    let mut photos: Vec<&Path> = held.iter().flat_map(|read| read.photos.iter().filter(inside).map(|photo| photo.path.as_path())).collect();
+    let held: Vec<Rc<Read>> =
+        reads.iter().filter(|read| read.photos.iter().any(|photo| inside(&photo))).cloned().collect();
+    let mut photos: Vec<&Path> =
+        held.iter().flat_map(|read| read.photos.iter().filter(inside).map(|photo| photo.path.as_path())).collect();
     photos.sort_unstable();
     photos.dedup();
     let count = photos.len();
@@ -165,71 +179,78 @@ fn names(reads: &[Rc<Read>]) -> String {
     names.join(" and ")
 }
 
-pub(super) fn offer(state: &App, libraries: Vec<i64>, quiet: bool) {
-    let paths: Vec<PathBuf> =
-        state.libraries.all.borrow().iter().filter(|library| libraries.contains(&library.id)).map(|library| library.path.clone()).collect();
+pub(super) fn offer(state: &App, libraries: Vec<i64>) {
+    let paths: Vec<PathBuf> = state
+        .libraries
+        .all
+        .borrow()
+        .iter()
+        .filter(|library| libraries.contains(&library.id))
+        .map(|library| library.path.clone())
+        .collect();
     if paths.is_empty() {
         return;
     }
     let state = state.clone();
     glib::spawn_future_local(async move {
-        let (held, count) = holding(&found().await, &paths);
+        let (held, _) = holding(&found().await, &paths);
         if held.is_empty() {
-            if !quiet {
-                state.toast("No Lightroom catalogue or darktable library holds these photos");
-            }
             return;
         }
-        let names = names(&held);
-        let alert = adw::AlertDialog::new(Some(&format!("Read the {names}?")), Some(&offer_line(count, &names, held.iter().any(|read| read.kind == Kind::Lightroom))));
-        alert.add_response("cancel", "Not Now");
-        alert.add_response("read", "Read");
-        alert.set_default_response(Some("read"));
-        alert.set_close_response("cancel");
+        let mut apps: Vec<&str> =
+            held.iter().map(|read| if read.kind == Kind::Lightroom { "Lightroom" } else { "darktable" }).collect();
+        apps.dedup();
+        let toast = adw::Toast::new(&format!("{} edits found", apps.join(" and ")));
+        toast.set_button_label(Some("Read Them"));
+        toast.set_timeout(0);
         let reader = state.clone();
-        alert.connect_response(Some("read"), move |_, _| take(&reader, &libraries, &held));
-        after_dialogs(&state, move |stack| alert.present(Some(stack)));
+        toast.connect_button_clicked(move |_| take(&reader, &libraries, &held));
+        state.toasts.add_toast(toast);
     });
 }
 
-fn offer_line(count: usize, names: &str, collections: bool) -> String {
-    let are = if count == 1 { "is" } else { "are" };
-    let marks = if collections { "stars, flags, colour labels, keywords and collections" } else { "stars, flags, colour labels and keywords" };
-    format!(
-        "{} of these photos {are} in your {names}. Numa takes their {marks}. Nothing set in Numa is replaced, and Numa changes nothing there.",
-        places::grouped(count as i64)
-    )
-}
-
-fn after_dialogs(state: &App, then: impl FnOnce(&gtk::Stack) + 'static) {
-    let window = state.stack.root().and_downcast::<adw::ApplicationWindow>();
-    match window.as_ref().and_then(|window| window.visible_dialog()) {
-        Some(open) => {
-            let (state, then) = (state.clone(), RefCell::new(Some(then)));
-            open.connect_closed(move |_| {
-                if let Some(then) = then.take() {
-                    after_dialogs(&state, then);
-                }
-            });
+fn choose(state: &App, window: &adw::ApplicationWindow) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Lightroom catalogue or darktable library"));
+    filter.add_suffix("lrcat");
+    filter.add_suffix("db");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::new();
+    dialog.set_title("Choose a Lightroom Catalogue or darktable Library");
+    dialog.set_filters(Some(&filters));
+    let (state, window) = (state.clone(), window.clone());
+    glib::spawn_future_local(async move {
+        let Ok(file) = dialog.open_future(Some(&window)).await else { return };
+        let Some(path) = file.path() else { return };
+        let lightroom = path.extension().is_some_and(|extension| extension == "lrcat");
+        let read = gio::spawn_blocking(move || match lightroom {
+            true => catalogues::lightroom(&path),
+            false => catalogues::darktable(&path),
+        })
+        .await
+        .unwrap_or_else(|_| Err(String::new()));
+        match read.map(|read| read.on_this_computer()) {
+            Ok(read) if read.photo_count() > 0 => use_folders(&state, &window, Rc::new(read), None),
+            Ok(_) => state.toast(NOT_HERE),
+            Err(error) => {
+                log::warn!("IO-046: {error}");
+                state.toast("Numa cannot read this catalogue");
+            }
         }
-        None => then(&state.stack),
-    }
+    });
 }
 
 pub(super) fn install(state: &App, window: &adw::ApplicationWindow) {
-    let action = gio::SimpleAction::new("read-catalogue", None);
-    action.connect_activate(glib::clone!(
-        #[strong] state,
-        move |_, _| match sidecars::library_here(&state) {
-            Some(library) => offer(&state, vec![library.id], false),
-            None => state.toast("Open a library on this computer first"),
-        }
+    let choosing = gio::SimpleAction::new("use-catalogue", None);
+    choosing.connect_activate(glib::clone!(
+        #[strong]
+        state,
+        #[weak]
+        window,
+        move |_, _| choose(&state, &window)
     ));
-    window.add_action(&action);
-}
-
-pub(super) fn menu_entry() -> &'static str {
-    MENU_ENTRY
+    window.add_action(&choosing);
 }
 
 #[cfg(test)]
@@ -246,8 +267,10 @@ mod tests {
             albums: Vec::new(),
         };
         assert_eq!(row_line(&read), "Trips, 100_CARD · 0 photos");
-        assert_eq!(took_line("Lightroom catalogue", 12, 2), "12 photos took their marks and 2 albums from the Lightroom catalogue");
+        assert_eq!(
+            took_line("Lightroom catalogue", 12, 2),
+            "12 photos took their marks and 2 albums from the Lightroom catalogue"
+        );
         assert_eq!(took_line("darktable library", 1, 0), "1 photo took its marks from the darktable library");
-        assert!(offer_line(1, "darktable library", false).starts_with("1 of these photos is in your darktable library. Numa takes their stars, flags, colour labels and keywords."));
     }
 }

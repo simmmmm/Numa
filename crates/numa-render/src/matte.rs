@@ -1,8 +1,8 @@
 use image::{imageops, RgbImage};
 use numa_infer::Model;
 
-use numa_core::mask::Alpha;
 use crate::local::{self, Plane};
+use numa_core::mask::Alpha;
 
 const EDGE: usize = 1024;
 
@@ -336,7 +336,8 @@ fn by_vitmatte(plan: &Model, band: &Band) -> Option<Alpha> {
 fn by_closed_form(band: &Band) -> Alpha {
     const PULL: f32 = 0.01;
     let rgb: Vec<[f32; 3]> = band.frame.pixels().map(|p| p.0.map(|c| c as f32 / 255.0)).collect();
-    let out = crate::closed_form::solve(&rgb, band.width, band.height, &band.trimap(), &band.asked, &band.matte.data, PULL);
+    let out =
+        crate::closed_form::solve(&rgb, band.width, band.height, &band.trimap(), &band.asked, &band.matte.data, PULL);
     Alpha::new(band.width, band.height, out)
 }
 
@@ -369,7 +370,12 @@ fn asked_about(photo: &RgbImage, coarse: &Alpha, question: Ask) -> Option<Alpha>
         ^ u64::from(question == Ask::ThisSubject)
 
         ^ crate::content_hash_bytes(named(Some(chosen), isnet_here()).as_bytes()).rotate_left(13);
-    let found = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|(at, _)| *at == key).map(|(_, answer)| answer.clone());
+    let found = KEPT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|(at, _)| *at == key)
+        .map(|(_, answer)| answer.clone());
     if let Some(answer) = found {
         return answer;
     }
@@ -591,8 +597,7 @@ pub fn subject(photo: &RgbImage, width: usize, height: usize) -> Option<Alpha> {
     let found = asked_about(photo, &everything, Ask::WhateverStandsOut)?;
     let largest = keep_subjects(found);
 
-    let covered: f64 =
-        largest.data.iter().map(|value| *value as f64).sum::<f64>() / largest.data.len() as f64;
+    let covered: f64 = largest.data.iter().map(|value| *value as f64).sum::<f64>() / largest.data.len() as f64;
 
     (0.0005..0.85).contains(&covered).then_some(largest)
 }
@@ -602,11 +607,7 @@ fn keep_subjects(alpha: Alpha) -> Alpha {
 
     let reach = (width.max(height) / 100).max(2);
     let spread = local::blur(
-        &Plane::new(
-            width,
-            height,
-            alpha.data.iter().map(|value| (*value > INSIDE) as u8 as f32).collect(),
-        ),
+        &Plane::new(width, height, alpha.data.iter().map(|value| (*value > INSIDE) as u8 as f32).collect()),
         reach,
     );
     let solid = |index: usize| spread.data[index] > 0.02;
@@ -695,8 +696,7 @@ mod tests {
     #[test]
     #[ignore]
     fn another_model_on_a_crop() {
-        let (Ok(model), Ok(photo), Ok(out)) =
-            (std::env::var("MODEL"), std::env::var("PHOTO"), std::env::var("OUT"))
+        let (Ok(model), Ok(photo), Ok(out)) = (std::env::var("MODEL"), std::env::var("PHOTO"), std::env::var("OUT"))
         else {
             return;
         };
@@ -706,10 +706,7 @@ mod tests {
         let plan = Model::load(std::path::Path::new(&model)).unwrap();
         println!("planned in {:?}", started.elapsed());
 
-        let boxes: Vec<(u32, u32, u32, u32)> = vec![
-            (0, 0, photo.width(), photo.height()),
-            (754, 173, 808, 712),
-        ];
+        let boxes: Vec<(u32, u32, u32, u32)> = vec![(0, 0, photo.width(), photo.height()), (754, 173, 808, 712)];
         for (x, y, w, h) in boxes {
             let crop = imageops::crop_imm(&photo, x, y, w, h).to_image();
             let square = imageops::resize(&crop, edge as u32, edge as u32, imageops::FilterType::Lanczos3);
@@ -726,7 +723,12 @@ mod tests {
             }
             let started = std::time::Instant::now();
             let outputs = plan.run(vec![input.into_dyn().into()]).unwrap();
-            println!("crop {w}x{h}: ran in {:?}, {} outputs, first {:?}", started.elapsed(), outputs.len(), outputs[0].shape());
+            println!(
+                "crop {w}x{h}: ran in {:?}, {} outputs, first {:?}",
+                started.elapsed(),
+                outputs.len(),
+                outputs[0].shape()
+            );
             let pred = &outputs[0];
             let sigmoid = std::env::var("SIGMOID").is_ok();
             let (lo, hi) = pred.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
@@ -754,8 +756,7 @@ mod tests {
 
         match subject(&frame, w, h) {
             Some(alpha) => {
-                let share: f64 = alpha.data.iter().map(|v| *v as f64).sum::<f64>()
-                    / alpha.data.len() as f64;
+                let share: f64 = alpha.data.iter().map(|v| *v as f64).sum::<f64>() / alpha.data.len() as f64;
                 let solid = alpha.data.iter().filter(|v| **v > 0.9).count();
                 let edge = alpha.data.iter().filter(|v| (0.1..0.9).contains(*v)).count();
                 println!(
@@ -855,6 +856,10 @@ mod tests {
         if let Ok(dir) = std::env::var("GPU_MODELS") {
             numa_infer::enable_gpu(std::path::Path::new(&dir), &std::env::temp_dir().join("numa-subject-guard"));
         }
+
+        if let Ok(dir) = std::env::var("GRAPHS") {
+            numa_infer::keep_graphs(std::path::Path::new(&dir));
+        }
         let started = std::time::Instant::now();
         let which = chosen().expect("a subject model");
         let plan = load(which).expect("loads");
@@ -867,7 +872,9 @@ mod tests {
 
             if let (Ok(out), Some(alpha)) = (std::env::var("OUT"), found.as_ref()) {
                 let grey = image::GrayImage::from_fn(alpha.width as u32, alpha.height as u32, |x, y| {
-                    image::Luma([(alpha.data[y as usize * alpha.width + x as usize].clamp(0.0, 1.0) * 255.0).round() as u8])
+                    image::Luma([
+                        (alpha.data[y as usize * alpha.width + x as usize].clamp(0.0, 1.0) * 255.0).round() as u8
+                    ])
                 });
                 grey.save(std::path::Path::new(&out).join(path.file_name().unwrap()).with_extension("png")).unwrap();
             }
@@ -888,12 +895,17 @@ mod tests {
                 "coarse" => subject(&frame, frame.width() as usize, frame.height() as usize).expect("a subject"),
                 _ => {
                     let grey = image::open(path.replace("-frame.png", "-coarse.png")).unwrap().to_luma8();
-                    let coarse = Alpha::new(grey.width() as usize, grey.height() as usize, grey.pixels().map(|p| p[0] as f32 / 255.0).collect());
+                    let coarse = Alpha::new(
+                        grey.width() as usize,
+                        grey.height() as usize,
+                        grey.pixels().map(|p| p[0] as f32 / 255.0).collect(),
+                    );
                     let band = Band::of(&frame, &coarse).expect("a band");
                     match method.as_str() {
                         "vitmatte" => {
                             let size = tile(band.width, band.height);
-                            let plan = Model::load_sized(std::path::Path::new(model.as_ref().expect("MODEL")), size).expect("loads");
+                            let plan = Model::load_sized(std::path::Path::new(model.as_ref().expect("MODEL")), size)
+                                .expect("loads");
                             by_vitmatte(&plan, &band).expect("an answer")
                         }
                         _ => by_closed_form(&band),
@@ -928,9 +940,15 @@ mod tests {
                 false => image::Rgb([110, 160, (220.0 - y / 8.0) as u8]),
             }
         });
-        let coarse = Alpha::new(side, side, (0..side * side)
-            .map(|i| (((i % side) as f32 + 0.5 - centre).hypot((i / side) as f32 + 0.5 - centre) < radius) as u8 as f32)
-            .collect());
+        let coarse = Alpha::new(
+            side,
+            side,
+            (0..side * side)
+                .map(|i| {
+                    (((i % side) as f32 + 0.5 - centre).hypot((i / side) as f32 + 0.5 - centre) < radius) as u8 as f32
+                })
+                .collect(),
+        );
         let band = Band::of(&frame, &coarse).expect("a band");
         let mut answers = vec![("closed form", by_closed_form(&band))];
         match vitmatte(tile(side, side)) {
@@ -938,7 +956,6 @@ mod tests {
             None => eprintln!("no {VITMATTE}: only the closed form"),
         }
         for (way, finer) in answers {
-
             let (mut strands, mut sky) = (Vec::new(), Vec::new());
             for i in 0..side * side {
                 let (x, y) = ((i % side) as f32 + 0.5, (i / side) as f32 + 0.5);
@@ -956,7 +973,12 @@ mod tests {
             assert!(!strands.is_empty() && !sky.is_empty(), "{way}: the band did not reach the strands");
 
             println!("{way}: strands {} against sky {}", mean(&strands), mean(&sky));
-            assert!(mean(&strands) > 0.05 && mean(&strands) > 10.0 * mean(&sky), "{way}: strands {} against sky {}", mean(&strands), mean(&sky));
+            assert!(
+                mean(&strands) > 0.05 && mean(&strands) > 10.0 * mean(&sky),
+                "{way}: strands {} against sky {}",
+                mean(&strands),
+                mean(&sky)
+            );
         }
     }
 

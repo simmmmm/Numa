@@ -14,6 +14,8 @@ pub struct Shot {
     pub town: Option<Town>,
     pub captioned: bool,
     pub picked: bool,
+
+    pub rank: Option<crate::folder_card::Rank>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +79,11 @@ pub fn days(shots: &[Shot]) -> Vec<DayOf> {
             }
 
             towns.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-            DayOf { day, ids: shots.iter().map(|shot| shot.id).collect(), towns: towns.into_iter().take(2).map(|(name, _)| name.to_string()).collect() }
+            DayOf {
+                day,
+                ids: shots.iter().map(|shot| shot.id).collect(),
+                towns: towns.into_iter().take(2).map(|(name, _)| name.to_string()).collect(),
+            }
         })
         .collect()
 }
@@ -112,7 +118,10 @@ pub fn shown(shots: &[Shot], most: usize) -> Vec<i64> {
     chosen.into_iter().map(|shot| shot.id).collect()
 }
 
-pub fn offered_by_pauses(chapters: &[(String, Option<(i64, i64)>)], loose: &[(i64, i64)]) -> HashMap<String, (Run, Option<String>)> {
+pub fn offered_by_pauses(
+    chapters: &[(String, Option<(i64, i64)>)],
+    loose: &[(i64, i64)],
+) -> HashMap<String, (Run, Option<String>)> {
     let runs = runs(loose, PAUSE);
     let mut offered = HashMap::new();
     let mut after: Option<(&str, i64)> = None;
@@ -141,7 +150,8 @@ pub fn on_days(shot: &Shot, days: Option<(i64, i64)>) -> bool {
 }
 
 pub fn taken_there(shot: &Shot, place: (f64, f64), days: Option<(i64, i64)>) -> bool {
-    shot.town.as_ref().is_some_and(|town| near(town.latitude, place.0) && near(town.longitude, place.1)) && on_days(shot, days)
+    shot.town.as_ref().is_some_and(|town| near(town.latitude, place.0) && near(town.longitude, place.1))
+        && on_days(shot, days)
 }
 
 pub fn from_those_days(shot: &Shot, days: Option<(i64, i64)>) -> bool {
@@ -175,7 +185,10 @@ pub fn places_of(shots: &[Shot]) -> Vec<PlaceOffered> {
         }
     }
     found.sort_by(|a, b| {
-        (a.first_day, &a.town.name).cmp(&(b.first_day, &b.town.name)).then(a.town.latitude.total_cmp(&b.town.latitude)).then(a.town.longitude.total_cmp(&b.town.longitude))
+        (a.first_day, &a.town.name)
+            .cmp(&(b.first_day, &b.town.name))
+            .then(a.town.latitude.total_cmp(&b.town.latitude))
+            .then(a.town.longitude.total_cmp(&b.town.longitude))
     });
     found
 }
@@ -195,7 +208,7 @@ mod tests {
     }
 
     fn shot(id: i64, taken: i64) -> Shot {
-        Shot { id, taken, town: None, captioned: false, picked: false }
+        Shot { id, taken, town: None, captioned: false, picked: false, rank: Some(Default::default()) }
     }
 
     fn shot_in(id: i64, taken: i64, name: &str, latitude: f64, longitude: f64) -> Shot {
@@ -203,7 +216,11 @@ mod tests {
     }
 
     fn spread(first: i64, from: i64, to: i64, every: i64) -> Vec<(i64, i64)> {
-        (from..=to).step_by(every as usize).enumerate().map(|(n, minute)| (first + n as i64, DAY + minute * 60)).collect()
+        (from..=to)
+            .step_by(every as usize)
+            .enumerate()
+            .map(|(n, minute)| (first + n as i64, DAY + minute * 60))
+            .collect()
     }
 
     fn minute(hours: i64, minutes: i64) -> i64 {
@@ -222,7 +239,11 @@ mod tests {
     fn a_run_ends_where_the_next_photograph_is_more_than_the_pause_later() {
         let shots = [(3, at(10, 20)), (1, at(10, 0)), (2, at(10, 15)), (4, at(11, 36))];
         let found = runs(&shots, PAUSE);
-        assert_eq!(found.iter().map(|run| run.ids.clone()).collect::<Vec<_>>(), [vec![1, 2, 3], vec![4]], "fifteen minutes exactly is no pause");
+        assert_eq!(
+            found.iter().map(|run| run.ids.clone()).collect::<Vec<_>>(),
+            [vec![1, 2, 3], vec![4]],
+            "fifteen minutes exactly is no pause"
+        );
         assert_eq!((found[0].first, found[0].last), (at(10, 0), at(10, 20)));
         assert!(runs(&[], PAUSE).is_empty());
 
@@ -262,7 +283,11 @@ mod tests {
         many.reverse();
         let ids = shown(&many, SHOWN);
         assert_eq!(ids.len(), SHOWN);
-        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 20, 26, 28, 30], "the four first, then time fills the rest, shown in time order");
+        assert_eq!(
+            ids,
+            [1, 2, 3, 4, 5, 6, 7, 8, 20, 26, 28, 30],
+            "the four first, then time fills the rest, shown in time order"
+        );
         assert!(shown(&many, 0).is_empty());
 
         let mut marked: Vec<Shot> = (1..=6).map(|id| shot(id, at(10, id))).collect();
@@ -294,7 +319,11 @@ mod tests {
         let offered = offered_by_pauses(&chapters, &loose);
 
         let (portraits, after) = &offered["portraits"];
-        assert_eq!((portraits.first, portraits.last, portraits.ids.len()), (at(15, 10), at(16, 2) - 3 * 60, 8), "{portraits:?}");
+        assert_eq!(
+            (portraits.first, portraits.last, portraits.ids.len()),
+            (at(15, 10), at(16, 2) - 3 * 60, 8),
+            "{portraits:?}"
+        );
         assert_eq!(after.as_deref(), Some("ceremony"));
         let (dinner, after) = &offered["dinner"];
         assert_eq!((dinner.first, dinner.last), (at(18, 30), at(21, 10)));
@@ -374,7 +403,10 @@ mod tests {
             shot(7, DAY),
         ];
         let found = places_of(&shots);
-        let summary: Vec<(&str, Vec<i64>, i64, i64)> = found.iter().map(|place| (place.town.name.as_str(), place.ids.clone(), place.first_day, place.last_day)).collect();
+        let summary: Vec<(&str, Vec<i64>, i64, i64)> = found
+            .iter()
+            .map(|place| (place.town.name.as_str(), place.ids.clone(), place.first_day, place.last_day))
+            .collect();
         assert_eq!(
             summary,
             [

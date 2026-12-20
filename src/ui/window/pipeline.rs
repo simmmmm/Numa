@@ -28,7 +28,8 @@ pub(super) fn watch_the_button(state: &App, window: &impl IsA<gtk::Widget>) {
     let events = gtk::EventControllerLegacy::new();
     events.set_propagation_phase(gtk::PropagationPhase::Capture);
     events.connect_event(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |controller, event| {
             match event.event_type() {
                 gtk::gdk::EventType::ButtonPress => state.render.hand_down.set(true),

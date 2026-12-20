@@ -58,6 +58,14 @@ def main():
             path = os.path.join(folder, name)
             if NAMES.match(name) and os.path.isfile(path):
                 found.append(open(path, encoding="utf-8", errors="replace").read().strip())
+        for sub in ("libavif", "vendor"):
+            inner = os.path.join(folder, sub)
+            if found or not os.path.isdir(inner):
+                continue
+            for name in sorted(os.listdir(inner)):
+                path = os.path.join(inner, name)
+                if (NAMES.match(name) or name.upper() == "PATENTS") and os.path.isfile(path):
+                    found.append(open(path, encoding="utf-8", errors="replace").read().strip())
         if package.get("license_file"):
             path = os.path.join(folder, package["license_file"])
             if os.path.isfile(path):

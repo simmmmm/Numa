@@ -13,7 +13,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--ground-page); color: var(--ink); font: 13px/18px var(--font-system); }
+html, body { margin: 0; background: var(--ground-page); color: var(--ink); font: 13px/18px var(--font-system); overscroll-behavior-y: none; }
 body { min-height: 100vh; overflow-x: hidden; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
@@ -26,6 +26,8 @@ button, a, input, select { touch-action: manipulation; }
 /* The small grey spaced section label. */
 .section-label { font-size: 10px; line-height: 14px; font-weight: 600; letter-spacing: 1.1px; text-transform: uppercase; color: var(--label); }
 .caption { font-size: 12px; line-height: 16px; color: var(--label); font-variant-numeric: tabular-nums; }
+/* UX-094: running text reads at 13/20; labels and numbers stay 13/18. */
+.body, dialog.ask p { line-height: 20px; }
 .body { color: var(--label); max-width: 34em; }
 .body.fault { color: var(--name); }
 
@@ -151,6 +153,8 @@ main { padding: 0 var(--edge) 48px; }
 /* The timeline: a month at a time, rows justified to the width. */
 .month { padding-top: 22px; }
 .month > .head { display: flex; align-items: baseline; gap: 8px; padding-bottom: 8px; }
+/* LIB-081: an album's chapter divider has the chapter's name as a trip's page has it (.album-title h2). */
+.month > .head h2 { margin: 0; font-size: 20px; line-height: 25px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 .rows { position: relative; }
 .tile { -webkit-touch-callout: none; user-select: none; position: absolute; display: block; overflow: hidden; border-radius: 4px; background: var(--ground-raised); cursor: pointer; padding: 0; border: 0; }
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity var(--standard); }
@@ -457,7 +461,6 @@ header { height: var(--head); }
 .place-entry .face { flex: none; width: 16px; height: 16px; border-radius: 8px; object-fit: cover; background: var(--ground-raised); }
 .place-entry.chosen { background: var(--accent); color: var(--on-accent); }
 .place-entry.chosen .caption { color: inherit; }
-.place-entry.new { color: var(--label); }
 .place-entry .plus { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
 .place-entry .plus svg { width: 14px; height: 14px; }
 /* Held a moment: the entry's stack of prints beside the list. */
@@ -545,8 +548,10 @@ header { height: var(--head); }
 }
 
 /* Choosing on the grid: a ring in the corner on hover and while choosing; a
-   chosen tile has a 3px accent ring and a white check in that corner (top
-   right on touch, below). */
+   chosen tile has a 2px accent ring 1px off it, as Numa's other clients (15
+   Dec: back, thinner than the 3px it was), and a white check in that corner
+   (top right on touch, below). Chosen and focused, the focus ring stands
+   outside it with the page between. */
 .tile .check, .place .check { position: absolute; left: 6px; top: 6px; width: 20px; height: 20px; border-radius: 999px; border: 2px solid var(--ink);
   box-shadow: var(--shadow-badge); opacity: 0; transition: opacity var(--quick); }
 /* The tick, Lucide's check, cut out of the circle's fill (a label.check is a
@@ -555,8 +560,8 @@ header { height: var(--head); }
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 6 9 17l-5-5' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 6 9 17l-5-5' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
 body.picking .tile .check, body.picking .place .check, .place.picked .check { opacity: 1; }
-.tile::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; opacity: 0; pointer-events: none; transition: opacity var(--quick); }
-.tile.picked::after, .tile.ticked::after { opacity: 1; }
+.tile.picked, .tile.ticked { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tile.picked:focus-visible, .tile.ticked:focus-visible { box-shadow: 0 0 0 5px var(--ground-page), 0 0 0 7px var(--accent); }
 .tile.picked .check { opacity: 1; }
 .place.picked .check, .tile.picked .check, .tile.ticked .check, .frame.kept .check { background: var(--accent); border-color: var(--accent); }
 .place.picked .check::after, .tile.picked .check::after, .tile.ticked .check::after, .frame.kept .check::after { opacity: 1; }
@@ -569,13 +574,19 @@ body.picking .tile .check, body.picking .place .check, .place.picked .check { op
   padding: 8px; border-radius: var(--radius-hud); background: var(--ground-window); box-shadow: var(--shadow-print-front); max-width: calc(100vw - 32px); overflow-x: auto; }
 .selection .add { background: var(--accent); color: var(--on-accent); }
 .selection .count { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; margin: 0 6px 0 2px; }
-.selection .lead, .selection .acts { display: contents; }
+.selection .chip.quiet { background: none; color: var(--ink); }
+.selection .mark-row { display: flex; }
+.selection .mark-row button { padding: var(--space-6) var(--space-4); display: inline-flex; align-items: center; color: var(--label); background: none; border: 0; }
+.selection .mark-row button svg { width: var(--icon-s); height: var(--icon-s); }
+.selection .mark-row button.set { color: var(--star); }
+.selection .mark-row button.set svg { fill: currentColor; }
+.select-chips { display: inline-flex; gap: var(--space-8); }
 .selection a { text-decoration: none; color: var(--ink); }
 .menu .rule { height: 1px; background: var(--rule); margin: 4px 6px; }
 .menu.floating { position: fixed; right: auto; max-height: calc(100vh - 16px); overflow-y: auto; z-index: 12; }
 /* The marks as rows in a menu, as the apps' bars: quiet until set. */
 .menu .mark-row { display: flex; gap: 2px; padding: 0 4px; }
-.menu .mark-row button { padding: 8px 6px; display: inline-flex; align-items: center; color: var(--label); }
+.menu .mark-row button { padding: 8px 6px; display: inline-flex; align-items: center; color: var(--label); background: none; border: 0; }
 .menu .mark-row button svg { width: 16px; height: 16px; }
 .menu .mark-row button.set { color: var(--star); }
 .menu .mark-row button.pick.set { color: var(--pick); }
@@ -620,6 +631,11 @@ dialog.ask .buttons { display: flex; justify-content: flex-end; gap: 8px; margin
 dialog.ask .buttons .chip { height: 40px; border-radius: 20px; padding: 0 22px; }
 dialog.ask ul.lines { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 15px; line-height: 22px; }
 dialog.ask label.check { display: flex; gap: 8px; align-items: center; color: var(--name); }
+/* LIB-075: Adjust Date and Time…: a name and its field on one line. */
+dialog.ask label.amount { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: var(--name); }
+dialog.ask label.amount input { width: 96px; }
+dialog.ask .time-shift { display: grid; gap: 8px; }
+dialog.ask .time-shift[hidden] { display: none; }
 dialog.ask input[type=checkbox] { accent-color: var(--accent); }
 /* HOME-003 (#56): what an account sees, a tick per library and album, and
    once ticked its May edit switch on the right: chosen is white. */
@@ -645,6 +661,17 @@ input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2
 dialog.ask .grants .section-label { margin-top: 8px; }
 dialog.ask .year { width: 80px; margin-left: auto; }
 .primary:disabled { opacity: 0.4; cursor: default; }
+.places.folders { grid-template-columns: repeat(auto-fill, 192px); gap: var(--space-12) var(--space-4); padding-top: var(--space-12); padding-bottom: var(--space-24); }
+.places.folders .place { padding: var(--space-12); gap: var(--space-4); border-radius: var(--radius-card); align-content: start; }
+.places.folders .place:hover { background: var(--ground-raised); }
+.places.folders .place .caption { width: 168px; overflow-wrap: anywhere; }
+.places.folders .face { width: 168px; height: 168px; border-radius: 50%; }
+.stack.folder { width: 168px; height: 168px; }
+.stack.folder .print { left: 0; top: 0; width: 168px; height: 168px; transform: none; filter: none; box-shadow: none; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--space-2); background: none; }
+.stack.folder .print img { min-width: 0; min-height: 0; }
+.stack.folder.mosaic-0 .print { background: var(--ground-raised); }
+.stack.folder.mosaic-1 .print img { grid-area: 1 / 1 / 3 / 3; }
+.stack.folder.mosaic-2 .print img, .stack.folder.mosaic-3 .print img:first-child { grid-row: 1 / 3; }
 .shelf { display: grid; justify-items: center; gap: 4px; align-content: start; }
 .info .by-pick { margin-top: 4px; height: 32px; }
 
@@ -668,11 +695,15 @@ dialog.ask .year { width: 80px; margin-left: auto; }
 .import-page .tile .badge { position: absolute; right: 6px; bottom: 4px; font-size: 10px; line-height: 14px; font-weight: 600; letter-spacing: 0.5px; color: var(--name); text-shadow: var(--shadow-badge); font-variant-numeric: tabular-nums; }
 .import-page .tile .check { opacity: 1; }
 
+@media (max-width: 560px) {
+  .selection .mark-row { display: none; }
+}
+
 @media (max-width: 720px) {
   .import-page .grid { grid-template-columns: repeat(3, 1fr); }
   .import-page .shoot .to { margin-left: 0; }
-  .selection { left: 16px; right: 16px; transform: none; max-width: none; flex-wrap: wrap; justify-content: center; overflow: visible; }
-  .selection .lead, .selection .acts { display: flex; align-items: center; gap: 8px; }
+  /* One row on a phone too: the stars fold into Mark (manage.js). */
+  .selection { gap: var(--space-4); }
 }
 
 
@@ -790,10 +821,38 @@ dialog.ask .year { width: 80px; margin-left: auto; }
 .today-part h2 { font-size: 20px; line-height: 24px; font-weight: 700; margin: 0; }
 .today-part > .head, .arrival > .head { display: flex; align-items: baseline; gap: 10px; }
 .today-part > .head .caption { margin-left: 0; }
+/* TRIP-006: a trip under way leads Today: the cover with its map left, the day right; stacked on a phone. */
+.trip-today { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-20); align-items: start; }
+.trip-today-cover { position: relative; display: block; height: 300px; padding: 0; border: 0; border-radius: var(--radius-card); overflow: hidden; background: var(--ground-raised); color: var(--ink); text-align: left; cursor: pointer; }
+.trip-today-cover > img, .trip-today-cover > svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.trip-today-cover .scrim { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: var(--space-6); padding: var(--space-16); background: var(--ground-photo-card-linux); }
+.trip-today-cover .scrim .caption { color: var(--name); }
+.trip-today-cover .scrim p { margin: 0; }
+.trip-today-cover .name { font-size: 26px; line-height: 32px; font-weight: 600; }
+.trip-today-route line { stroke-width: 2; stroke-linecap: round; }
+.trip-today-route .done { stroke: var(--ink); }
+.trip-today-route .ahead { stroke: var(--label); stroke-dasharray: 2 6; }
+.trip-today-route .stop { fill: var(--label); }
+.trip-today-route .here { fill: var(--ink); }
+.trip-today-day { display: grid; gap: var(--space-12); min-width: 0; }
+.trip-today-day > .head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-10); }
+.trip-today-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-4); }
+.trip-today-row .tile { position: relative; aspect-ratio: 1 / 1; padding: 0; border: 0; border-radius: var(--radius-print); overflow: hidden; background: var(--ground-hud); cursor: pointer; }
+.trip-today-row .tile img { width: 100%; height: 100%; object-fit: cover; }
+.trip-today-row .who { position: absolute; right: var(--space-4); bottom: var(--space-4); width: 18px; height: 18px; border-radius: 50%; background: var(--ground-hud); color: var(--ink); font-size: 10px; line-height: 18px; font-weight: 600; text-align: center; }
+.trip-today .text-area, .trip-today .album-text { font: 17px/27px "Numa Serif", Georgia, serif; }
+@media (max-width: 760px) {
+  .trip-today { grid-template-columns: minmax(0, 1fr); }
+  .trip-today-cover { height: 220px; }
+  .trip-today-row { display: flex; overflow-x: auto; }
+  .trip-today-row .tile { flex: none; width: 84px; }
+}
 .arrival > .head { align-items: center; }
 .arrival > .head .chip { margin-left: auto; }
 /* #134: full bleed in the content's width, its foot running into the page. */
 .today-hero { position: relative; display: grid; align-content: space-between; margin: 0 calc(var(--edge) * -1); height: min(600px, 72vh); min-height: 420px; overflow: hidden; background: var(--ground-page); }
+/* TRIP-006: under a trip, the page's head is above the trip; the foot stays at the foot. */
+.today-hero.under-trip { align-content: end; }
 .today-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .today-hero .scrim { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, var(--ground-hud), transparent 22%, transparent 45%, var(--ground-page) calc(100% - 2px)); }
 .today-hero .today-head, .today-hero .foot { position: relative; padding: var(--space-20) var(--space-44); }
@@ -1048,10 +1107,19 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
    empty one is a pencil and its prompt, a written one the page's text; while
    it is written, a raised field with Bold, Italic, List and Done under it. */
 .album-text { margin-top: var(--space-8); font-size: 15px; line-height: 22px; color: var(--name); overflow-wrap: anywhere; }
+/* TRIP-012: the page's words read in the link's serif, at its size. */
+@font-face { font-family: "Numa Serif"; src: url(/fonts/serif.ttf) format("truetype"); font-weight: 200 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Numa Serif"; src: url(/fonts/serif-italic.ttf) format("truetype"); font-weight: 200 900; font-style: italic; font-display: swap; }
+.album-page :is(.album-text, .text-area) { font: 18px/26px "Numa Serif", Georgia, serif; font-optical-sizing: auto; }
 .album-text p, .text-area p { margin: 0; }
 .album-text p + *, .album-text ul + *, .text-area p + *, .text-area ul + * { margin-top: var(--space-8); }
 .album-text ul, .text-area ul { margin: 0; padding-left: var(--space-20); }
 .album-text b, .text-area b { color: var(--ink); }
+.album-text :is(h2, h3), .text-area :is(h2, h3) { margin: 0; font-size: inherit; line-height: inherit; font-weight: 600; color: var(--name); }
+.album-text h2, .text-area h2 { font-size: 1.47em; line-height: 1.2; font-weight: 700; color: var(--ink); }
+:is(.album-text, .text-area) * + h2 { margin-top: var(--space-20); }
+:is(.album-text, .text-area) :is(h2, h3) + * { margin-top: var(--space-8); }
+:is(.album-text, .text-area) :is(h2, h3) b { font-weight: 800; }
 .text-field { margin-top: var(--space-8); }
 .text-prompt { display: flex; align-items: center; gap: var(--space-8); width: calc(100% + var(--space-20)); min-height: 36px; margin: 0 calc(var(--space-10) * -1); padding: 0 var(--space-10);
   border: 0; border-radius: var(--radius-action); background: none; color: var(--label); font-size: 15px; line-height: 22px; text-align: left; cursor: pointer; }
@@ -1061,7 +1129,8 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .text-field.on .text-edit { background: var(--ground-raised); box-shadow: inset 0 0 0 1px var(--rule); }
 .text-field.on .text-edit:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .text-area { position: relative; font-size: 15px; line-height: 22px; color: var(--name); white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; }
-.text-field.on .text-area { min-height: 120px; padding: var(--space-14) var(--space-16); color: var(--ink); }
+/* While written in, no higher than the window shows; it scrolls inside itself. */
+.text-field.on .text-area { max-height: calc(100dvh - 200px); overflow-y: auto; min-height: 120px; padding: var(--space-14) var(--space-16); color: var(--ink); }
 .text-field.blank .text-area::before { content: attr(data-placeholder); position: absolute; color: var(--label); pointer-events: none; }
 .text-pencil { position: absolute; top: 0; right: 0; display: none; color: var(--label); pointer-events: none; }
 .text-pencil svg { width: 16px; height: 16px; display: block; }
@@ -1070,7 +1139,16 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .text-bar button { height: var(--hit-pointer); min-width: var(--hit-pointer); padding: 0; border: 0; border-radius: var(--radius-action); background: none; color: var(--name); display: grid; place-items: center; cursor: pointer; }
 .text-bar button svg { width: 16px; height: 16px; }
 .text-bar button[aria-pressed=true] { background: var(--track-hover); color: var(--ink); }
+.text-styles-place { position: relative; }
+.text-bar .text-styles { padding: 0 var(--space-6); font-size: 13px; font-weight: 600; }
+.text-styles-place .menu { left: 0; right: auto; top: auto; bottom: calc(100% + var(--space-6)); min-width: 220px; }
+.text-styles-place .menu button { display: grid; grid-template-columns: 16px 1fr auto; gap: var(--space-8); align-items: center; }
+.text-style-check svg { width: 16px; height: 16px; display: block; }
+.text-style-keys { color: var(--label); font-size: 12px; }
+.text-styles-place .text-style-2 span:nth-child(2) { font-size: 20px; font-weight: 600; }
+.text-styles-place .text-style-3 span:nth-child(2) { font-size: 15px; font-weight: 600; }
 .text-kept { margin-left: auto; padding: 0 var(--space-8); font-size: 12px; line-height: 16px; color: var(--label); }
+.text-full { margin: var(--space-8) 0 0; font-size: 12px; line-height: 16px; color: var(--label); }
 .text-bar .text-done { display: inline-flex; gap: var(--space-4); padding: 0 var(--space-10); color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 600; }
 .album-photos { display: grid; gap: var(--space-10); margin-top: var(--space-14); }
 /* A day past twelve: one row that slides sideways, a round chevron at each
@@ -1078,11 +1156,26 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-strip { display: block; position: relative; min-width: 0; }
 .album-strip-row { display: flex; gap: var(--tile-gap); overflow-x: auto; overscroll-behavior-x: contain; }
 .album-strip-row .tile { position: relative; flex: none; }
+/* The strip scrolls, so it clips: the chosen ring goes inside the tile. */
+.album-strip-row .tile.picked, .album-strip-row .tile.ticked { outline-offset: -2px; }
 .album-strip-go { position: absolute; top: 50%; z-index: 1; display: none; place-items: center; width: 32px; height: 32px; padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%;
   background: var(--ground-bar); color: var(--ink); box-shadow: var(--shadow-badge); cursor: pointer; }
 .album-strip-go svg { width: 18px; height: 18px; }
 .album-strip-go.back { left: var(--space-8); }
 .album-strip-go.on { right: var(--space-8); }
+/* A trip's day: one row of large photographs that slides, one at a time,
+   as on the link; its count at the top left, ← → once it has focus. */
+.album-strip.slider .album-strip-row { scroll-snap-type: x mandatory; scrollbar-width: none; }
+.album-strip.slider .album-strip-row::-webkit-scrollbar { display: none; }
+.album-strip.slider .tile { scroll-snap-align: start; }
+.album-strip.slider .album-strip-row:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.album-strip .album-strip-count { position: absolute; z-index: 1; left: var(--space-8); top: var(--space-8); padding: 2px 8px; border-radius: var(--radius-pill); background: var(--ground-hud); color: var(--ink); font-size: 11px; line-height: 14px; font-weight: 700; pointer-events: none; }
+/* While choosing, the tile's ring takes that corner. */
+body.picking .album-strip .album-strip-count { display: none; }
+@media (pointer: coarse) { .album-strip.slider .album-strip-go { display: none !important; } }
+.album-map .pin, .album-map .album-dot { transition: opacity var(--quick); }
+.album-canvas.following :is(.pin, .album-dot.numbered):not(.lit) { opacity: 0.55; }
+.album-stop.lit { background: var(--rule); }
 .album-figure { margin: 0; display: grid; gap: var(--space-8); }
 .album-caption { margin: 0; font-size: 13px; line-height: 18px; color: var(--name); overflow-wrap: anywhere; white-space: pre-wrap; }
 .album-more { flex: none; width: var(--hit-pointer); height: var(--hit-pointer); padding: 0; border: 0; border-radius: var(--radius-chip); background: none; color: var(--label); display: inline-grid; place-items: center; cursor: pointer; }
@@ -1090,7 +1183,7 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-more:hover { color: var(--ink); }
 @media (hover: hover) {
   .album-more { opacity: 0; }
-  .album-chapter:hover .album-title .album-more, .album-day:hover .album-more, .album-more:focus-visible, .album-more[aria-expanded=true] { opacity: 1; }
+  .album-chapter:hover .album-title .album-more, .album-day:hover .album-more, .month > .head:hover .album-more, .album-more:focus-visible, .album-more[aria-expanded=true] { opacity: 1; }
 }
 @media (pointer: coarse) { .album-more { width: var(--hit-touch); height: var(--hit-touch); } }
 
@@ -1144,6 +1237,10 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-loose a { color: var(--ink); font-weight: 600; text-decoration: none; }
 .album-map { display: grid; gap: var(--space-4); }
 .album-canvas { position: relative; width: 100%; aspect-ratio: 16 / 10; border-radius: var(--radius-card); overflow: hidden; background: var(--map-water); }
+.album-canvas .album-follow { position: absolute; z-index: 2; left: var(--space-10); top: var(--space-10); }
+.album-canvas .album-follow[hidden] { display: none; }
+.album-canvas.near .pin:not(.photo-pin) :is(.stack, .count) { display: none; }
+.album-canvas.near .pin:not(.photo-pin) { height: 0; }
 .album-pin-name { position: absolute; left: 50%; top: calc(100% + var(--space-2)); transform: translateX(-50%); font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink);
   white-space: nowrap; text-shadow: var(--shadow-badge); pointer-events: none; }
 .album-dot { position: relative; width: 12px; height: 12px; padding: 0; border: 2px solid var(--label); border-radius: 50%; background: var(--ground-page); cursor: pointer; display: block; }
@@ -1161,20 +1258,24 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 @media (min-width: 900px) {
   .album-page { grid-template-columns: minmax(0, 640px); }
   .album-page.sided { grid-template-columns: minmax(0, 640px) minmax(300px, 380px); }
-  .album-side { display: grid; gap: var(--space-24); align-content: start; grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--head) + var(--space-24));
-    max-height: calc(100vh - var(--head) - var(--space-48)); overflow-y: auto; scrollbar-width: none; }
+  .album-side { display: grid; gap: var(--space-24); align-content: start; grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--head) + var(--album-bar) + var(--space-12));
+    max-height: calc(100vh - var(--head) - var(--album-bar) - var(--space-24)); overflow-y: auto; scrollbar-width: none; }
   .album-side.list { display: grid; gap: 0; }
   .album-canvas { aspect-ratio: 4 / 5; }
 }
 /* The album's head: a bar with Back and the commands, then the cover with the
    name and the figures on its foot, as Today's photograph carries its words. */
+/* Its height, for the map beside it to stand clear under it. */
+:root { --album-bar: 50px; }
 .album-bar { position: sticky; top: var(--head); z-index: 2; background: var(--ground-page); }
 .album-bar .titles { visibility: hidden; }
 .album-bar.named .titles { visibility: visible; }
-.album-cover { position: relative; padding: 0; border: 0; display: grid; align-content: end; margin-top: var(--space-12); height: min(360px, 48vh); min-height: 260px; border-radius: var(--radius-card); overflow: hidden; background: var(--ground-page); }
-.album-cover.bare { height: auto; min-height: 0; border-radius: 0; overflow: visible; }
+.album-cover { position: relative; padding: 0; border: 0; display: grid; align-content: end; margin-top: var(--space-12); aspect-ratio: 16 / 9; max-height: 72vh; min-height: 260px; border-radius: var(--radius-card); overflow: hidden; background: var(--ground-page); }
+.album-cover.bare { aspect-ratio: auto; min-height: 0; border-radius: 0; overflow: visible; }
 .album-cover > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.album-cover .cover-act { position: absolute; top: var(--space-12); right: var(--space-12); z-index: 1; }
+.album-cover .cover-act { position: absolute; top: var(--space-12); right: var(--space-12); z-index: 1; display: flex; align-items: center; gap: var(--space-8); }
+.album-cover .cover-act .publish-state { display: flex; align-items: center; gap: var(--space-8); }
+.album-cover .cover-act .publish-state .caption { color: var(--name); background: var(--ground-hud); border-radius: var(--radius-chip); padding: 4px var(--space-10); }
 .album-cover.bare .cover-act { right: 0; }
 .album-cover .cover-act .primary { height: var(--chip-height); border-radius: var(--radius-chip); padding: 0 var(--space-16); }
 .album-cover .scrim { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to bottom, transparent 30%, var(--ground-hud) 62%, var(--ground-page) calc(100% - 2px)); }
@@ -1229,6 +1330,9 @@ main.map-page { padding: 0; display: grid; grid-template-columns: 300px minmax(0
 .album-stop.has .name { font-weight: 600; color: var(--ink); }
 .album-stop.here { background: var(--ground-raised); border-radius: var(--radius-pill); border-bottom-color: transparent; padding: 0 var(--space-8); margin: 0 calc(var(--space-8) * -1); }
 .album-stop .caption { flex: none; }
+.album-stop.album-stop-day { min-height: var(--space-32); padding-left: var(--space-32); gap: var(--space-8); }
+.album-stop-day .date { flex: none; font-size: 13px; line-height: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.album-stop-day .name.caption { flex: 1 1 auto; color: var(--label); font-weight: 400; }
 /* Here Now stands on ground-raised, where label is too faint: its words in name. */
 .album-stop.here .caption { color: var(--name); }
 /* The same number on the map: over a stack's corner, or as the place ahead itself. */
@@ -1242,7 +1346,22 @@ dialog.ask .trip-row { display: flex; align-items: center; justify-content: spac
 dialog.ask .trip-row select { flex: none; }
 dialog.ask .trip-links { display: grid; }
 dialog.ask .trip-links .section-label { margin: var(--space-6) 0; }
-.trip-link { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 36px; border-bottom: 1px solid var(--rule); }
+.trip-link { display: flex; align-items: center; gap: var(--space-8); min-height: 36px; border-bottom: 1px solid var(--rule); }
+.trip-link > .caption { flex: 1; min-width: 0; }
+/* Share…: the ways to share, one row each, as the trip link's rows. */
+.share-ways { display: grid; margin-bottom: var(--space-12); }
+/* TRIP-018: the photographs offered for the card; chosen is white, a ring
+   outside the print, the others dimmed. */
+.card-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--space-64), 1fr)); gap: var(--space-4); margin: var(--space-12) 0; }
+.card-pick { aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--radius-print); background: var(--ground-chip); cursor: pointer; overflow: hidden; }
+.card-pick > img { width: 100%; height: 100%; object-fit: cover; opacity: 0.55; display: block; }
+.card-pick[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-pick[aria-pressed="true"] > img { opacity: 1; }
+.card-pick:disabled { cursor: default; }
+.share-way { display: grid; gap: var(--space-2); min-height: var(--space-44); padding: var(--space-8) 0; border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.share-way > span:first-child { font-size: 15px; line-height: 20px; }
+dialog.share-sheet .trip-links { display: block; max-height: 40vh; overflow-y: auto; }
+.share-way:hover > span:first-child, .share-way:focus-visible > span:first-child { text-decoration: underline; }
 /* A trip's route sign, before its name in the lists. */
 .route-mark { display: inline-grid; place-items: center; vertical-align: -2px; margin-right: var(--space-6); color: var(--label); }
 .route-mark svg { width: 14px; height: 14px; }
@@ -1300,7 +1419,9 @@ dialog.ask .buttons .clear { margin-right: auto; }
   background: none; color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 600; cursor: pointer; }
 .add-photos-all[hidden] { display: none; }
 dialog.ask.add-photos .grid.review .tile { border-radius: var(--radius-print); }
-dialog.ask.add-photos .grid.review { padding: var(--space-4); }
+dialog.ask.add-photos .grid.review { padding: var(--space-4); align-content: start; }
+dialog.ask.add-photos .grid.review { grid-auto-rows: max-content; }
+.add-photos-section { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--space-8); padding-top: var(--space-8); }
 dialog.ask.add-photos .grid.review .tile.ticked:not(:focus-visible) { outline: 0; }
 dialog.ask.add-photos .tile .check { left: auto; right: var(--space-6); opacity: 1; }
 dialog.ask.add-photos .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1331,3 +1452,43 @@ dialog.ask.trip-make { width: min(560px, calc(100vw - 32px)); }
   .loader .ring, .map-stage .coming .ring, .trip-reading .ring { display: none; }
   .loader { padding: 8px 16px; }
 }
+
+/* Add Days… (Penpot "Adding days", D4): tiles of 148 × 70 by place, the print's radius (8). An added day in
+   the white ring (2.5 px) with a filled tick; a free date dashed at a quarter with its plus. */
+dialog.ask.add-days { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 24px 32px; }
+dialog.ask.add-days form { gap: 12px; max-height: calc(100vh - 114px); grid-template-rows: auto auto minmax(0, 1fr) auto; }
+dialog.ask.add-days h2 { font-size: 20px; line-height: 26px; }
+.add-days-intro { margin: 0; max-width: none; }
+.add-days-list { overflow-y: auto; display: grid; gap: 12px; align-content: start; }
+.add-days-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.add-days-head h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.add-days-span { color: var(--label); font-size: 15px; font-variant-numeric: tabular-nums; }
+.add-days-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-days-tile { display: grid; gap: 4px; padding: 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.add-days-face { position: relative; display: grid; place-items: center; width: 148px; height: 70px; border-radius: 8px; overflow: hidden; border: 1.5px dashed color-mix(in srgb, var(--ink) 25%, transparent); color: var(--label); }
+.add-days-tile:hover .add-days-face { border-color: color-mix(in srgb, var(--ink) 50%, transparent); }
+.add-days-tile.added .add-days-face { border: 2.5px solid var(--accent); background: var(--ground-raised); }
+.add-days-face img { width: 100%; height: 100%; object-fit: cover; }
+.add-days-face > svg { width: 20px; height: 20px; }
+.add-days-line { align-self: start; justify-self: stretch; margin: 8px 12px; font-size: 13px; line-height: 16px; color: var(--name); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-right: 32px; }
+.add-days-check { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: none; place-items: center; }
+.add-days-check svg { width: 14px; height: 14px; }
+.add-days-tile.added .add-days-check { display: grid; }
+.add-days-date { font-size: 13px; font-weight: 600; color: var(--label); }
+.add-days-tile.added .add-days-date { color: var(--ink); }
+.add-days-add-place { justify-self: start; display: flex; align-items: center; gap: 8px; width: 300px; height: 48px; padding: 0 16px; border-radius: 8px; background: var(--ground-raised); color: var(--ink); font-size: 15px; }
+.add-days-add-place svg { width: 16px; height: 16px; flex: none; }
+dialog.ask.add-days .buttons { align-items: center; }
+.add-days-count { margin: 0 auto 0 0; font-variant-numeric: tabular-nums; }
+
+/* LIB-026/027: Camera Clocks…, a row per camera with its controls at the end. */
+ul.camera-clocks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-8); }
+ul.camera-clocks li { display: flex; align-items: center; gap: var(--space-8); }
+ul.camera-clocks .what { display: grid; flex: 1; min-width: 0; }
+ul.camera-clocks .difference { background: none; border: 0; padding: 0; text-align: left; color: var(--label); cursor: pointer; }
+ul.camera-clocks .difference:hover { color: var(--name); text-decoration: underline; }
+dialog.ask .clock-more { display: flex; gap: var(--space-8); }
+dialog.ask .said .undo { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 700; text-decoration: underline; cursor: pointer; }
+dialog.ask .clock-field { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); color: var(--name); }
+dialog.ask .clock-time { font-size: 32px; line-height: 40px; text-align: center; margin: 0; }
+dialog.ask .clock-code { width: 100%; height: auto; aspect-ratio: 1; border-radius: var(--radius-card); }

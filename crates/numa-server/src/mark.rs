@@ -31,7 +31,7 @@ fn plan(key: &[u8; 32]) -> (Vec<usize>, Vec<f32>) {
     let chips = BLOCKS * SLOTS.len();
     let mut bit: Vec<usize> = (0..chips).map(|chip| chip % BITS).collect();
     for i in (1..chips).rev() {
-        bit.swap(i, (random.next() as u64 * (i as u64 + 1) >> 32) as usize);
+        bit.swap(i, ((random.next() as u64 * (i as u64 + 1)) >> 32) as usize);
     }
     let sign = (0..chips).map(|_| if random.next() & 1 == 0 { 1.0 } else { -1.0 }).collect();
     (bit, sign)
@@ -72,7 +72,8 @@ fn measure(picture: &RgbImage, bit: &[usize], sign: &[f32], basis: &[[f32; 8]; 8
             let mut coefficient = 0.0;
             for y in 0..8 {
                 for x in 0..8 {
-                    coefficient += 255.0 * grid.get_pixel((bx + x) as u32, (by + y) as u32).0[0] * basis[u][x] * basis[v][y];
+                    coefficient +=
+                        255.0 * grid.get_pixel((bx + x) as u32, (by + y) as u32).0[0] * basis[u][x] * basis[v][y];
                 }
             }
             let chip = block * SLOTS.len() + slot;
@@ -122,7 +123,10 @@ pub fn embed(picture: &mut RgbImage, id: u32, key: &[u8; 32]) {
             row(y0) * (1.0 - fy) + row(y1) * fy
         };
         for (x, y, pixel) in picture.enumerate_pixels_mut() {
-            let change = at((x as f32 + 0.5) * GRID as f32 / width as f32 - 0.5, (y as f32 + 0.5) * GRID as f32 / height as f32 - 0.5);
+            let change = at(
+                (x as f32 + 0.5) * GRID as f32 / width as f32 - 0.5,
+                (y as f32 + 0.5) * GRID as f32 / height as f32 - 0.5,
+            );
             for channel in pixel.0.iter_mut() {
                 *channel = (*channel as f32 + change).round().clamp(0.0, 255.0) as u8;
             }
@@ -162,7 +166,8 @@ mod tests {
         let plain = photograph(2048, 1365);
         let mut marked = plain.clone();
         embed(&mut marked, 0xC0FF_EE42, &key);
-        let squared = marked.as_raw().iter().zip(plain.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>();
+        let squared =
+            marked.as_raw().iter().zip(plain.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>();
         let psnr = 10.0 * (255.0f64.powi(2) / (squared / plain.as_raw().len() as f64)).log10();
         assert!(psnr > 38.0, "the mark is unseen: PSNR {psnr:.1} dB");
 
@@ -188,7 +193,8 @@ mod tests {
             let plain = picture.to_rgb8();
             let mut marked = plain.clone();
             embed(&mut marked, n as u32 * 7919, &key);
-            let squared = marked.as_raw().iter().zip(plain.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>();
+            let squared =
+                marked.as_raw().iter().zip(plain.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>();
             psnrs.push(10.0 * (255.0f64.powi(2) / (squared / plain.as_raw().len() as f64)).log10());
             let (w, h) = marked.dimensions();
             let halved = image::imageops::resize(&marked, w / 2, h / 2, image::imageops::FilterType::Triangle);

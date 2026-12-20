@@ -70,7 +70,8 @@ fn exposure_on_a_finished_picture_is_a_stop_of_light() {
     RgbImage::from_pixel(8, 8, Rgb([180, 180, 180])).save(&path).unwrap();
     let mut document = Document::new(path.display().to_string());
     document.set_basic(numa_core::document::Basic::with(|b| b.tone.exposure = -1.0));
-    let rendered = numa_render::develop(&document, numa_io::raw::decode_linear_any(&path).unwrap(), &Default::default());
+    let rendered =
+        numa_render::develop(&document, numa_io::raw::decode_linear_any(&path).unwrap(), &Default::default());
     let expected = ColourSpace::Srgb.encode(ColourSpace::Srgb.decode(180.0 / 255.0) / 2.0) * 255.0;
     let got = rendered.get_pixel(4, 4)[0] as f32;
     assert!((got - expected).abs() <= 1.0, "a stop down from 180: {got}, sRGB says {expected:.1}");
@@ -106,9 +107,5 @@ fn auto_leaves_a_finished_pictures_ends_where_they_were() {
     chart().save(&path).unwrap();
     let document = Document::new(path.display().to_string());
     let basic = numa_render::auto::tone(&numa_io::raw::decode_linear_any(&path).unwrap(), None, &document).basic;
-    assert!(
-        basic.tone.exposure >= 0.0 && basic.tone.whites >= 0.0 && basic.tone.blacks <= 0.0,
-        "{:?}",
-        basic.tone
-    );
+    assert!(basic.tone.exposure >= 0.0 && basic.tone.whites >= 0.0 && basic.tone.blacks <= 0.0, "{:?}", basic.tone);
 }

@@ -64,7 +64,8 @@ struct Library {
     add_frame: unsafe extern "C" fn(*const Settings, *const PixelFormat, *const c_void, usize) -> i32,
     close_input: unsafe extern "C" fn(*mut Encoder),
     process: unsafe extern "C" fn(*mut Encoder, *mut *mut u8, *mut usize) -> i32,
-    runner: Option<(Runner, unsafe extern "C" fn(*const c_void, usize) -> *mut c_void, unsafe extern "C" fn(*mut c_void))>,
+    runner:
+        Option<(Runner, unsafe extern "C" fn(*const c_void, usize) -> *mut c_void, unsafe extern "C" fn(*mut c_void))>,
 }
 
 unsafe impl Send for Library {}
@@ -83,9 +84,25 @@ unsafe fn symbol<T>(handle: *mut c_void, name: &CStr) -> Option<T> {
 }
 
 #[cfg(not(target_vendor = "apple"))]
-const JXL: &[&CStr] = &[c"libjxl.so.0.12", c"libjxl.so.0.11", c"libjxl.so.0.10", c"libjxl.so.0.9", c"libjxl.so.0.8", c"libjxl.so.0.7", c"libjxl.so"];
+const JXL: &[&CStr] = &[
+    c"libjxl.so.0.12",
+    c"libjxl.so.0.11",
+    c"libjxl.so.0.10",
+    c"libjxl.so.0.9",
+    c"libjxl.so.0.8",
+    c"libjxl.so.0.7",
+    c"libjxl.so",
+];
 #[cfg(not(target_vendor = "apple"))]
-const JXL_THREADS: &[&CStr] = &[c"libjxl_threads.so.0.12", c"libjxl_threads.so.0.11", c"libjxl_threads.so.0.10", c"libjxl_threads.so.0.9", c"libjxl_threads.so.0.8", c"libjxl_threads.so.0.7", c"libjxl_threads.so"];
+const JXL_THREADS: &[&CStr] = &[
+    c"libjxl_threads.so.0.12",
+    c"libjxl_threads.so.0.11",
+    c"libjxl_threads.so.0.10",
+    c"libjxl_threads.so.0.9",
+    c"libjxl_threads.so.0.8",
+    c"libjxl_threads.so.0.7",
+    c"libjxl_threads.so",
+];
 
 #[cfg(target_os = "macos")]
 const JXL: &[&CStr] = &[c"/opt/homebrew/lib/libjxl.dylib", c"libjxl.dylib"];
@@ -144,7 +161,15 @@ fn distance(quality: f32) -> f32 {
     }
 }
 
-pub fn encode(pixels: &[u16], width: u32, height: u32, space: ColourSpace, quality: u8, exif: Option<&[u8]>, xmp: Option<&[u8]>) -> Result<Vec<u8>, String> {
+pub fn encode(
+    pixels: &[u16],
+    width: u32,
+    height: u32,
+    space: ColourSpace,
+    quality: u8,
+    exif: Option<&[u8]>,
+    xmp: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
     let library = library().ok_or("libjxl is not installed")?;
     let lossless = quality >= 100;
     let check = |status: i32, what: &str| match status {
@@ -261,7 +286,8 @@ mod tests {
             })
             .collect();
         let exif = b"II*\0\x08\0\0\0\0\0\0\0\0\0";
-        let lossy = encode(&pixels, width, height, ColourSpace::DisplayP3, 90, Some(exif), Some(b"<x:xmpmeta/>")).unwrap();
+        let lossy =
+            encode(&pixels, width, height, ColourSpace::DisplayP3, 90, Some(exif), Some(b"<x:xmpmeta/>")).unwrap();
         let lossless = encode(&pixels, width, height, ColourSpace::Srgb, 100, None, None).unwrap();
 
         assert_eq!(&lossy[..12], &[0, 0, 0, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A]);

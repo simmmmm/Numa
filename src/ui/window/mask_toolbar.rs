@@ -108,7 +108,9 @@ pub(super) fn build_mask_toolbar(state: &App) -> adw::BreakpointBin {
     row.append(&divider);
 
     let hand = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    for part in [build_tools(state).upcast::<gtk::Widget>(), build_tools_menu(state).upcast(), build_drawing(state).upcast()] {
+    for part in
+        [build_tools(state).upcast::<gtk::Widget>(), build_tools_menu(state).upcast(), build_drawing(state).upcast()]
+    {
         part.set_valign(gtk::Align::Center);
         hand.append(&part);
     }
@@ -133,14 +135,16 @@ pub(super) fn build_mask_toolbar(state: &App) -> adw::BreakpointBin {
 
     let refine = gio::SimpleAction::new("refine", None);
     refine.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| refine_selected_mask(&state)
     ));
     bar.refine_actions.add_action(&refine);
     bar.refine.set_action_name(Some("mask.refine"));
     let again = gio::SimpleAction::new("search-again", None);
     again.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| refine_selected_mask(&state)
     ));
     let actions = bar.refine_actions.clone();
@@ -151,7 +155,8 @@ pub(super) fn build_mask_toolbar(state: &App) -> adw::BreakpointBin {
     let eye = bar.eye.clone();
     eye.set_tooltip_text(Some("Show the wash — what the mask covers, in red"));
     eye.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |eye| {
             eye.set_icon_name(if eye.is_active() { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
             if eye.is_active() != state.mask_overlay.show_coverage.get() {
@@ -173,7 +178,7 @@ pub(super) fn build_mask_toolbar(state: &App) -> adw::BreakpointBin {
     inside.set_margin_bottom(6);
     inside.set_margin_start(6);
     inside.set_margin_end(6);
-    inside.append(&popover_heading("SHOW"));
+    inside.append(&popover_heading("Show"));
     inside.append(&build_show(state));
     let shown = gtk::Popover::new();
     shown.set_child(Some(&inside));
@@ -185,7 +190,8 @@ pub(super) fn build_mask_toolbar(state: &App) -> adw::BreakpointBin {
     let done = primary_button("Done");
     done.set_tooltip_text(Some("Leave the mask — Esc does the same"));
     done.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| leave_mask(&state)
     ));
     row.append(&done);
@@ -232,7 +238,8 @@ fn narrowing(bin: &adw::BreakpointBin, [row, second, hand]: [&gtk::Box; 3], divi
     let set = |what: &[&gtk::Widget], property: &'static str, value: &glib::Value| {
         what.iter().map(|widget| ((*widget).clone(), property, value.clone())).collect::<Vec<_>>()
     };
-    let compact = [set(&[&tools], "css-classes", &tight), set(&words.iter().collect::<Vec<_>>(), "visible", &hidden)].concat();
+    let compact =
+        [set(&[&tools], "css-classes", &tight), set(&words.iter().collect::<Vec<_>>(), "visible", &hidden)].concat();
     let two = set(&[divider.upcast_ref()], "visible", &hidden);
     let menu = [set(&[&tools], "visible", &hidden), set(&[bar.tools_menu.upcast_ref()], "visible", &shown)].concat();
     let close = [
@@ -251,11 +258,19 @@ fn narrowing(bin: &adw::BreakpointBin, [row, second, hand]: [&gtk::Box; 3], divi
 
     let floors = [1000.0, 700.0, 0.0];
     for (index, (width, setters)) in steps.into_iter().enumerate() {
-        let below = adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, width, adw::LengthUnit::Px);
+        let below = adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            width,
+            adw::LengthUnit::Px,
+        );
         let condition = match floors[index] > 0.0 {
             true => adw::BreakpointCondition::new_and(
                 below,
-                adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, floors[index] + 1.0, adw::LengthUnit::Px),
+                adw::BreakpointCondition::new_length(
+                    adw::BreakpointConditionLengthType::MinWidth,
+                    floors[index] + 1.0,
+                    adw::LengthUnit::Px,
+                ),
             ),
             false => below,
         };
@@ -340,7 +355,8 @@ fn as_popover_item(button: &gtk::Button, popover: &gtk::Popover) {
         label.set_xalign(0.0);
     }
     button.connect_clicked(glib::clone!(
-        #[weak] popover,
+        #[weak]
+        popover,
         move |_| popover.popdown()
     ));
 }
@@ -357,13 +373,14 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     thumb.set_content_height(26);
     thumb.add_css_class("mask-thumb");
     thumb.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| draw_chip_thumb(&state, context, width, height)
     ));
     inside.append(&thumb);
     let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
     words.set_valign(gtk::Align::Center);
-    let editing = gtk::Label::new(Some("EDITING MASK"));
+    let editing = gtk::Label::new(Some("Editing mask"));
     editing.add_css_class("section-header");
     editing.set_xalign(0.0);
     words.append(&editing);
@@ -385,7 +402,7 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     column.set_margin_bottom(6);
 
     column.set_width_request(320);
-    column.append(&popover_heading("MASKS"));
+    column.append(&popover_heading("Masks"));
     column.append(&bar.chip_masks);
 
     let new = popover_item("New Mask", &popover);
@@ -394,19 +411,21 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     words.append(&gtk::Label::new(Some("New Mask")));
     new.set_child(Some(&words));
     new.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| leave_mask(&state)
     ));
     column.append(&new);
 
     let header = state.masks.mask_parts_header.clone();
-    header.set_text("THIS MASK");
+    header.set_text("This mask");
     as_popover_heading(&header);
     column.append(&header);
 
     let status = bar.parts_status.clone();
     status.set_xalign(0.0);
     status.set_wrap(true);
+    status.add_css_class("body");
     status.add_css_class("note");
     status.set_margin_start(10);
     status.set_margin_end(10);
@@ -416,7 +435,8 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     column.append(&state.masks.mask_parts);
     as_popover_item(&bar.undo_part, &popover);
     bar.undo_part.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| undo_last_part(&state)
     ));
     column.append(&bar.undo_part);
@@ -429,7 +449,8 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     column.append(&invert);
     as_popover_item(&bar.power_item, &popover);
     bar.power_item.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let Some(index) = state.mask_overlay.selected_mask.get() else { return };
             let visible = mask_at(&state, index).is_some_and(|mask| mask.visible);
@@ -442,7 +463,8 @@ fn build_chip(state: &App) -> gtk::MenuButton {
     column.append(&duplicate);
     let rename = popover_item("Rename…", &popover);
     rename.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Some(index) = state.mask_overlay.selected_mask.get() {
                 ask_mask_name(&state, index);
@@ -496,7 +518,8 @@ fn build_tools(state: &App) -> gtk::Box {
             Some(first) => button.set_group(Some(first)),
         }
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| {
 
                 if button.is_active() && tool != current_tool(&state) {
@@ -525,8 +548,10 @@ fn build_tools_menu(state: &App) -> gtk::MenuButton {
             text.set_xalign(0.0);
         }
         item.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] popover,
+            #[strong]
+            state,
+            #[weak]
+            popover,
             move |_| {
                 popover.popdown();
                 if tool != current_tool(&state) {
@@ -596,10 +621,8 @@ fn make_gradient(state: &App, index: usize, tool: Tool) {
         if !(is_empty_painted(mask) || is_gradient(mask)) {
             return;
         }
-        let already = matches!(
-            (&mask.shape, tool),
-            (Shape::Linear { .. }, Tool::Linear) | (Shape::Radial { .. }, Tool::Radial)
-        );
+        let already =
+            matches!((&mask.shape, tool), (Shape::Linear { .. }, Tool::Linear) | (Shape::Radial { .. }, Tool::Radial));
         if already {
             return;
         }
@@ -634,7 +657,8 @@ fn build_adding(state: &App) -> gtk::Box {
     bar.take.set_group(Some(&bar.add));
     bar.add.set_active(true);
     bar.take.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| state.masks.toolbar.subtract.set(button.is_active())
     ));
     adding.append(&bar.add);
@@ -646,14 +670,16 @@ fn build_drawing(state: &App) -> gtk::Box {
     let bar = &state.masks.toolbar;
 
     bar.size.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |adjustment| {
             state.masks.brush_radius.set(brush_size(adjustment.value()));
             state.mask_overlay.area.queue_draw();
         }
     ));
     bar.soft.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |adjustment| state.masks.toolbar.softness.set(adjustment.value() as f32 / 100.0)
     ));
 
@@ -690,7 +716,8 @@ fn inline_slider(name: &str, adjustment: &gtk::Adjustment, readout: Readout, res
     value.add_css_class("numeric");
     value.set_xalign(1.0);
     adjustment.connect_value_changed(glib::clone!(
-        #[weak] value,
+        #[weak]
+        value,
         move |adjustment| value.set_text(&readout.format(adjustment.value()))
     ));
     top.append(&label);
@@ -712,8 +739,10 @@ fn build_show(state: &App) -> gtk::Box {
         let check = if which == 2 { bar.points.clone() } else { gtk::CheckButton::with_label(label) };
         check.set_active(on.get());
         check.connect_toggled(glib::clone!(
-            #[strong] state,
-            #[strong] on,
+            #[strong]
+            state,
+            #[strong]
+            on,
             move |check| {
                 on.set(check.is_active());
                 state.mask_overlay.wash_resting.set(false);
@@ -744,7 +773,8 @@ fn build_shape(state: &App) -> gtk::Box {
         column.append(&slider_row(state, name, scale, readout));
     }
     state.masks.strength.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |scale| {
             if let (false, Some(index)) = (state.applying.get(), state.mask_overlay.selected_mask.get()) {
                 set_mask_opacity(&state, index, scale.value() as f32 / 100.0);
@@ -753,7 +783,8 @@ fn build_shape(state: &App) -> gtk::Box {
     ));
     for (which, scale) in [(0u8, &state.masks.feather), (1, &state.masks.edge)] {
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |scale| {
                 if let (false, Some(index)) = (state.applying.get(), state.mask_overlay.selected_mask.get()) {
                     set_mask_edge(&state, index, which, scale.value() as f32);
@@ -784,7 +815,8 @@ pub(super) fn refresh_mask_toolbar(state: &App) {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         }
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if let Some(popover) = state.masks.toolbar.chip.popover() {
                     popover.popdown();

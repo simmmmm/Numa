@@ -52,12 +52,17 @@ pub fn digest(state: &EditState) -> String {
     let mut document = Document::new(String::new());
     state.restore(&mut document);
     let json = serde_json::to_vec(&document).unwrap_or_default();
-    let hash = json.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x0100_0000_01b3));
+    let hash =
+        json.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
 
 pub fn how_it_was_made(states: &[EditState], applied: &HashMap<String, AppliedLook>) -> Made {
-    let mut made = Made { start: states.first().cloned().unwrap_or_else(EditState::untouched), steps: Vec::new(), looks: Vec::new() };
+    let mut made = Made {
+        start: states.first().cloned().unwrap_or_else(EditState::untouched),
+        steps: Vec::new(),
+        looks: Vec::new(),
+    };
 
     let mut open = false;
     for pair in states.windows(2) {
@@ -68,7 +73,8 @@ pub fn how_it_was_made(states: &[EditState], applied: &HashMap<String, AppliedLo
         }
         let look = applied.get(&digest(after));
         if look.is_none() && parts.len() > MANY {
-            parts = vec![Part { key: String::new(), what: format!("{} settings", parts.len()), tab: "", take: Take::All }];
+            parts =
+                vec![Part { key: String::new(), what: format!("{} settings", parts.len()), tab: "", take: Take::All }];
         }
         if look.is_none() && parts.len() == 1 && open {
             if let Some(last) = made.steps.last_mut().filter(|last| last.key == parts[0].key) {
@@ -86,7 +92,14 @@ pub fn how_it_was_made(states: &[EditState], applied: &HashMap<String, AppliedLo
         for part in parts {
             part.take.apply(&mut now, after);
             let why = look.and_then(|look| look.notes.notes.get(&part.key)).cloned();
-            made.steps.push(MadeStep { key: part.key, what: part.what, tab: part.tab, why, look: look_at, state: now.clone() });
+            made.steps.push(MadeStep {
+                key: part.key,
+                what: part.what,
+                tab: part.tab,
+                why,
+                look: look_at,
+                state: now.clone(),
+            });
         }
 
         if let Some(last) = made.steps.last_mut() {
@@ -155,7 +168,12 @@ fn parts_of(before: &EditState, after: &EditState) -> Vec<Part> {
                 Change::Word(word) => *word,
                 Change::Mask(_, label) => {
                     let key = label.to_string();
-                    return Some(Part { key, what: change.to_string(), tab: "Masks", take: Take::Field(|c, n| c.masks = n.masks.clone()) });
+                    return Some(Part {
+                        key,
+                        what: change.to_string(),
+                        tab: "Masks",
+                        take: Take::Field(|c, n| c.masks = n.masks.clone()),
+                    });
                 }
             };
             if let Some(at) = SLIDERS.iter().position(|slider| slider.name == word) {
@@ -178,7 +196,9 @@ fn detail(word: &str, before: &EditState, after: &EditState) -> Option<String> {
     match word {
         "White balance" => match (before.white_balance, after.white_balance) {
             (_, None) => Some("as shot".into()),
-            (Some(was), Some(now)) if was.temperature == now.temperature => Some(format!("tint {}", number(Fmt::Signed(0), now.tint))),
+            (Some(was), Some(now)) if was.temperature == now.temperature => {
+                Some(format!("tint {}", number(Fmt::Signed(0), now.tint)))
+            }
             (_, Some(now)) => Some(kelvin(now.temperature)),
         },
         "Film simulation" => Some(after.film_simulation.as_deref().map_or("off".into(), name)),
@@ -266,15 +286,17 @@ mod tests {
             }));
             d.white_balance = Some(WhiteBalance { temperature: 5300.0, tint: 0.0 });
         });
-        let mut notes = Notes::default();
-        notes.by = Some("Numa".into());
+        let mut notes = Notes { by: Some("Numa".into()), ..Notes::default() };
         notes.notes.insert("Highlights".into(), "Keeps the sky".into());
         let look = AppliedLook { name: "Golden Hour".into(), notes };
         let applied = HashMap::from([(digest(&c), look.clone())]);
 
         let made = how_it_was_made(&[start.clone(), a, b.clone(), c.clone(), d.clone()], &applied);
         let words: Vec<_> = made.steps.iter().map(|step| step.what.as_str()).collect();
-        assert_eq!(words, ["Exposure +0.35", "Highlights \u{2212}15", "Vibrance +15", "White balance 5\u{2009}300 K", "Contrast +10"]);
+        assert_eq!(
+            words,
+            ["Exposure +0.35", "Highlights \u{2212}15", "Vibrance +15", "White balance 5\u{2009}300 K", "Contrast +10"]
+        );
         assert_eq!(made.steps[0].state, b, "the two moves of Exposure are one step");
         assert_eq!(made.steps[1].why.as_deref(), Some("Keeps the sky"));
         assert_eq!(made.steps[2].why, None, "no note for it");
@@ -299,14 +321,19 @@ mod tests {
             let mut document = Document::new(String::new());
             document.copy_from(&look.document, look.parts);
             let after = EditState::of(&document);
-            let applied = HashMap::from([(digest(&after), AppliedLook { name: name.to_string(), notes: notes.clone() })]);
+            let applied =
+                HashMap::from([(digest(&after), AppliedLook { name: name.to_string(), notes: notes.clone() })]);
             let made = how_it_was_made(&[EditState::untouched(), after], &applied);
-            let said: Vec<&str> = made.steps.iter().filter(|step| step.why.is_none()).map(|step| step.key.as_str()).collect();
+            let said: Vec<&str> =
+                made.steps.iter().filter(|step| step.why.is_none()).map(|step| step.key.as_str()).collect();
             assert!(said.is_empty(), "{name} has no note for {said:?}");
             let keys: Vec<&str> = made.steps.iter().map(|step| step.key.as_str()).collect();
             let loose: Vec<&String> = notes.notes.keys().filter(|key| !keys.contains(&key.as_str())).collect();
             assert!(loose.is_empty(), "{name} has notes for {loose:?}, which it does not change");
-            assert!(made.steps.iter().all(|step| step.why.as_deref().is_some_and(|why| why.len() < 64 && !why.contains('!'))));
+            assert!(made
+                .steps
+                .iter()
+                .all(|step| step.why.as_deref().is_some_and(|why| why.len() < 64 && !why.contains('!'))));
         }
     }
 

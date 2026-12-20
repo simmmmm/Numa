@@ -56,7 +56,6 @@ pub(super) struct State {
     pub(super) looking: Rc<Cell<bool>>,
 
     pub(super) brush_at: Rc<Cell<Option<(f32, f32)>>>,
-    pub(super) mask_empty: gtk::Label,
 
     pub(super) faces_wanted: Rc<Cell<Option<u64>>>,
 }
@@ -81,7 +80,6 @@ impl State {
             searching: Rc::new(Cell::new(false)),
             looking: Rc::new(Cell::new(false)),
             brush_at: Rc::new(Cell::new(None)),
-            mask_empty: gtk::Label::new(None),
             faces_wanted: Rc::new(Cell::new(None)),
         }
     }
@@ -90,70 +88,73 @@ impl State {
 pub(super) fn build_masks(state: &App) -> gtk::Box {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
-    let add = chip_row();
-    add.add_css_class("four");
-    add.set_homogeneous(true);
-
     let clicks = segment::is_installed() || sam::is_installed();
-    for (label, kind) in [
-        ("Linear", MaskKind::Linear),
-        ("Radial", MaskKind::Radial),
-        ("Brush", MaskKind::Brush),
-        ("Click", MaskKind::Click),
-    ] {
-        let button = gtk::Button::with_label(label);
-        button.add_css_class("panel-action");
 
-        if kind == MaskKind::Click && !clicks {
+    let click_tip =
+        if clicks { "Click something in the photograph to mask it" } else { "Needs a model — see Preferences" };
+    let mut tiles: Vec<(&str, &str, &str, &str, Option<MaskKind>)> = vec![
+        ("linear", "Linear", "Linear Gradient", "A gradient across the photograph", Some(MaskKind::Linear)),
+        ("radial", "Radial", "Radial Gradient", "An ellipse, soft at its edge", Some(MaskKind::Radial)),
+        ("brush", "Brush", "Brush", "Paint the mask on", Some(MaskKind::Brush)),
+        ("click", "Click", "Click", click_tip, Some(MaskKind::Click)),
+
+        (
+            "colour",
+            "Colour",
+            "Colour Range",
+            "Every pixel of one colour, wherever it is. Then click the photograph to add what is under the cursor; \
+             Shift-click, Shift-drag or Shift-lasso takes it away again.",
+            Some(MaskKind::ColourRange),
+        ),
+        (
+            "light",
+            "Tone",
+            "Brightness Range",
+            "Every pixel between two brightnesses. Then click the photograph to add what is under the cursor; \
+             Shift-click, Shift-drag or Shift-lasso takes it away again.",
+            Some(MaskKind::LuminanceRange),
+        ),
+    ];
+
+    if cull::faces::is_installed() {
+        tiles.push(("retouch", "Faces", "Faces", "A mask over each face found, made unrecognisable", None));
+    }
+    let grid = gtk::Grid::new();
+    grid.add_css_class("mask-tiles");
+    grid.set_column_homogeneous(true);
+    grid.set_row_spacing(GROUP_GAP);
+    grid.set_column_spacing(GROUP_GAP);
+    for (at, (icon, word, name, tip, kind)) in tiles.into_iter().enumerate() {
+        let button = gtk::Button::new();
+        button.add_css_class("mask-tile");
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        stack.set_halign(gtk::Align::Center);
+        stack.set_valign(gtk::Align::Center);
+        stack.append(&mask_icon(icon));
+        let caption = gtk::Label::new(Some(word));
+        caption.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        stack.append(&caption);
+        button.set_child(Some(&stack));
+        button.set_tooltip_text(Some(&format!("{name}. {tip}")));
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
+        if kind == Some(MaskKind::Click) && !clicks {
             button.set_sensitive(false);
-            button.set_tooltip_text(Some("Needs a model — see Preferences"));
         }
         button.connect_clicked(glib::clone!(
-            #[strong] state,
-            move |_| add_mask(&state, kind)
+            #[strong]
+            state,
+            move |_| match kind {
+                Some(kind) => add_mask(&state, kind),
+                None => add_face_masks(&state),
+            }
         ));
-        add.append(&button);
+        grid.attach(&button, (at % 4) as i32, (at / 4) as i32, 1, 1);
     }
-    column.append(&add);
-
-    let ranges = chip_row();
-    ranges.set_homogeneous(true);
-    for (label, kind, tooltip) in [
-        ("Colour Range", MaskKind::ColourRange, "Every pixel of one colour, wherever it is"),
-        ("Brightness Range", MaskKind::LuminanceRange, "Every pixel between two brightnesses"),
-    ] {
-        let button = gtk::Button::with_label(label);
-        button.add_css_class("panel-action");
-        button.set_tooltip_text(Some(&format!(
-            "{tooltip}. Then click the photograph to add what is under the cursor; \
-             Shift-click, Shift-drag or Shift-lasso takes it away again."
-        )));
-        button.connect_clicked(glib::clone!(
-            #[strong] state,
-            move |_| add_mask(&state, kind)
-        ));
-        ranges.append(&button);
-    }
-    column.append(&ranges);
-
-    let faces = chip_row();
-    let button = gtk::Button::with_label("Faces");
-    button.add_css_class("panel-action");
-    if cull::faces::is_installed() {
-        button.set_tooltip_text(Some("A mask over each face found, made unrecognisable"));
-    } else {
-        button.set_sensitive(false);
-        button.set_tooltip_text(Some("Needs a model — see Preferences"));
-    }
-    button.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| add_face_masks(&state)
-    ));
-    faces.append(&button);
-    column.append(&faces);
+    column.append(&grid);
 
     if !clicks {
-        column.append(&mask_note("Click needs a model. Preferences says which and where.", true));
+        column.append(&mask_note("Click needs a model.", true));
+        column.append(&super::downloads::get_models_button(state));
     }
 
     column.append(&section_header("Your masks"));
@@ -161,16 +162,12 @@ pub(super) fn build_masks(state: &App) -> gtk::Box {
     state.masks.mask_list.add_css_class("boxed-list");
 
     state.masks.mask_list.connect_row_activated(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, row| select_mask(&state, Some(row.index() as usize))
     ));
+
     column.append(&state.masks.mask_list);
-
-    let empty = state.masks.mask_empty.clone();
-
-    empty.set_text("No Masks Yet");
-    empty_line(&empty);
-    column.append(&empty);
 
     column.append(&section_header("In this photograph"));
     let found = state.masks.found_box.clone();
@@ -194,6 +191,7 @@ fn mask_note(text: &str, problem: bool) -> gtk::Label {
     let note = gtk::Label::new(Some(text));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     if problem {
         note.add_css_class("problem");
@@ -205,12 +203,8 @@ pub(super) fn build_wash(alpha: &numa::core::mask::Stored, inverted: bool) -> Op
     if alpha.width == 0 || alpha.height == 0 {
         return None;
     }
-    let mut surface = gtk::cairo::ImageSurface::create(
-        gtk::cairo::Format::A8,
-        alpha.width as i32,
-        alpha.height as i32,
-    )
-    .ok()?;
+    let mut surface =
+        gtk::cairo::ImageSurface::create(gtk::cairo::Format::A8, alpha.width as i32, alpha.height as i32).ok()?;
     paint_wash(&mut surface, alpha, inverted, (0, 0, alpha.width, alpha.height));
     Some(surface)
 }
@@ -222,10 +216,10 @@ pub(super) fn name_selected_mask(state: &App) {
             let masks = photo.document.masks();
             let name = mask_label(&masks, index);
             state.editor_page.mask_name_label.set_text(&name);
-            state.editor_page.banner_label.set_markup(&format!(
-                "These tabs edit <b>{}</b>",
-                glib::markup_escape_text(&name)
-            ));
+            state
+                .editor_page
+                .banner_label
+                .set_markup(&format!("These tabs edit <b>{}</b>", glib::markup_escape_text(&name)));
         }
     }
 }
@@ -247,7 +241,7 @@ pub(super) fn set_panel_scope(state: &App) {
     if !masked {
         state.masks.toolbar.drawing.set_visible(false);
     }
-    state.filmstrip.scroller.set_visible(!masked);
+    super::filmstrip::show_strip(state, masked);
     state.editor_page.strip_line.set_visible(!masked);
 
     match masked {
@@ -296,33 +290,26 @@ pub(super) fn append_range_rows(state: &App, mask: &Mask, index: usize) -> bool 
         Shape::LuminanceRange { low, high, softness, .. } => &[
             ("From", "The dark end of the range", 0.0, 100.0, 1.0, (*low * 100.0) as f64, 3),
             ("To", "The bright end", 0.0, 100.0, 1.0, (*high * 100.0) as f64, 4),
-            (
-                "Softness",
-                "How gradually it lets go at both ends",
-                0.0,
-                100.0,
-                1.0,
-                (*softness * 100.0) as f64,
-                5,
-            ),
+            ("Softness", "How gradually it lets go at both ends", 0.0, 100.0, 1.0, (*softness * 100.0) as f64, 5),
         ],
         _ => &[],
     };
     if !ranged.is_empty() {
-        let chosen = matches!(
-            mask.shape,
-            Shape::ColourRange { picked: true, .. } | Shape::LuminanceRange { picked: true, .. }
-        );
+        let chosen =
+            matches!(mask.shape, Shape::ColourRange { picked: true, .. } | Shape::LuminanceRange { picked: true, .. });
         if chosen {
             state.masks.mask_parts.append(&build_range_swatch(state, &mask.shape));
         }
         let hint = gtk::Label::new(Some(match chosen {
             true => "Click the photograph again to choose something else.",
-            false => "Click the photograph to choose what this selects. \
-                      Nothing is selected until you do.",
+            false => {
+                "Click the photograph to choose what this selects. \
+                      Nothing is selected until you do."
+            }
         }));
         hint.set_xalign(0.0);
         hint.set_wrap(true);
+        hint.add_css_class("body");
         hint.set_margin_start(14);
         hint.set_margin_end(14);
         hint.set_margin_bottom(4);
@@ -342,7 +329,8 @@ pub(super) fn append_range_rows(state: &App, mask: &Mask, index: usize) -> bool 
         row.set_value(now);
         shift_moves_ten(&row, &row.adjustment());
         row.connect_value_notify(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |row| {
                 if !state.applying.get() {
                     set_mask_range(&state, index, which, row.value() as f32);
@@ -710,14 +698,7 @@ pub(super) fn refine_mask_edge(state: &App, index: usize) {
         let worked = mask.clone();
         let resolved = busy_until(&state, "Tracing the edge…", std::time::Duration::ZERO, move || {
 
-            render::resolve_mask(
-                &mut mask,
-                segmentation.as_deref(),
-                embedding.as_deref(),
-                None,
-                width,
-                height,
-            );
+            render::resolve_mask(&mut mask, segmentation.as_deref(), embedding.as_deref(), None, width, height);
             mask
         })
         .await;
@@ -774,7 +755,8 @@ pub(super) fn trace_hair(state: &App, index: usize) {
             document.rotation(),
             document.mirrored()
         );
-        let kept = state.masks.fine_frame.borrow().as_ref().filter(|(at, _)| *at == key).map(|(_, frame)| frame.clone());
+        let kept =
+            state.masks.fine_frame.borrow().as_ref().filter(|(at, _)| *at == key).map(|(_, frame)| frame.clone());
         (mask, photo.source.clone(), document.clone(), kept, key)
     };
     let (mut mask, source, document, kept, key) = request;

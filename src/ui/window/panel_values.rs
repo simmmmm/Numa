@@ -61,12 +61,7 @@ pub(super) fn tint_grading_hue(state: &App) {
 }
 
 pub(super) fn write_grading(state: &App) {
-    let grading = state
-        .open
-        .borrow()
-        .as_ref()
-        .map(|photo| grading_in(state, &photo.document))
-        .unwrap_or_default();
+    let grading = state.open.borrow().as_ref().map(|photo| grading_in(state, &photo.document)).unwrap_or_default();
     let range = range_of(&grading, state.grade.grading_range.get());
 
     state.applying.set(true);
@@ -194,7 +189,11 @@ pub(super) fn write_point_colours(state: &App) {
         dot.set_content_height(16);
         let colour = point.swatch().map(|linear| {
             let linear = linear.clamp(0.0, 1.0) as f64;
-            if linear <= 0.003_130_8 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 }
+            if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            }
         });
         dot.set_draw_func(move |_, context, width, height| {
             context.set_source_rgb(colour[0], colour[1], colour[2]);
@@ -209,7 +208,8 @@ pub(super) fn write_point_colours(state: &App) {
         }
         swatch.set_active(index == selected);
         swatch.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |swatch| {
                 if swatch.is_active() && state.colour.point_selected.replace(index) != index {
                     write_point_colours(&state);
@@ -227,11 +227,8 @@ pub(super) fn write_point_colours(state: &App) {
     if points.is_empty() {
         state.colour.point_show.set_active(false);
     }
-    for (scale, value) in state
-        .colour
-        .point_sliders
-        .iter()
-        .zip([point.hue, point.saturation, point.luminance, point.range])
+    for (scale, value) in
+        state.colour.point_sliders.iter().zip([point.hue, point.saturation, point.luminance, point.range])
     {
         scale.set_value(value as f64);
     }
@@ -268,7 +265,11 @@ pub(super) fn pick_point(state: &App, u: f32, v: f32) {
     let (cx, cy) = ((u.clamp(0.0, 1.0) * width as f32) as i64, (v.clamp(0.0, 1.0) * height as f32) as i64);
     let decode = |byte: u8| {
         let value = byte as f32 / 255.0;
-        if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
     };
     let mut sum = [0.0f32; 3];
     let mut count = 0.0;
@@ -302,7 +303,10 @@ pub(super) fn pick_point(state: &App, u: f32, v: f32) {
 fn show_picked_point(state: &App) {
     let section = state.colour.point_controls.clone();
     glib::idle_add_local_once(move || {
-        let Some(scroller) = section.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() else { return };
+        let Some(scroller) = section.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>()
+        else {
+            return;
+        };
         if let Some(child) = scroller.child() {
             if let Some(bounds) = section.compute_bounds(&child) {
                 let adjustment = scroller.vadjustment();

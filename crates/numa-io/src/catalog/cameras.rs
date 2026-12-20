@@ -29,7 +29,10 @@ pub fn cameras_in(paths: &[PathBuf]) -> Cameras {
         match raw::summary(path) {
             Some(summary) if raw::is_raw(path) => {
                 let name = summary.camera.clone().unwrap_or_else(|| format!("{} {}", summary.make, summary.model));
-                let entry = found.cameras.entry(name).or_insert_with(|| (0, dcp::find(&summary.make, &summary.model).is_some()));
+                let entry = found
+                    .cameras
+                    .entry(name)
+                    .or_insert_with(|| (0, dcp::find(&summary.make, &summary.model).is_some()));
                 entry.0 += 1;
             }
             Some(_) => {}
@@ -46,8 +49,13 @@ fn sample_of(folders: &[(PathBuf, usize)], sample: usize) -> Vec<PathBuf> {
     holding
         .into_iter()
         .flat_map(|folder| {
-            let mut files: Vec<PathBuf> =
-                std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_file() && raw::is_supported(path)).collect();
+            let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file() && raw::is_supported(path))
+                .collect();
             files.sort();
             files.truncate(each);
             files

@@ -16,7 +16,7 @@ pub fn self_test_failed() -> bool {
 
 pub(super) fn start_self_test(state: &App, window: &adw::ApplicationWindow) {
     let Some((folder, raws)) = REQUEST.get() else { return };
-    say(&format!("Numa {}", env!("CARGO_PKG_VERSION")));
+    say(&format!("Numa {}", crate::version()));
 
     glib::timeout_add_seconds_local_once(1800, || {
         say("FAILED: still busy after 30 minutes");
@@ -30,7 +30,9 @@ pub(super) fn start_self_test(state: &App, window: &adw::ApplicationWindow) {
             let name = raw.file_name().unwrap_or_default().to_string_lossy().to_string();
             let started = Instant::now();
             match develop(&state, raw, folder, &name).await {
-                Ok(file) => say(&format!("{name}: wrote {} in {:.1} s", file.display(), started.elapsed().as_secs_f64())),
+                Ok(file) => {
+                    say(&format!("{name}: wrote {} in {:.1} s", file.display(), started.elapsed().as_secs_f64()))
+                }
                 Err(why) => {
                     FAILED.store(true, Ordering::Relaxed);
                     say(&format!("{name}: FAILED: {why}"));
@@ -60,18 +62,24 @@ async fn develop(state: &App, raw: &Path, out: &Path, name: &str) -> Result<Path
     let raw = raw.canonicalize().map_err(|err| format!("{}: {err}", raw.display()))?;
     let folder = raw.parent().ok_or("the raw has no folder")?;
     say(&format!("{name}: adding its folder"));
-    let library = match state.catalog.libraries().unwrap_or_default().into_iter().find(|library| library.path == folder) {
+    let library = match state.catalog.libraries().unwrap_or_default().into_iter().find(|library| library.path == folder)
+    {
         Some(library) => library,
         None => state.catalog.add_library(folder).map_err(|err| err.to_string())?,
     };
-    sync_library_beside(state, &library, "Reading the library…").await?;
+    sync_library_beside(state, &library, "Reading the folder…").await?;
     say(&format!("{name}: opening it in the editor"));
     let drawn = state.render.presented.get();
     show_opened(state, library, &raw, true);
     let open = || {
-        state.open.borrow().as_ref().is_some_and(|photo| matches!(&photo.source, Source::Photo { path, .. } if *path == raw))
+        state
+            .open
+            .borrow()
+            .as_ref()
+            .is_some_and(|photo| matches!(&photo.source, Source::Photo { path, .. } if *path == raw))
     };
-    until(180, "open and draw", || open() && state.render.presented.get() > drawn && !state.render.in_flight.get()).await?;
+    until(180, "open and draw", || open() && state.render.presented.get() > drawn && !state.render.in_flight.get())
+        .await?;
     say(&format!("{name}: exporting"));
     let job = open_job(state).ok_or("nothing is open")?;
     let done: Rc<RefCell<Option<Result<PathBuf, String>>>> = Rc::default();

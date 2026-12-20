@@ -8,7 +8,15 @@ const OVERLAP: usize = 32;
 const TOLERANCE: f64 = 1e-4;
 const ITERATIONS: usize = 600;
 
-pub fn solve(rgb: &[[f32; 3]], width: usize, height: usize, alpha: &[f32], unknown: &[bool], prior: &[f32], pull: f32) -> Vec<f32> {
+pub fn solve(
+    rgb: &[[f32; 3]],
+    width: usize,
+    height: usize,
+    alpha: &[f32],
+    unknown: &[bool],
+    prior: &[f32],
+    pull: f32,
+) -> Vec<f32> {
     let mut out = alpha.to_vec();
     let Some((left, top, right, bottom)) = extent(unknown, width) else { return out };
     let starts = |from: usize, to: usize, room: usize| -> Vec<usize> {
@@ -33,9 +41,8 @@ pub fn solve(rgb: &[[f32; 3]], width: usize, height: usize, alpha: &[f32], unkno
             let take = |plane: &dyn Fn(usize) -> f64| -> Vec<f64> {
                 (0..tw * th).map(|i| plane((y0 + i / tw) * width + x0 + i % tw)).collect()
             };
-            let colours: Vec<[f64; 3]> = (0..tw * th)
-                .map(|i| rgb[(y0 + i / tw) * width + x0 + i % tw].map(f64::from))
-                .collect();
+            let colours: Vec<[f64; 3]> =
+                (0..tw * th).map(|i| rgb[(y0 + i / tw) * width + x0 + i % tw].map(f64::from)).collect();
             let asked: Vec<bool> = (0..tw * th).map(|i| unknown[(y0 + i / tw) * width + x0 + i % tw]).collect();
             let known = take(&|i| alpha[i] as f64);
             let start = take(&|i| prior[i] as f64);
@@ -94,7 +101,15 @@ impl Window {
     }
 }
 
-fn square(colours: &[[f64; 3]], w: usize, h: usize, known: &[f64], asked: &[bool], start: &[f64], pull: f64) -> Vec<f64> {
+fn square(
+    colours: &[[f64; 3]],
+    w: usize,
+    h: usize,
+    known: &[f64],
+    asked: &[bool],
+    start: &[f64],
+    pull: f64,
+) -> Vec<f64> {
     let offsets: [isize; 9] = {
         let w = w as isize;
         [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1]
@@ -129,7 +144,8 @@ fn square(colours: &[[f64; 3]], w: usize, h: usize, known: &[f64], asked: &[bool
             let [a, b, c, d, e, f] = cov;
             let (ca, cb, cc) = (d * f - e * e, c * e - b * f, b * e - c * d);
             let det = a * ca + b * cb + c * cc;
-            let inverse = [ca / det, cb / det, cc / det, (a * f - c * c) / det, (b * c - a * e) / det, (a * d - b * b) / det];
+            let inverse =
+                [ca / det, cb / det, cc / det, (a * f - c * c) / det, (b * c - a * e) / det, (a * d - b * b) / det];
             windows.push(Window { centre, mean, inverse });
         }
     }
@@ -166,7 +182,8 @@ fn square(colours: &[[f64; 3]], w: usize, h: usize, known: &[f64], asked: &[bool
     let mut x: Vec<f64> = (0..w * h).map(|i| if asked[i] { start[i] } else { known[i] }).collect();
     let mut scratch = vec![0.0; w * h];
     laplacian(&x, &mut scratch);
-    let mut r: Vec<f64> = (0..w * h).map(|i| if asked[i] { -scratch[i] - pull * (x[i] - start[i]) } else { 0.0 }).collect();
+    let mut r: Vec<f64> =
+        (0..w * h).map(|i| if asked[i] { -scratch[i] - pull * (x[i] - start[i]) } else { 0.0 }).collect();
     let mut z: Vec<f64> = (0..w * h).map(|i| r[i] / diagonal[i]).collect();
     let mut p = z.clone();
     let mut rz: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
@@ -228,7 +245,12 @@ mod tests {
         let solved = solve(&rgb, w, h, &alpha.iter().map(|a| a.round()).collect::<Vec<_>>(), &unknown, &prior, 1e-4);
         let row = 15 * w;
         assert!((solved[row + 20] - 2.0 / 3.0).abs() < 0.05, "strand {}", solved[row + 20]);
-        assert!(solved[row + 27] < 0.05 && solved[row - 2 * w + 20] < 0.05, "sky {} {}", solved[row + 27], solved[row - 2 * w + 20]);
+        assert!(
+            solved[row + 27] < 0.05 && solved[row - 2 * w + 20] < 0.05,
+            "sky {} {}",
+            solved[row + 27],
+            solved[row - 2 * w + 20]
+        );
         assert!(solved[row + 9] > 0.95, "block {}", solved[row + 9]);
     }
 }

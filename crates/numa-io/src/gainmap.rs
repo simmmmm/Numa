@@ -41,7 +41,9 @@ pub fn attach(primary: Vec<u8>, gain_map: &[u8]) -> Vec<u8> {
     mpf.extend_from_slice(&8u32.to_le_bytes());
     mpf.extend_from_slice(&3u16.to_le_bytes());
 
-    for (tag, kind, count, value) in [(0xB000u16, 7u16, 4u32, u32::from_le_bytes(*b"0100")), (0xB001, 4, 1, 2), (0xB002, 7, 32, 50)] {
+    for (tag, kind, count, value) in
+        [(0xB000u16, 7u16, 4u32, u32::from_le_bytes(*b"0100")), (0xB001, 4, 1, 2), (0xB002, 7, 32, 50)]
+    {
         mpf.extend_from_slice(&tag.to_le_bytes());
         mpf.extend_from_slice(&kind.to_le_bytes());
         mpf.extend_from_slice(&count.to_le_bytes());
@@ -87,7 +89,8 @@ mod tests {
         let gains = Gains::from_fn(40, 30, |x, _| Luma([1.0 + x as f32 / 10.0]));
         let (map, most) = gain_map(&gains).unwrap();
         assert!((most - 4.9f32.log2()).abs() < 1e-3);
-        let primary = with_segment(vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 2, 0xFF, 0xD9], &crate::xmp::segment("<rdf:Description/>"));
+        let primary =
+            with_segment(vec![0xFF, 0xD8, 0xFF, 0xDB, 0, 2, 0xFF, 0xD9], &crate::xmp::segment("<rdf:Description/>"));
         let file = attach(primary.clone(), &map);
 
         let mpf = file.windows(4).position(|window| window == b"MPF\0").unwrap();

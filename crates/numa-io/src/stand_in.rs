@@ -18,7 +18,10 @@ pub struct StandIn {
 
 pub fn same_frame(raw: &Capture, jpeg: &Capture) -> bool {
     let agree = |one: &str, other: &str| one.is_empty() || other.is_empty() || one == other;
-    raw.taken.is_some() && raw.taken == jpeg.taken && agree(&raw.serial, &jpeg.serial) && agree(&raw.software, &jpeg.software)
+    raw.taken.is_some()
+        && raw.taken == jpeg.taken
+        && agree(&raw.serial, &jpeg.serial)
+        && agree(&raw.software, &jpeg.software)
 }
 
 pub fn find(raws: &[(usize, PathBuf)], library: &[PathBuf]) -> Vec<StandIn> {
@@ -55,7 +58,12 @@ fn is_picture(path: &Path) -> bool {
 
 pub fn carry(edit: &Document, raw: &Path) -> (Option<Document>, bool) {
     let mut carried = Document::new(raw.to_string_lossy().into_owned());
-    carried.operations = edit.operations.iter().filter(|operation| matches!(operation, Operation::Crop { .. } | Operation::Rotate { .. })).cloned().collect();
+    carried.operations = edit
+        .operations
+        .iter()
+        .filter(|operation| matches!(operation, Operation::Crop { .. } | Operation::Rotate { .. }))
+        .cloned()
+        .collect();
     let behind = carried.operations.len() < edit.operations.len()
         || edit.white_balance.is_some()
         || edit.film_simulation.is_some()
@@ -113,7 +121,14 @@ mod tests {
         std::fs::write(phone.join("DSCF0003 edited.JPG"), head("2026:10:04 10:00:03")).unwrap();
         std::fs::write(pair.join("DSCF0003.JPG"), head("2026:10:04 10:00:03")).unwrap();
         std::fs::write(pair.join("DSCF0003.RAF"), head("2026:10:04 10:00:03")).unwrap();
-        let library: Vec<PathBuf> = [phone.join("dscf0001.jpg"), phone.join("DSCF0002.JPG"), phone.join("DSCF0003 edited.JPG"), pair.join("DSCF0003.JPG"), pair.join("DSCF0003.RAF")].into();
+        let library: Vec<PathBuf> = [
+            phone.join("dscf0001.jpg"),
+            phone.join("DSCF0002.JPG"),
+            phone.join("DSCF0003 edited.JPG"),
+            pair.join("DSCF0003.JPG"),
+            pair.join("DSCF0003.RAF"),
+        ]
+        .into();
         let raws: Vec<(usize, PathBuf)> = (1..=3).map(|n| (n - 1, card.join(format!("DSCF000{n}.RAF")))).collect();
         let found = find(&raws, &library);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -129,20 +144,36 @@ mod tests {
             return;
         };
         let list = |dir: &std::ffi::OsStr| -> Vec<PathBuf> {
-            let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_file()).collect();
+            let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
+                .collect();
             paths.sort();
             paths
         };
-        let raws: Vec<(usize, PathBuf)> = list(&raws).into_iter().filter(|path| raw::is_raw(path)).enumerate().collect();
+        let raws: Vec<(usize, PathBuf)> =
+            list(&raws).into_iter().filter(|path| raw::is_raw(path)).enumerate().collect();
         let library = list(&jpegs);
         let started = std::time::Instant::now();
         let found = find(&raws, &library);
-        println!("{} raws, {} files in the library: {} stand-ins found in {:.2?}", raws.len(), library.len(), found.len(), started.elapsed());
+        println!(
+            "{} raws, {} files in the library: {} stand-ins found in {:.2?}",
+            raws.len(),
+            library.len(),
+            found.len(),
+            started.elapsed()
+        );
         let started = std::time::Instant::now();
         let read: Vec<Capture> = raws.par_iter().map(|(_, path)| capture::read(path)).collect();
         let zoned = read.iter().filter(|capture| capture.zone.is_some()).count();
         let placed = read.iter().filter(|capture| capture.placed).count();
-        println!("heads of {} raws read in {:.2?}: {zoned} with a zone, {placed} placed by the camera", read.len(), started.elapsed());
+        println!(
+            "heads of {} raws read in {:.2?}: {zoned} with a zone, {placed} placed by the camera",
+            read.len(),
+            started.elapsed()
+        );
     }
 
     #[test]

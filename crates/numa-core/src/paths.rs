@@ -3,7 +3,9 @@ use std::path::PathBuf;
 pub const NAME: &str = "numa";
 
 pub fn data_dir() -> PathBuf {
-    outside_the_sandbox("HOST_XDG_DATA_HOME", ".local/share", dirs::data_dir()).unwrap_or_else(|| PathBuf::from(".")).join(NAME)
+    outside_the_sandbox("HOST_XDG_DATA_HOME", ".local/share", dirs::data_dir())
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(NAME)
 }
 
 fn outside_the_sandbox(host: &str, under_home: &str, own: Option<PathBuf>) -> Option<PathBuf> {
@@ -30,7 +32,9 @@ pub fn cache_dir() -> PathBuf {
     if let Some(root) = TEST_CACHE.get() {
         return root.clone();
     }
-    outside_the_sandbox("HOST_XDG_CACHE_HOME", ".cache", dirs::cache_dir()).unwrap_or_else(std::env::temp_dir).join(NAME)
+    outside_the_sandbox("HOST_XDG_CACHE_HOME", ".cache", dirs::cache_dir())
+        .unwrap_or_else(std::env::temp_dir)
+        .join(NAME)
 }
 
 static TEST_CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();

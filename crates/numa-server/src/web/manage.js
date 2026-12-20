@@ -201,6 +201,7 @@ function paintPicked() {
   for (const tile of document.querySelectorAll('.tile[data-id]')) tile.classList.toggle('picked', picked.ids.has(Number(tile.dataset.id)));
   document.body.classList.toggle('picking', picked.mode || picked.ids.size > 0);
   document.querySelectorAll('.select-toggle').forEach(chip => chip.classList.toggle('chosen', picked.mode));
+  document.querySelectorAll('.select-all').forEach(chip => { chip.hidden = !(picked.mode || picked.ids.size); });
   selectionBar();
 }
 
@@ -211,9 +212,10 @@ async function selectAll() {
 }
 
 function selectToggle() {
-  return h('button', { class: 'chip select-toggle' + (picked.mode ? ' chosen' : ''), onclick: () => {
+  const all = h('button', { class: 'chip select-all', hidden: !(picked.mode || picked.ids.size), onclick: selectAll }, S.selectAll);
+  return h('span', { class: 'select-chips' }, all, h('button', { class: 'chip select-toggle' + (picked.mode ? ' chosen' : ''), onclick: () => {
     if (picked.mode) unpick(); else { picked.mode = true; paintPicked(); }
-  } }, S.select);
+  } }, S.select));
 }
 
 async function mayManage(ids) {
@@ -277,8 +279,9 @@ function chosenActions(ids, manage, own = {}) {
     label: label => marks({ label }),
     flag,
     album: () => item(S.albumEll, () => albumDialog(ids)),
+    chapter: () => chapterItems(ids),
 
-    trip: () => item(S.makeTripFromEll, () => makeTripDialog({ ids })),
+    trip: () => tripsOn() && item(S.makeTripFromEll, () => makeTripDialog({ ids })),
 
     downloads: () => downloadItems(own.edit !== false && `/api/v1/photos/zip?ids=${ids.join(',')}`, `/api/v1/photos/zip?ids=${ids.join(',')}&as=jpeg`).filter(Boolean),
 
@@ -296,11 +299,41 @@ function chosenActions(ids, manage, own = {}) {
           mark(label === each, labelDot(each), { title: `${S.labels[each]} (${at + 6})`, onclick: () => marks({ label: label === each ? 'none' : each }) }))),
       ];
     },
+
+    mark: () => [
+      item(`${FLAGS.pick} (P)`, () => flag('pick')),
+      item(`${FLAGS.reject} (X)`, () => flag('reject')),
+      item(`${S.clearFlag} (U)`, () => flag('none')),
+      h('div', { class: 'rule' }),
+      ...LABELS.map((each, at) => item(`${S.labels[each]} (${at + 6})`, () => marks({ label: each }))),
+      item(S.labels.none, () => marks({ label: 'none' })),
+      h('div', { class: 'rule' }),
+      item(`${S.noRating} (0)`, () => marks({ rating: 0 })),
+    ],
+
+    organise: () => [
+      item(S.albumEll, () => albumDialog(ids)), chapterItems(ids), tripsOn() && item(S.makeTripFromEll, () => makeTripDialog({ ids })),
+
+      ids.length === 1 && typeof coverItem === 'function' && coverItem(ids[0]),
+      h('div', { class: 'rule' }),
+      manage && item(S.moveToLibraryEll, () => moveDialog(ids, refresh)),
+      own.edit !== false && item(S.adjustTimeEll, () => timeDialog(ids)),
+      h('div', { class: 'rule' }),
+      item(S.takenBy, () => byDialog(ids)),
+      proofsOn() && item(S.shareProofsEll, () => shareDialog({ ids })),
+      manage && item(S.removeFromLibraryEll, async () => {
+        if (await ask(phrase('removeQ', { photos: counted(n) }), S.removeText, S.removeFromLibrary))
+          send('photos/remove', {}, refresh);
+      }),
+      manage && raws.length > 0 && item(raws.length === 1 ? S.deleteRawEll : S.deleteRawsEll, keepJpegs, S.keepJpegTip),
+    ].flat().filter(Boolean),
     more: () => [
       item(S.takenBy, () => byDialog(ids)),
-      item(S.shareProofsEll, () => shareDialog({ ids })),
+
+      own.edit !== false && item(S.adjustTimeEll, () => timeDialog(ids)),
+      proofsOn() && item(S.shareProofsEll, () => shareDialog({ ids })),
       manage && h('div', { class: 'rule' }),
-      manage && item(S.moveEll, () => moveDialog(ids, refresh)),
+      manage && item(S.moveToLibraryEll, () => moveDialog(ids, refresh)),
       manage && item(S.removeFromLibraryEll, async () => {
         if (await ask(phrase('removeQ', { photos: counted(n) }), S.removeText, S.removeFromLibrary))
           send('photos/remove', {}, refresh);
@@ -340,29 +373,29 @@ async function selectionBar() {
   const n = ids.length;
   const bar = h('div', { class: 'selection', role: 'toolbar', 'aria-label': S.chosenPhotos });
   document.body.append(bar);
-
   const close = h('button', { class: 'round small', 'aria-label': S.clearChoice, title: S.clearTip, onclick: unpick }, icon('close'));
-  const round = (name, label, items) => h('button', { class: 'round small', 'aria-label': label, title: label, onclick: event => {
-    event.stopPropagation();
-    menuOver(event.currentTarget, items());
-  } }, icon(name));
-
-  const everything = h('button', { class: 'chip', onclick: selectAll }, S.selectAll);
   if (!n) {
-    bar.append(h('div', { class: 'lead' }, close, h('span', { class: 'count' }, S.choosePhotos), everything));
+    bar.append(close, h('span', { class: 'count' }, S.choosePhotos));
     return;
   }
   const [manage, edit] = await Promise.all([mayManage(ids), mayEdit(ids)]);
   if (!bar.isConnected) return;
   const actions = chosenActions(ids, manage, { edit });
   picked.erase = actions.erase;
+  const menu = (label, items) => h('button', { class: 'chip quiet', 'aria-haspopup': 'menu', onclick: event => {
+    event.stopPropagation();
+    menuOver(event.currentTarget, items());
+  } }, label);
+  bar.append(close, h('span', { class: 'count' }, phrase('chosenN', { n: grouped(n) })),
+    actions.marks()[0],
 
-  bar.append(h('div', { class: 'lead' }, close, h('span', { class: 'count' }, phrase('chosenN', { n: grouped(n) })), everything),
-    h('div', { class: 'acts' },
-      h('button', { class: 'chip', 'aria-haspopup': 'menu', onclick: event => { event.stopPropagation(); menuOver(event.currentTarget, [actions.album(), h('div', { class: 'rule' }), actions.trip()]); } }, S.album),
-      round('star', S.starsAndFlag, actions.marks),
-      round('download', S.downloadTip, actions.downloads),
-      round('more', S.more, actions.more)));
+    menu(S.mark, () => matchMedia('(max-width: 560px)').matches ? [...[5, 4, 3, 2, 1].map(stars => h('button', { onclick: () => actions.rate(stars) }, `${starsOf(stars)} (${stars})`)), h('div', { class: 'rule' }), ...actions.mark()] : actions.mark()),
+    menu(S.organise, actions.organise),
+    actions.erase && h('button', { class: 'round small', 'aria-label': S.moveToTrashEll, title: phrase('moveTip', { key: DELETE_KEY }), onclick: actions.erase }, icon('trash')),
+    h('button', { class: 'chip add', 'aria-haspopup': 'menu', title: S.downloadTip, onclick: event => {
+      event.stopPropagation();
+      menuOver(event.currentTarget, actions.downloads());
+    } }, phrase('downloadN', { n: grouped(n) })));
 }
 
 async function chosenMenu(event, tile, id) {
@@ -377,13 +410,13 @@ async function chosenMenu(event, tile, id) {
   const actions = chosenActions(ids, await mayManage(ids));
   menuAt(event.clientX, event.clientY, [
     ids.length === 1 ? h('button', { onclick: () => { unpick(); tile.click(); } }, S.open) : h('div', { class: 'section-label' }, phrase('chosenN', { n: grouped(ids.length) })),
-    actions.album(), actions.trip(),
 
     h('div', { class: 'rule' }), actions.marks(),
 
     ids.length === 1 && photoOf(id) && !photoOf(id).video && [h('div', { class: 'rule' }), copyRow(photoOf(id))],
+    h('div', { class: 'rule' }), ...actions.organise(),
     h('div', { class: 'rule' }), h('div', { class: 'section-label' }, S.download), ...actions.downloads(),
-    h('div', { class: 'rule' }), actions.more(),
+    actions.erase && [h('div', { class: 'rule' }), h('button', { onclick: actions.erase, title: phrase('moveTip', { key: DELETE_KEY }) }, S.moveToTrashEll)],
   ]);
 }
 
@@ -467,6 +500,17 @@ function dialog(title, text, fields, button) {
 }
 const ask = async (title, text, button) => (await dialog(title, text, [], button)) !== null;
 
+async function typedAsk(title, text, button) {
+  const field = h('input', { type: 'text', name: 'word', required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': S.typeDelete, placeholder: S.typeDelete });
+  const shown = dialog(title, text, [field], button);
+  const submit = field.closest('form').querySelector('button[type=submit]');
+  const check = () => { submit.disabled = field.value.trim().toLowerCase() !== S.deleteWord; };
+  field.addEventListener('input', check);
+  check();
+  field.focus();
+  return (await shown)?.word?.trim().toLowerCase() === S.deleteWord;
+}
+
 async function albumDialog(ids) {
   const list = await api('albums').catch(() => []);
   const select = h('select', { name: 'album', 'aria-label': S.album }, list.filter(album => album.add !== false).map(album => h('option', { value: album.key }, album.name)), h('option', { value: '' }, S.albumOption));
@@ -479,6 +523,73 @@ async function albumDialog(ids) {
   try { await api('photos/album', { method: 'POST', body: JSON.stringify(body) }); toast(asked.out ? S.outOfAlbum : S.inAlbum); } catch (error) { toast(error.message); }
 }
 
+async function deleteAlbum(album) {
+  const at = 'albums/' + encodeURIComponent(album.key);
+  const losses = await api(at + '/losses').catch(() => ({}));
+
+  if (!await (losses.typed !== false ? typedAsk : ask)(phrase('deleteAlbumQ', { name: album.name }), S.deleteAlbumText, S.deleteAlbum)) return;
+  try { await api(at, { method: 'DELETE' }); } catch (error) { return toast(error.message); }
+  navLists.album = null;
+  gridAlbums.delete(album.key);
+  go('/albums');
+  toast(phrase('albumDeletedNamed', { name: album.name }), { label: S.undo, ms: 10000, run: async () => {
+    try { await api(at + '/restore', { method: 'POST' }); navLists.album = null; go('/', { album: album.key }); } catch (error) { toast(error.message); }
+  } });
+}
+
+function chapterItems(ids) {
+  const album = new URLSearchParams(location.search).get('album');
+  const page = album && gridAlbums.get(album);
+  if (!page || page.may_change === false) return null;
+  const at = 'albums/' + encodeURIComponent(album);
+  const again = () => { gridAlbums.delete(album); unpick(); render(); };
+  const move = async (chapter, name) => {
+    try {
+      const answer = await api(at + '/move', { method: 'POST', body: JSON.stringify({ ids, chapter }) });
+      again();
+      toast(phrase('movedTo', { photos: counted(answer.was.length), name }), { label: S.undo, run: async () => {
+        try { await api(at + '/move', { method: 'PUT', body: JSON.stringify({ was: answer.was }) }); again(); } catch (error) { toast(error.message); }
+      } });
+    } catch (error) { toast(error.message); }
+  };
+  const fresh = async () => {
+    const asked = await dialog(S.newChapter, null, [h('input', { type: 'text', name: 'name', placeholder: S.chapterName, required: true, maxlength: 80, autocomplete: 'off' })], S.add);
+    const name = (asked?.name || '').trim();
+    if (!name) return;
+    try { const chapter = await api(at + '/chapters', { method: 'POST', body: JSON.stringify({ name }) }); await move(chapter.key, chapter.name); } catch (error) { toast(error.message); }
+  };
+  return h('button', { 'aria-haspopup': 'menu', onclick: event => {
+    event.stopPropagation();
+    const box = event.currentTarget.closest('.menu')?.getBoundingClientRect() || event.currentTarget.getBoundingClientRect();
+    menuAt(box.left, box.top, [
+      ...(page.chapters || []).map(chapter => h('button', { onclick: () => move(chapter.key, chapter.name) }, chapter.name)),
+      h('button', { onclick: () => move(null, S.inNoChapter) }, S.inNoChapter),
+      h('div', { class: 'rule' }),
+      h('button', { onclick: fresh }, S.newChapterEll),
+    ]);
+  } }, S.moveToChapter + ' ›');
+}
+
+function dividerMenu(month) {
+  const again = () => { gridAlbums.delete(month.album); render(); };
+  return h('button', { class: 'album-more', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
+    event.stopPropagation();
+    const at = event.currentTarget.getBoundingClientRect();
+    menuAt(at.left, at.bottom + 6, [
+      h('button', { onclick: async () => {
+        const asked = await dialog(S.renameChapter, null, [h('input', { type: 'text', name: 'name', value: month.title, required: true, maxlength: 80, autocomplete: 'off' })], S.rename);
+        const name = (asked?.name || '').trim();
+        if (!name || name === month.title) return;
+        try { await api(`chapters/${month.chapter}`, { method: 'PUT', body: JSON.stringify({ name }) }); again(); } catch (error) { toast(error.message); }
+      } }, S.renameEll),
+      h('button', { onclick: async () => {
+        if (!await ask(phrase('removeChapterQ', { name: month.title }), S.removeChapterText, S.removeChapter)) return;
+        try { await api(`chapters/${month.chapter}`, { method: 'DELETE' }); again(); toast(S.chapterRemoved); } catch (error) { toast(error.message); }
+      } }, S.removeChapterEll),
+    ]);
+  } }, icon('more'));
+}
+
 const albumItems = album => {
   const rename = h('button', { onclick: async () => {
     const asked = await dialog(S.renameAlbum, null, [h('input', { type: 'text', name: 'name', value: album.name, required: true, autocomplete: 'off' })], S.rename);
@@ -486,19 +597,17 @@ const albumItems = album => {
     if (!name || name === album.name) return;
     try { await api('albums/' + encodeURIComponent(album.key), { method: 'PUT', body: JSON.stringify({ name }) }); navLists.album = null; render(); } catch (error) { toast(error.message); }
   } }, S.renameEll);
-  const remove = h('button', { onclick: async () => {
-    if (!await ask(phrase('deleteAlbumQ', { name: album.name }), S.deleteAlbumText, S.deleteAlbum)) return;
-    try { await api('albums/' + encodeURIComponent(album.key), { method: 'DELETE' }); navLists.album = null; go('/albums'); toast(S.albumDeleted); } catch (error) { toast(error.message); }
-  } }, S.deleteAlbumEll);
+  const remove = h('button', { onclick: () => deleteAlbum(album) }, S.deleteAlbumEll);
   if (album.empty) return [rename, remove];
   return [
 
     ...(album.may_change === false ? [] : kindItems(album)),
-    h('button', { onclick: () => shareDialog({ album: album.key, name: album.name }) }, S.shareProofsEll),
-    h('button', { onclick: () => shareAlbumDialog(album) }, S.shareAlbumEll),
-    h('button', { onclick: () => collectDialog({ album: album.key, name: album.name }) }, S.collectEll),
+    h('button', { onclick: () => shareSheet(album) }, S.tripShareEll),
+    ...(shownKind(album.kind) === 'trip' && album.count > 0 ? [h('button', { onclick: () => cardDialog(album.key) }, S.shareCardEll)] : []),
+
+    proofsOn() && h('button', { onclick: () => collectDialog({ album: album.key, name: album.name }) }, S.collectEll),
     rename, remove,
-  ];
+  ].filter(Boolean);
 };
 
 async function newAlbum() {
@@ -509,6 +618,61 @@ async function newAlbum() {
     const { album } = await api('photos/album', { method: 'POST', body: JSON.stringify({ ids: [], inside: true, name }) });
     go('/', { album });
   } catch (error) { toast(error.message); }
+}
+
+const wallClock = seconds => new Date(seconds * 1000).toISOString().slice(0, 16);
+const wallSaid = seconds => new Date(seconds * 1000).toLocaleString(undefined, { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' });
+const ZONES = [...Array(53).keys()].map(at => (at - 24) * 30).concat([345, 525, 765]).sort((a, b) => a - b)
+  .map(at => `${at < 0 ? '-' : '+'}${String(Math.floor(Math.abs(at) / 60)).padStart(2, '0')}:${String(Math.abs(at) % 60).padStart(2, '0')}`);
+
+async function timeDialog(ids) {
+  const first = await api(`photos/${ids[0]}`).catch(() => null);
+  if (!first) return;
+  const n = ids.length;
+  const how = h('select', { name: 'how', 'aria-label': S.adjustHow },
+    h('option', { value: 'set' }, S.timeSet), h('option', { value: 'shift' }, S.timeShift),
+    (first.adjusted || n > 1) && h('option', { value: 'reset' }, S.resetTime));
+  const at = h('input', { type: 'datetime-local', name: 'at', value: wallClock(first.taken), 'aria-label': S.dateAndTime });
+  const amount = (name, most) => h('label', { class: 'amount' }, h('span', {}, S['shift' + name[0].toUpperCase() + name.slice(1)]),
+    h('input', { type: 'number', name, min: -most, max: most, step: 1, value: 0, inputmode: 'numeric' }));
+  const shift = h('div', { class: 'time-shift', hidden: true }, amount('days', 3650), amount('hours', 23), amount('minutes', 59),
+    h('p', { class: 'caption' }, S.earlierNote));
+  const zone = h('select', { name: 'zone', 'aria-label': S.timeZone },
+    h('option', { value: 'keep' }, S.keepZone), h('option', { value: '' }, S.noZone),
+    ZONES.map(one => h('option', { value: one, selected: one === first.zone }, `UTC${one}`)));
+  const preview = h('p', { class: 'caption' });
+  const form = [how, at, shift, h('label', { class: 'amount' }, h('span', {}, S.timeZone), zone), preview];
+  const seconds = () => {
+    const field = name => Number(shift.querySelector(`[name=${name}]`).value) || 0;
+    return field('days') * 86400 + field('hours') * 3600 + field('minutes') * 60;
+  };
+  const say = () => {
+    at.hidden = how.value !== 'set';
+    shift.hidden = how.value !== 'shift';
+    zone.disabled = how.value === 'reset';
+    const to = how.value === 'set' ? Date.parse(at.value + 'Z') / 1000 : how.value === 'shift' ? first.taken + seconds() : (first.file_taken ?? first.taken);
+    preview.textContent = `${wallSaid(first.taken)} → ${Number.isFinite(to) ? wallSaid(to) : '…'}${n > 1 ? ' · ' + counted(n) : ''}`;
+  };
+  for (const field of [how, at, zone, ...shift.querySelectorAll('input')]) field.addEventListener('input', say);
+  say();
+  const asked = await dialog(n === 1 ? S.adjustTime : phrase('adjustTimeN', { photos: counted(n) }), S.adjustTimeText, form, S.adjust);
+  if (!asked) return;
+  const body = { ids, ...(asked.zone !== 'keep' && asked.how !== 'reset' ? { zone: asked.zone } : {}) };
+  if (asked.how === 'reset') body.reset = true;
+  else if (asked.how === 'shift') body.shift = seconds();
+  else body.set = Date.parse(asked.at + 'Z') / 1000;
+  if (body.set !== undefined && !Number.isFinite(body.set)) return toast(S.noTimeSaid);
+
+  const undo = body.shift !== undefined && body.zone === undefined ? { ids, shift: -body.shift }
+    : n === 1 ? (first.adjusted ? { ids, set: first.taken, zone: first.zone || '' } : { ids, reset: true }) : null;
+  const send = async (asked, said) => {
+    try { await api('photos/time', { method: 'POST', body: JSON.stringify(asked) }); } catch (error) { return toast(error.message); }
+    state.libraries = null;
+    await refreshAround(ids);
+    return said;
+  };
+  const said = await send(body, body.reset ? S.timeReset : S.timeAdjusted);
+  if (said) toast(n > 1 ? phrase('saidCount', { said, photos: counted(n) }) : said, undo && { label: S.undo, run: () => send(undo, S.timeBack).then(back => back && toast(back)) });
 }
 
 async function setBy(ids, account) {
@@ -535,12 +699,21 @@ async function byPicker(photo) {
 
 async function moveDialog(ids, after) {
   const list = (await libraries().catch(() => [])).filter(library => state.me.admin || state.me.manage || library.mine);
-  const select = h('select', { name: 'library', 'aria-label': S.library }, list.map(library => h('option', { value: library.id, selected: library.id === libraryOf(ids[0]) }, libraryName(library))));
+
+  const name = h('input', { type: 'text', name: 'name', placeholder: S.name, autocomplete: 'off', hidden: true });
+  const select = h('select', { name: 'library', 'aria-label': S.library, onchange: () => { name.hidden = select.value !== 'new'; name.required = !name.hidden; if (!name.hidden) name.focus(); } },
+    list.map(library => h('option', { value: library.id, selected: library.id === libraryOf(ids[0]) }, libraryName(library))),
+    state.me.admin ? h('option', { value: 'new' }, S.newLibraryEll) : null);
   const dir = h('input', { type: 'text', name: 'dir', placeholder: S.folderOption, autocomplete: 'off' });
-  const asked = await dialog(phrase('moveTitle', { photos: counted(ids.length) }), S.moveText, [select, dir], S.moveBtn);
+  const asked = await dialog(phrase('moveTitle', { photos: counted(ids.length) }), S.moveText, [select, name, dir], S.moveBtn);
   if (!asked) return;
   try {
-    const answer = await api('photos/move', { method: 'POST', body: JSON.stringify({ ids, library: Number(asked.library), dir: asked.dir.trim() }) });
+    let library = Number(asked.library);
+    if (asked.library === 'new') {
+      library = (await api('libraries', { method: 'POST', body: JSON.stringify({ name: asked.name.trim(), year: null }) })).id;
+      state.libraries = null;
+    }
+    const answer = await api('photos/move', { method: 'POST', body: JSON.stringify({ ids, library, dir: asked.dir.trim() }) });
     toast(phrase('moved', { photos: counted(answer.moved) }));
     after();
   } catch (error) { toast(error.message); }
@@ -581,10 +754,19 @@ async function addFolder() {
 const shelved = { ids: new Set(), anchor: null, mode: false };
 const librariesCounted = n => `${grouped(n)} ${n === 1 ? S.libraryOne : S.librariesMany}`;
 
-function libraryShelf(library, list) {
-  const place = collection(libraryName(library), counted(library.count), 'library=' + library.id, event => {
+function folderCard(library, open, grouped) {
+  const card = library.card || { mosaic: [] };
+  const el = h('div', { class: `stack folder mosaic-${card.mosaic.length}` },
+    h('div', { class: 'print' }, card.mosaic.map(id => h('img', { src: thumb(id, 256), loading: 'lazy', alt: '' }))));
+  return h('button', { class: 'place', onclick: open }, el,
+    h('div', {}, h('div', { class: 'name' }, libraryName(library)),
+      h('div', { class: 'caption numeric facts' }, ((grouped ? card.facts : card.factsAlone) || counted(library.count)).split(' · ').map(line => h('div', {}, line)))));
+}
+
+function libraryShelf(library, list, grouped) {
+  const place = folderCard(library, event => {
     if (!chooseLibrary(event, library, list)) go('/', { library: library.id });
-  });
+  }, grouped);
   place.dataset.library = library.id;
   place.querySelector('.caption').after(syncedWith(library.id));
   place.classList.toggle('picked', shelved.ids.has(library.id));
@@ -667,7 +849,7 @@ async function libraryBar(list) {
           send('libraries/remove', { ids }, answer => phrase('removed', { libraries: librariesCounted(answer.removed) }));
       }),
       item(S.moveToTrashEll, async () => {
-        if (await ask(phrase('trashLibQ', { names }), S.trashLibText, S.moveToTrash))
+        if (await typedAsk(phrase('trashLibQ', { names }), S.trashLibText, S.moveToTrash))
           send('libraries/delete', { ids }, answer => phrase('movedLibs', { libraries: librariesCounted(answer.trashed) }));
       }),
     ]); } }, icon('more'))].filter(Boolean)));

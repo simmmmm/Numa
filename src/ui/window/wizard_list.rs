@@ -20,14 +20,23 @@ struct List {
     reading: Cell<bool>,
 }
 
-pub(super) fn ask(roots: Vec<PathBuf>, known: Option<Vec<(PathBuf, usize)>>, counted: Arc<numa::io::catalog::Walk>, told: Rc<add_library::Told>, then: Then) {
+pub(super) fn ask(
+    roots: Vec<PathBuf>,
+    known: Option<Vec<(PathBuf, usize)>>,
+    counted: Arc<numa::io::catalog::Walk>,
+    told: Rc<add_library::Told>,
+    then: Then,
+) {
     let name = match roots.as_slice() {
-        [root] => root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned()),
+        [root] => {
+            root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())
+        }
         _ => "Your folders".to_string(),
     };
-    let (groups, cameras) = (gtk::Box::new(gtk::Orientation::Vertical, 12), gtk::Box::new(gtk::Orientation::Vertical, 12));
+    let (groups, cameras) =
+        (gtk::Box::new(gtk::Orientation::Vertical, 12), gtk::Box::new(gtk::Orientation::Vertical, 12));
     let not_now = gtk::Button::with_label(wizard::NOT_NOW);
-    let add = primary_button("Add Libraries");
+    let add = primary_button("Add Folders");
     let (page, line) = page_of(&groups, &cameras, &not_now, &add);
     let list = Rc::new(List {
         roots,
@@ -52,12 +61,23 @@ pub(super) fn ask(roots: Vec<PathBuf>, known: Option<Vec<(PathBuf, usize)>>, cou
         if gone.get() {
             return;
         }
-        let Ok(found) = gio::spawn_blocking(move || numa::io::catalog::cameras_of(&folders, numa::io::catalog::CAMERA_SAMPLE)).await else { return };
+        let Ok(found) =
+            gio::spawn_blocking(move || numa::io::catalog::cameras_of(&folders, numa::io::catalog::CAMERA_SAMPLE))
+                .await
+        else {
+            return;
+        };
         show_cameras(&list.cameras, &found);
     });
 }
 
-fn show(page: &gtk::Box, list: &Rc<List>, not_now: &gtk::Button, told: Rc<add_library::Told>, then: Then) -> Rc<Cell<bool>> {
+fn show(
+    page: &gtk::Box,
+    list: &Rc<List>,
+    not_now: &gtk::Button,
+    told: Rc<add_library::Told>,
+    then: Then,
+) -> Rc<Cell<bool>> {
     let confirmed: Rc<Cell<bool>> = Rc::default();
     let gone: Rc<Cell<bool>> = Rc::default();
     let then: Rc<RefCell<Option<Then>>> = Rc::new(RefCell::new(Some(then)));
@@ -83,7 +103,13 @@ fn show(page: &gtk::Box, list: &Rc<List>, not_now: &gtk::Button, told: Rc<add_li
         confirmed.set(true);
         (told.page)(None);
         let left_out = list.left_out.borrow().clone();
-        let kept: Vec<PathBuf> = list.libraries.borrow().iter().map(|(folder, _)| folder.clone()).filter(|folder| !left_out.contains(folder)).collect();
+        let kept: Vec<PathBuf> = list
+            .libraries
+            .borrow()
+            .iter()
+            .map(|(folder, _)| folder.clone())
+            .filter(|folder| !left_out.contains(folder))
+            .collect();
         if let Some(then) = then.borrow_mut().take() {
             then(Some((FolderRule::Every, kept, left_out)));
         }
@@ -95,7 +121,12 @@ async fn read(list: &Rc<List>, counted: &numa::io::catalog::Walk, gone: &Cell<bo
     let Some(root) = list.roots.first().cloned() else { return Vec::new() };
     let first = root.clone();
     let loose = gio::spawn_blocking(move || {
-        std::fs::read_dir(&first).into_iter().flatten().flatten().filter(|entry| entry.path().is_file() && raw::is_supported(&entry.path())).count()
+        std::fs::read_dir(&first)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().is_file() && raw::is_supported(&entry.path()))
+            .count()
     })
     .await
     .unwrap_or(0);
@@ -183,7 +214,10 @@ fn folded_group(list: &Rc<List>, parent: &str, run: &[&(PathBuf, usize)]) -> adw
 
 fn library_row(list: &Rc<List>, folder: &Path, count: usize) -> adw::ActionRow {
     let row = adw::ActionRow::new();
-    libraries::set_row_title(&row, &folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned()));
+    libraries::set_row_title(
+        &row,
+        &folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned()),
+    );
     let tick = gtk::CheckButton::new();
     tick.set_active(!list.left_out.borrow().iter().any(|out| out == folder));
     tick.set_valign(gtk::Align::Center);
@@ -206,7 +240,12 @@ fn changed(list: &List) {
     let libraries = list.libraries.borrow();
     let left_out = list.left_out.borrow();
     let kept: Vec<&(PathBuf, usize)> = libraries.iter().filter(|(folder, _)| !left_out.contains(folder)).collect();
-    list.line.set_text(&line_of(&list.name, libraries.iter().map(|(_, count)| count).sum(), libraries.len(), list.reading.get()));
+    list.line.set_text(&line_of(
+        &list.name,
+        libraries.iter().map(|(_, count)| count).sum(),
+        libraries.len(),
+        list.reading.get(),
+    ));
     list.add.set_label(&folder_rules::add_label(kept.len()));
     list.add.set_sensitive(!list.reading.get() && !kept.is_empty());
 }
@@ -226,15 +265,20 @@ fn line_of(name: &str, photos: usize, libraries: usize, reading: bool) -> String
 
 fn libraries_words(libraries: usize) -> String {
     match libraries {
-        1 => "1 library".to_string(),
-        n => format!("{} libraries", places::grouped(n as i64)),
+        1 => "1 folder".to_string(),
+        n => format!("{} folders", places::grouped(n as i64)),
     }
 }
 
 fn by_parent(libraries: &[(PathBuf, usize)]) -> Vec<(String, Vec<&(PathBuf, usize)>)> {
     let mut runs: std::collections::BTreeMap<String, Vec<&(PathBuf, usize)>> = Default::default();
     for library in libraries {
-        let parent = library.0.parent().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let parent = library
+            .0
+            .parent()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         runs.entry(parent).or_default().push(library);
     }
     let mut runs: Vec<_> = runs.into_iter().collect();
@@ -261,8 +305,12 @@ fn boxed() -> gtk::ListBox {
 
 fn show_cameras(place: &gtk::Box, cameras: &numa::io::catalog::Cameras) {
     let rows = boxed();
-    for (profiled, title, subtitle) in [(true, "Camera profile found", None), (false, "Colour from the file", Some("The camera's own colour, which is fine"))] {
-        let names: Vec<&str> = cameras.cameras.iter().filter(|(_, (_, has))| *has == profiled).map(|(name, _)| name.as_str()).collect();
+    for (profiled, title, subtitle) in [
+        (true, "Camera profile found", None),
+        (false, "Colour from the file", Some("The camera's own colour, which is fine")),
+    ] {
+        let names: Vec<&str> =
+            cameras.cameras.iter().filter(|(_, (_, has))| *has == profiled).map(|(name, _)| name.as_str()).collect();
         if names.is_empty() {
             continue;
         }
@@ -300,8 +348,8 @@ mod tests {
 
     #[test]
     fn the_line_says_where_how_many_and_in_how_many_libraries() {
-        assert_eq!(line_of("Trips", 43, 6, false), "Trips \u{b7} 43 photographs in 6 libraries");
-        assert_eq!(line_of("Card", 1, 1, false), "Card \u{b7} 1 photograph in 1 library");
+        assert_eq!(line_of("Trips", 43, 6, false), "Trips \u{b7} 43 photographs in 6 folders");
+        assert_eq!(line_of("Card", 1, 1, false), "Card \u{b7} 1 photograph in 1 folder");
         assert_eq!(line_of("Trips", 0, 0, true), "Trips \u{b7} reading\u{2026}");
         assert_eq!(line_of("Empty", 0, 0, false), "Empty \u{b7} no photographs found");
     }

@@ -46,7 +46,10 @@ fn cells() -> &'static HashMap<(i32, i32), Vec<u32>> {
     CELLS.get_or_init(|| {
         let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (index, place) in places().iter().enumerate() {
-            cells.entry((place.latitude.floor() as i32, place.longitude.floor() as i32)).or_default().push(index as u32);
+            cells
+                .entry((place.latitude.floor() as i32, place.longitude.floor() as i32))
+                .or_default()
+                .push(index as u32);
         }
         cells
     })
@@ -121,13 +124,15 @@ pub fn from_positions(positions: &[(f64, f64)]) -> Vec<String> {
         counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         counts
     };
-    let (towns, regions, countries) = (tally(|place| &place.name), tally(|place| &place.region), tally(|place| &place.country));
+    let (towns, regions, countries) =
+        (tally(|place| &place.name), tally(|place| &place.region), tally(|place| &place.country));
     let share = |count: usize| count as f32 / n;
     let mut names = Vec::new();
     if share(towns[0].1) >= 0.6 {
         names.push(towns[0].0.to_string());
     } else {
-        let main: Vec<&str> = towns.iter().filter(|(_, count)| share(*count) >= 0.15).take(3).map(|(name, _)| *name).collect();
+        let main: Vec<&str> =
+            towns.iter().filter(|(_, count)| share(*count) >= 0.15).take(3).map(|(name, _)| *name).collect();
         if !main.is_empty() {
             names.push(joined(&main));
         }
@@ -135,7 +140,8 @@ pub fn from_positions(positions: &[(f64, f64)]) -> Vec<String> {
     if share(regions[0].1) >= 0.8 && !regions[0].0.is_empty() {
         names.push(regions[0].0.to_string());
     }
-    let lands: Vec<&str> = countries.iter().filter(|(_, count)| share(*count) >= 0.2).take(3).map(|(name, _)| *name).collect();
+    let lands: Vec<&str> =
+        countries.iter().filter(|(_, count)| share(*count) >= 0.2).take(3).map(|(name, _)| *name).collect();
     if !lands.is_empty() {
         names.push(joined(&lands));
     }
@@ -171,7 +177,9 @@ mod tests {
             .iter()
             .step_by(171)
             .enumerate()
-            .map(|(i, place)| (place.latitude + (i % 17) as f32 * 0.05 - 0.4, place.longitude + (i % 13) as f32 * 0.07 - 0.42))
+            .map(|(i, place)| {
+                (place.latitude + (i % 17) as f32 * 0.05 - 0.4, place.longitude + (i % 13) as f32 * 0.07 - 0.42)
+            })
             .collect();
         at.extend([(78.22, 15.65), (82.5, -62.3), (89.9, 0.0), (-17.7, 178.0), (-16.5, 179.99), (0.0, -30.0)]);
         for at in at {
@@ -184,8 +192,12 @@ mod tests {
     fn a_name_typed_finds_the_towns_that_begin_with_it_before_those_that_contain_it() {
         let found = find("kyo", 50);
         assert_eq!(found[0].name, "Kyoto");
-        let (begins, contains): (Vec<&&Place>, Vec<&&Place>) = found.iter().partition(|place| crate::words::folded(&place.name).starts_with("kyo"));
-        assert!(found[..begins.len()].iter().all(|place| crate::words::folded(&place.name).starts_with("kyo")), "those that begin come first");
+        let (begins, contains): (Vec<&&Place>, Vec<&&Place>) =
+            found.iter().partition(|place| crate::words::folded(&place.name).starts_with("kyo"));
+        assert!(
+            found[..begins.len()].iter().all(|place| crate::words::folded(&place.name).starts_with("kyo")),
+            "those that begin come first"
+        );
         assert!(contains.iter().any(|place| place.name == "Tokyo"), "Tokyo only contains it");
         assert!(found[..begins.len()].windows(2).all(|pair| pair[0].people >= pair[1].people), "the most people first");
         assert_eq!(find("KYOTO", 3)[0].name, "Kyoto");

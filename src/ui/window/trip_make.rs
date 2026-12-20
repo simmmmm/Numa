@@ -7,20 +7,6 @@ const PRINT: i32 = 56;
 
 const READ_PART: usize = 200;
 
-pub(super) fn of_library(state: &App, button: &gtk::Button) {
-    button.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| {
-            if let Place::Library(library) = current_place(&state) {
-                match state.catalog.photos(library.id, &numa::io::catalog::Filter::default()) {
-                    Ok(photos) => ask(&state, photos),
-                    Err(err) => state.toast(&err),
-                }
-            }
-        }
-    ));
-}
-
 pub(super) fn ask(state: &App, photos: Vec<Photo>) {
     if photos.is_empty() {
         state.toast("Select a photo first");
@@ -61,7 +47,8 @@ pub(super) fn ask(state: &App, photos: Vec<Photo>) {
         fields.name.grab_focus();
         let fields_kept = fields.clone();
         make.connect_clicked(glib::clone!(
-            #[weak] dialog,
+            #[weak]
+            dialog,
             move |_| {
                 let mut taken = proposal.clone();
                 for (chapter, field) in taken.chapters.iter_mut().zip(&fields_kept.chapters) {
@@ -96,7 +83,11 @@ async fn proposed(state: &App, photos: &[Photo], said: &gtk::Label) -> Result<Pr
     }
     let total = unread.len();
     for (part, batch) in unread.chunks(READ_PART).enumerate() {
-        said.set_text(&format!("Reading where these were taken… {} of {}", places::grouped((part * READ_PART) as i64), places::grouped(total as i64)));
+        said.set_text(&format!(
+            "Reading where these were taken… {} of {}",
+            places::grouped((part * READ_PART) as i64),
+            places::grouped(total as i64)
+        ));
         let batch = batch.to_vec();
         let read = gio::spawn_blocking(move || numa::io::catalog::read_where(&batch)).await.unwrap_or_default();
         state.catalog.keep_where(&read)?;
@@ -143,7 +134,9 @@ fn proposal_page(state: &App, proposal: &Proposal) -> (gtk::ScrolledWindow, Fiel
     line.set_xalign(0.0);
     column.append(&line);
     if !proposal.placed {
-        let why = gtk::Label::new(Some("These photographs have no location, so each chapter is a run of days. Rename them as you like."));
+        let why = gtk::Label::new(Some(
+            "These photographs have no location, so each chapter is a run of days. Rename them as you like.",
+        ));
         why.add_css_class("dim-label");
         why.set_wrap(true);
         why.set_xalign(0.0);
@@ -208,7 +201,15 @@ fn prints(state: &App, ids: &[i64]) -> gtk::Box {
         picture.add_css_class("print");
         if let Some((path, mtime)) = state.catalog.file_of(*id) {
             let (wanted, shown) = (picture.downgrade(), picture.clone());
-            thumbnail::load_thumbnail_while(&path, mtime, GRID_THUMB_EDGE, state.catalog.edits_json(*id).ok().flatten(), None, move || wanted.upgrade().is_some(), move |texture| shown.set_paintable(Some(&texture)));
+            thumbnail::load_thumbnail_while(
+                &path,
+                mtime,
+                GRID_THUMB_EDGE,
+                state.catalog.edits_json(*id).ok().flatten(),
+                None,
+                move || wanted.upgrade().is_some(),
+                move |texture| shown.set_paintable(Some(&texture)),
+            );
         }
         row.append(&picture);
     }

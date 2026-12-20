@@ -14,15 +14,6 @@ thread_local! {
     static COUNTED: RefCell<HashMap<i64, usize>> = RefCell::new(HashMap::new());
 }
 
-pub(super) fn install_sidecar_action(state: &App, window: &adw::ApplicationWindow) {
-    let read = gio::SimpleAction::new("read-lightroom", None);
-    read.connect_activate(glib::clone!(
-        #[strong] state,
-        move |_, _| confirm(&state)
-    ));
-    window.add_action(&read);
-}
-
 pub(super) fn library_here(state: &App) -> Option<Library> {
     let library = state.libraries.current.borrow().clone()?;
     let alone = !state.libraries.filter.borrow().spans_libraries();
@@ -33,13 +24,19 @@ async fn read_library(state: &App, library: i64) -> Vec<(i64, PathBuf, Sidecar)>
     let photos = state.catalog.photos(library, &Filter::default()).unwrap_or_default();
     let ids: Vec<i64> = photos.iter().map(|photo| photo.id).collect();
     let paths = state.catalog.raw_paths(&ids);
-    gio::spawn_blocking(move || paths.into_iter().filter_map(|(id, path)| Some((id, path.clone(), numa::io::sidecar::read(&path)?))).collect())
-        .await
-        .unwrap_or_default()
+    gio::spawn_blocking(move || {
+        paths.into_iter().filter_map(|(id, path)| Some((id, path.clone(), numa::io::sidecar::read(&path)?))).collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn photos(n: usize) -> String {
-    if n == 1 { "1 photo".to_string() } else { format!("{n} photos") }
+    if n == 1 {
+        "1 photo".to_string()
+    } else {
+        format!("{n} photos")
+    }
 }
 
 pub(super) fn offer(state: &App) {
@@ -96,13 +93,18 @@ fn offer_row(state: &App, library: i64, waiting: usize) -> gtk::Box {
     let words = gtk::Box::new(gtk::Orientation::Vertical, 4);
     words.set_hexpand(true);
     words.set_valign(gtk::Align::Center);
-    let heading = gtk::Label::new(Some(&format!("{} {} Lightroom edits", photos(waiting), if waiting == 1 { "has" } else { "have" })));
+    let heading = gtk::Label::new(Some(&format!(
+        "{} {} Lightroom edits",
+        photos(waiting),
+        if waiting == 1 { "has" } else { "have" }
+    )));
     heading.add_css_class("heading");
     heading.set_xalign(0.0);
     let line = gtk::Label::new(Some(&format!("{WHAT}. Nothing set in Numa is replaced.")));
     line.add_css_class("dim-label");
     line.set_xalign(0.0);
     line.set_wrap(true);
+    line.add_css_class("body");
     words.append(&heading);
     words.append(&line);
     row.append(&words);
@@ -116,7 +118,8 @@ fn offer_row(state: &App, library: i64, waiting: usize) -> gtk::Box {
     close.set_tooltip_text(Some("Not Now"));
     close.update_property(&[gtk::accessible::Property::Label("Not Now")]);
     let answer = Rc::new(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |reading: bool| {
             state.catalog.remember(&answered_key(library), &true);
             OFFER.with(|row| row.set_reveal_child(false));
@@ -131,35 +134,6 @@ fn offer_row(state: &App, library: i64, waiting: usize) -> gtk::Box {
     row.append(&read);
     row.append(&close);
     row
-}
-
-fn confirm(state: &App) {
-    let Some(library) = library_here(state) else {
-        let current = state.libraries.current.borrow().clone();
-        match current.filter(|library| state.catalog.is_offline(library.id)) {
-            Some(library) => state.toast(&format!("{} is not connected — reading Lightroom edits waits until it is back", library.label())),
-            None => state.toast("Open a library on this computer first"),
-        }
-        return;
-    };
-    let alert = adw::AlertDialog::new(
-        Some("Read Lightroom Edits?"),
-        Some(&format!(
-            "{WHAT}, for every photo in {}. Nothing set in Numa is replaced: a photo edited here keeps its edit, and Lightroom's is kept beside it as a snapshot.",
-            library.label()
-        )),
-    );
-    alert.add_response("cancel", "Cancel");
-    alert.add_response("read", "Read");
-    alert.set_default_response(Some("read"));
-    alert.set_close_response("cancel");
-    let reader = state.clone();
-    alert.connect_response(Some("read"), move |_, _| {
-        reader.catalog.remember(&answered_key(library.id), &true);
-        OFFER.with(|row| row.set_reveal_child(false));
-        read_now(&reader, library.id);
-    });
-    alert.present(Some(&state.stack));
 }
 
 fn read_now(state: &App, library: i64) {

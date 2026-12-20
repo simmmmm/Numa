@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use image::ImageBuffer;
 use rayon::prelude::*;
 
-use numa_core::document::Document;
 use numa_core::denoise::{Denoised, MODEL, MODEL_HALF, SHARPEN_MODEL, WEIGHTS};
+use numa_core::document::Document;
 use numa_core::image::LinearImage;
 use numa_core::profile::{multiply, Matrix3};
 use numa_core::space::ColourSpace;
@@ -56,7 +56,12 @@ pub fn denoise(source: &LinearImage, progress: impl FnMut(usize, usize) -> bool)
     pass(source, &model, tile, progress)
 }
 
-fn pass(source: &LinearImage, model: &Model, tile: usize, progress: impl FnMut(usize, usize) -> bool) -> Result<Option<Denoised>, String> {
+fn pass(
+    source: &LinearImage,
+    model: &Model,
+    tile: usize,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> Result<Option<Denoised>, String> {
     let (width, height) = (source.width as usize, source.height as usize);
     let matrix = view_matrix(source);
     let data = &source.data;
@@ -65,9 +70,8 @@ fn pass(source: &LinearImage, model: &Model, tile: usize, progress: impl FnMut(u
         multiply(&matrix, [data[at], data[at + 1], data[at + 2]]).map(|value| ColourSpace::Srgb.encode(value))
     };
     let run = |input: Vec<f32>| {
-        let tensor = ndarray::Array4::from_shape_vec((1, 3, tile, tile), input)
-            .map_err(|err| err.to_string())?
-            .into_dyn();
+        let tensor =
+            ndarray::Array4::from_shape_vec((1, 3, tile, tile), input).map_err(|err| err.to_string())?.into_dyn();
         let outputs = model.run(vec![tensor.into()]).map_err(|err| err.to_string())?;
         let output = outputs.into_iter().next().ok_or("the model gave no output")?;
         Ok(output.iter().copied().collect())
@@ -143,7 +147,8 @@ fn origins(length: usize, tile: usize) -> Vec<usize> {
     if length <= tile {
         return vec![0];
     }
-    let mut starts: Vec<usize> = (0..).map(|index| index * (tile - OVERLAP)).take_while(|start| start + tile < length).collect();
+    let mut starts: Vec<usize> =
+        (0..).map(|index| index * (tile - OVERLAP)).take_while(|start| start + tile < length).collect();
     starts.push(length - tile);
     starts
 }
@@ -186,7 +191,8 @@ pub fn blend(source: &LinearImage, denoised: impl Fn(usize) -> [f32; 3] + Sync, 
 }
 
 fn linear_at(stored: &Denoised, width: u32, height: u32) -> Option<Vec<f32>> {
-    let linear: Vec<f32> = stored.as_raw().par_iter().map(|code| ColourSpace::Srgb.decode(*code as f32 / 65535.0)).collect();
+    let linear: Vec<f32> =
+        stored.as_raw().par_iter().map(|code| ColourSpace::Srgb.decode(*code as f32 / 65535.0)).collect();
     if (stored.width(), stored.height()) == (width, height) {
         return Some(linear);
     }
@@ -209,11 +215,18 @@ fn remembered(photo: &Path, stored: &Denoised, width: u32, height: u32) -> Optio
 
     let which = fingerprint(stored);
     let memo = MEMO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-    if let Some((_, _, _, _, answer)) = memo.iter().find(|(at, of, w, h, _)| *at == key && *of == which && (*w, *h) == (width, height)) {
+    if let Some((_, _, _, _, answer)) =
+        memo.iter().find(|(at, of, w, h, _)| *at == key && *of == which && (*w, *h) == (width, height))
+    {
         return Some(answer.clone());
     }
     let Some(answer) = linear_at(stored, width, height) else {
-        log::warn!("{}: the denoised frame is {}x{}, not the photograph's shape", photo.display(), stored.width(), stored.height());
+        log::warn!(
+            "{}: the denoised frame is {}x{}, not the photograph's shape",
+            photo.display(),
+            stored.width(),
+            stored.height()
+        );
         return None;
     };
     let answer = Arc::new(answer);
@@ -253,8 +266,8 @@ fn mixed(document: &Document, source: &LinearImage, stored: Option<&Denoised>, p
 
 #[cfg(test)]
 mod tests {
-    use image::Rgb;
     use super::*;
+    use image::Rgb;
     use numa_core::color::CameraProfile;
 
     fn gradient(width: usize, height: usize) -> impl Fn(usize, usize) -> [f32; 3] {
@@ -299,7 +312,10 @@ mod tests {
         let frame = LinearImage::new(width as u32, height as u32, data);
         let sharp = sharpen(&frame, |_, _| true).unwrap().unwrap();
         let apart = |value: &dyn Fn(usize, usize) -> f32| -> f32 {
-            (0..height).flat_map(|y| (1..width).map(move |x| (x, y))).map(|(x, y)| (value(x, y) - texture[y * width + x]).powi(2)).sum()
+            (0..height)
+                .flat_map(|y| (1..width).map(move |x| (x, y)))
+                .map(|(x, y)| (value(x, y) - texture[y * width + x]).powi(2))
+                .sum()
         };
         let before = apart(&|x, y| smeared[y * width + x]);
         let after = apart(&|x, y| sharp.get_pixel(x as u32, y as u32).0[0] as f32 / 65535.0);
@@ -322,10 +338,17 @@ mod tests {
         for (width, height) in [(700, 529), (100, 40), (256, 257)] {
             let pixel = gradient(width, height);
             let mut calls = 0;
-            let out = tiled(width, height, TILE, &pixel, |tile| {
-                calls += 1;
-                Ok(tile)
-            }, |_, _| true)
+            let out = tiled(
+                width,
+                height,
+                TILE,
+                &pixel,
+                |tile| {
+                    calls += 1;
+                    Ok(tile)
+                },
+                |_, _| true,
+            )
             .unwrap()
             .unwrap();
             assert_eq!(calls, origins(width, TILE).len() * origins(height, TILE).len());
@@ -344,13 +367,21 @@ mod tests {
     fn a_seam_is_feathered_not_cut() {
 
         let mut next = 0.0;
-        let out = tiled(480, 1, TILE, |_, _| [0.0; 3], |tile| {
-            next += 1.0;
-            Ok(vec![next; tile.len()])
-        }, |_, _| true)
+        let out = tiled(
+            480,
+            1,
+            TILE,
+            |_, _| [0.0; 3],
+            |tile| {
+                next += 1.0;
+                Ok(vec![next; tile.len()])
+            },
+            |_, _| true,
+        )
         .unwrap()
         .unwrap();
-        let steps: Vec<f32> = out.chunks(3).map(|p| p[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        let steps: Vec<f32> =
+            out.chunks(3).map(|p| p[0]).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).collect();
         assert!(steps.iter().all(|step| *step < 0.1), "largest step {}", steps.iter().cloned().fold(0.0, f32::max));
     }
 
@@ -399,7 +430,9 @@ mod tests {
 
     #[test]
     fn a_kept_answer_reaches_the_colour_stage() {
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let dir = std::env::temp_dir().join(format!("numa-ai-denoise-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let photo = dir.join("frame.RAF");
@@ -415,7 +448,10 @@ mod tests {
 
         let near = |image: &LinearImage, want: f32| image.data.iter().all(|v| (v - want).abs() < 1e-3);
         assert!(near(&for_render(&document, &source, Some(&kept)).unwrap(), 0.2), "the full-size frame");
-        assert!(near(&for_render(&document, &source.downscaled(20).unwrap(), Some(&kept)).unwrap(), 0.2), "and the proxy");
+        assert!(
+            near(&for_render(&document, &source.downscaled(20).unwrap(), Some(&kept)).unwrap(), 0.2),
+            "and the proxy"
+        );
         document.ai_denoise = 50.0;
         assert!(near(&for_render(&document, &source, Some(&kept)).unwrap(), 0.25), "half of it");
 
@@ -428,7 +464,9 @@ mod tests {
     fn whole_frame() {
         let Ok(path) = std::env::var("WHOLE") else { return };
         let photo = Path::new(&path);
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let full = numa_io::raw::decode_linear_best(photo).unwrap();
 
         let started = std::time::Instant::now();
@@ -491,14 +529,16 @@ mod tests {
                     data.extend_from_slice(&full.data[at..at + crop * 3]);
                 }
                 let mut image = LinearImage::new(crop as u32, crop as u32, data);
-                image.profile = full.profile.clone();
+                image.profile = full.profile;
                 image
             }
 
             Err(_) => LinearImage::new(
                 crop as u32,
                 crop as u32,
-                (0..crop * crop * 3).map(|i| 0.18 + ((i * 2_654_435_761) % 1000) as f32 / 1000.0 * 0.02 - 0.01).collect(),
+                (0..crop * crop * 3)
+                    .map(|i| 0.18 + ((i * 2_654_435_761) % 1000) as f32 / 1000.0 * 0.02 - 0.01)
+                    .collect(),
             ),
         };
 
@@ -527,7 +567,9 @@ mod tests {
             (values.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / values.len() as f32).sqrt()
         };
         let matrix = view_matrix(&source);
-        let before = spread(&mut source.data.chunks(3).map(|p| ColourSpace::Srgb.encode(multiply(&matrix, [p[0], p[1], p[2]])[1])));
+        let before = spread(
+            &mut source.data.chunks(3).map(|p| ColourSpace::Srgb.encode(multiply(&matrix, [p[0], p[1], p[2]])[1])),
+        );
         let after = spread(&mut denoised.as_raw().chunks(3).map(|p| p[1] as f32 / 65535.0));
         println!("green spread in sRGB codes: {before:.4} before, {after:.4} after");
 
@@ -535,13 +577,20 @@ mod tests {
         let written = std::time::Instant::now();
         numa_io::denoised::encode(&denoised, &mut png).unwrap();
         println!("encoded in {:?}", written.elapsed());
-        println!("kept as a 16-bit PNG: {} bytes, {:.1} bits a pixel", png.len(), png.len() as f32 * 8.0 / (crop * crop) as f32);
+        println!(
+            "kept as a 16-bit PNG: {} bytes, {:.1} bits a pixel",
+            png.len(),
+            png.len() as f32 * 8.0 / (crop * crop) as f32
+        );
         if let Ok(out) = std::env::var("OUT") {
             std::fs::write(&out, &png).unwrap();
             let before = image::RgbImage::from_fn(crop as u32, crop as u32, |x, y| {
                 let at = (y as usize * crop + x as usize) * 3;
                 let d = &source.data;
-                image::Rgb(multiply(&matrix, [d[at], d[at + 1], d[at + 2]]).map(|v| (ColourSpace::Srgb.encode(v) * 255.0).round() as u8))
+                image::Rgb(
+                    multiply(&matrix, [d[at], d[at + 1], d[at + 2]])
+                        .map(|v| (ColourSpace::Srgb.encode(v) * 255.0).round() as u8),
+                )
             });
             before.save(format!("{out}.before.png")).unwrap();
         }

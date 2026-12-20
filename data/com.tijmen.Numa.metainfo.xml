@@ -8,7 +8,7 @@
   </developer>
   <description>
     <p>
-      A raw developer and library for Linux. It reads raw files in twenty-nine
+      A raw developer and photo manager for Linux. It reads raw files in twenty-nine
       formats from 850 cameras, as well as JPEG, PNG and HEIF,
       renders them through the camera's own colour profile, and keeps every
       edit as a list of operations rather than as pixels — so nothing is ever
@@ -27,7 +27,7 @@
       <li>Looks with a Strength slider, and LUTs (.cube, .3dl)</li>
       <li>Culling that measures sharpness, groups bursts and suggests the best
           frame; pick and reject from the keyboard</li>
-      <li>A library with ratings and flags, and export in batches</li>
+      <li>Folders with ratings and flags, and export in batches</li>
     </ul>
     <p>
       Everything runs on your own computer, the models behind the masks
@@ -51,6 +51,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <releases>
+    <release version="0.56.0" date="2026-12-12">
+      <description>
+        <p>Export for print: a paper size and its resolution, sharpened for the print.</p>
+        <p>Adjust Date and Time… corrects a photo's time when the camera's clock was wrong; the file keeps its own.</p>
+        <p>A trip reads as a page with a large cover, its days and your words, and you can publish it with a password.</p>
+        <p>Each folder's card shows four of its best photos, its dates and its count.</p>
+        <p>A Numa Home library opens in the same grid and loupe as a folder on your device, and share links open again.</p>
+        <p>AVIF export is about four times faster.</p>
+      </description>
+    </release>
     <release version="0.55.0" date="2026-12-11">
       <description>
         <p>The first start asks where your photographs are and shows the libraries a folder will make before anything is added.</p>

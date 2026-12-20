@@ -1,3 +1,4 @@
+@define-color window_bg_color @numa_ground_window;
 @define-color headerbar_bg_color @window_bg_color;
 @define-color sidebar_bg_color @window_bg_color;
 @define-color sidebar_backdrop_color @window_bg_color;
@@ -7,15 +8,24 @@
 @define-color headerbar_shade_color @numa_rule;
 @define-color sidebar_border_color @numa_rule;
 @define-color secondary_sidebar_border_color @numa_rule;
-@define-color raised_bg_color mix(@window_bg_color, @window_fg_color, 0.055);
-@define-color card_bg_color alpha(@window_fg_color, 0.055);
+@define-color raised_bg_color @numa_ground_raised;
+@define-color card_bg_color @numa_ground_raised;
 
 button.raised-control:not(:hover):not(:active):not(:checked),
 .raised-control > button:not(:hover):not(:active):not(:checked),
 .raised-control > menubutton > button:not(:hover):not(:active):not(:checked),
-windowcontrols > button:not(:hover):not(:active) > image,
-.navigation-sidebar > row:selected:not(:hover) {
+windowcontrols > button:not(:hover):not(:active) > image {
     background-color: @raised_bg_color;
+}
+
+.navigation-sidebar > row:selected,
+.glass-side .navigation-sidebar > row:selected:not(:hover) {
+    background-color: alpha(@window_fg_color, 0.12);
+    color: @window_fg_color;
+}
+
+.navigation-sidebar > row:not(:hover):not(:focus-within) .side-fold {
+    opacity: 0;
 }
 
 .numa-content {
@@ -62,7 +72,7 @@ splitbutton.numa-primary > menubutton > button {
 .photo-pill {
     border-radius: 999px;
     padding: 4px 12px;
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
     font-feature-settings: "tnum";
 }
@@ -94,9 +104,8 @@ splitbutton.numa-primary > menubutton > button {
 }
 
 .section-header {
-    font-size: 10px;
+    font-size: 7.5pt;
     font-weight: 600;
-    letter-spacing: 1.1px;
     color: @numa_label;
     opacity: 1;
 }
@@ -111,12 +120,12 @@ splitbutton.numa-primary > menubutton > button {
 }
 
 .slider-name {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_name;
 }
 
 .slider-value {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_label;
     opacity: 1;
 
@@ -216,13 +225,12 @@ scale.numa-slider slider {
 .panel-card .chip-row > button,
 .panel-card .chip-row > menubutton > button,
 .panel-card .found-chips > flowboxchild > button,
-.panel-card button.panel-action,
 .panel-card button.numa-primary {
     border-radius: 8px;
 }
 
 .panel-card dropdown > button label {
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 400;
     color: @numa_name;
 }
@@ -324,13 +332,13 @@ scale.numa-slider slider {
 
 .panel-card .list-title,
 .panel-card list.boxed-list > row .title {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_name;
 }
 
 .panel-card .list-subtitle,
 .panel-card list.boxed-list > row .subtitle {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_name;
     opacity: 1;
 }
@@ -370,11 +378,6 @@ scale.numa-slider slider {
     padding-right: 4px;
 }
 
-.panel-card button.panel-action {
-    padding-left: 8px;
-    padding-right: 8px;
-}
-
 .panel-card button.row-accessory {
     min-height: 24px;
     padding: 0 8px;
@@ -392,7 +395,7 @@ scale.numa-slider slider {
 }
 
 .note {
-    font-size: 12px;
+    font-size: 9pt;
     margin-top: 4px;
     margin-bottom: 4px;
 }
@@ -430,7 +433,7 @@ scale.numa-slider slider {
 .panel-card .chip-row > button,
 .panel-card .chip-row > menubutton > button,
 .panel-card .found-chips > flowboxchild > button,
-.panel-card button.panel-action,
+.panel-card .mask-tiles > button.mask-tile,
 .panel-card dropdown > button,
 .panel-card entry,
 .panel-card spinbutton,
@@ -447,7 +450,8 @@ scale.numa-slider slider {
 
 .panel-card .chip-row > button:hover:not(:checked),
 .panel-card .chip-row > menubutton > button:hover,
-.panel-card .found-chips > flowboxchild > button:hover {
+.panel-card .found-chips > flowboxchild > button:hover,
+.panel-card .mask-tiles > button.mask-tile:hover {
     background: @window_bg_color;
 }
 
@@ -473,7 +477,7 @@ scale.numa-slider slider {
     background: none;
     box-shadow: none;
     color: @numa_name;
-    font-size: 13px;
+    font-size: 9.75pt;
     border-radius: 999px;
 }
 
@@ -551,7 +555,7 @@ entry.curve-value {
     padding: 0 4px;
     background: none;
     box-shadow: none;
-    font-size: 12px;
+    font-size: 9pt;
     font-feature-settings: "tnum";
     color: @numa_name;
 }
@@ -586,8 +590,29 @@ entry.curve-value:focus-within {
 }
 
 .photo-rows > overlay.grid-card:selected {
-    outline: 3px solid @numa_accent;
+    outline: 2px solid @numa_accent;
     outline-offset: 1px;
+}
+
+.grid-card .select-check {
+    margin: 8px;
+    padding: 4px;
+    border-radius: 999px;
+    color: transparent;
+    opacity: 0;
+}
+
+.photo-rows.choosing .grid-card .select-check {
+    opacity: 1;
+    background: alpha(black, 0.35);
+    box-shadow: inset 0 0 0 2px white;
+}
+
+.photo-rows .grid-card:selected .select-check {
+    opacity: 1;
+    background: @numa_accent;
+    color: @numa_on_accent;
+    box-shadow: none;
 }
 
 .photo-rows > overlay.grid-card.moment-stack {
@@ -605,7 +630,7 @@ entry.curve-value:focus-within {
     border-radius: 7px;
     background: rgba(0, 0, 0, 0.62);
     color: white;
-    font-size: 11px;
+    font-size: 8.25pt;
     font-weight: 700;
     font-feature-settings: "tnum";
 }
@@ -699,7 +724,7 @@ entry.curve-value:focus-within {
     padding-left: 12px;
     padding-right: 12px;
     min-height: 26px;
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 500;
     font-style: italic;
     background: none;
@@ -729,14 +754,14 @@ entry.curve-value:focus-within {
     padding: 22px 12px 8px;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.7));
     color: white;
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
     opacity: 0;
     transition: opacity 120ms ease;
 }
 
 .card-stars {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_photo_star;
 }
 
@@ -755,7 +780,7 @@ entry.curve-value:focus-within {
 }
 
 .reference-caption {
-    font-size: 12px;
+    font-size: 9pt;
     opacity: 0.6;
 }
 
@@ -765,7 +790,7 @@ entry.curve-value:focus-within {
 }
 
 .loupe-caption {
-    font-size: 13px;
+    font-size: 9.75pt;
     opacity: 0.6;
 }
 
@@ -836,25 +861,26 @@ overlay-split-view > widget.sidebar-pane {
     border: none;
 }
 
-.floating-side {
-    margin: 8px;
-    border-radius: 12px;
-    background-color: @raised_bg_color;
-    box-shadow: 0 2px 12px alpha(black, 0.35);
+numa-glass {
+    background-color: @window_bg_color;
 }
 
-.floating-side headerbar {
+@define-color glass_rim alpha(white, 0.32);
+@define-color glass_shade alpha(black, 0.22);
+
+.glass-side {
+    background-color: alpha(@window_bg_color, 0.65);
+    box-shadow: inset -1px 0 @numa_rule;
+}
+
+.glass-side headerbar {
     background: none;
     box-shadow: none;
     min-height: 48px;
 }
 
-.floating-side .navigation-sidebar {
+.glass-side .navigation-sidebar {
     background: none;
-}
-
-.floating-side .navigation-sidebar > row:selected:not(:hover) {
-    background-color: @window_bg_color;
 }
 
 headerbar .linked button.numa-primary:not(:first-child),
@@ -865,7 +891,7 @@ headerbar .linked menubutton.before-more > button {
 }
 
 .profile-note {
-    font-size: 12px;
+    font-size: 9pt;
     opacity: 0.45;
 }
 
@@ -889,7 +915,7 @@ headerbar .linked menubutton.before-more > button {
 listview.filmstrip-frames {
     background: none;
     color: inherit;
-    padding: 6px 5px;
+    padding: 6px 5px 2px;
 }
 
 listview.filmstrip-frames > row {
@@ -905,6 +931,28 @@ listview.filmstrip-frames > row {
     min-height: 0;
     min-width: 0;
     border: 2px solid transparent;
+}
+
+.strip-current {
+    min-width: 16px;
+    min-height: 2px;
+    background: @numa_accent;
+    opacity: 0;
+}
+
+.filmstrip-frame.current .strip-current {
+    opacity: 1;
+}
+
+.mask-tiles > button.mask-tile {
+    min-height: 56px;
+    padding: 8px 0;
+    border-radius: 8px;
+}
+
+.mask-tiles > button.mask-tile label {
+    font-size: 9pt;
+    font-weight: 400;
 }
 
 .filmstrip-frame .card-badge,
@@ -948,12 +996,13 @@ listview.filmstrip-frames > row {
 
 .chip-row > button,
 .chip-row > menubutton > button,
+.chip-row > dropdown > button,
 .found-chips > flowboxchild > button {
     border-radius: 999px;
     padding-left: 8px;
     padding-right: 8px;
     min-height: 28px;
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 600;
     background: @raised_bg_color;
     box-shadow: none;
@@ -966,6 +1015,7 @@ listview.filmstrip-frames > row {
 
 .chip-row > button:not(.image-button),
 .chip-row > menubutton > button:not(.image-button),
+.chip-row > dropdown > button,
 .found-chips > flowboxchild > button:not(.image-button) {
     padding-left: 12px;
     padding-right: 12px;
@@ -980,6 +1030,7 @@ listview.filmstrip-frames > row {
 
 .chip-row > button:hover:not(:checked),
 .chip-row > menubutton > button:hover,
+.chip-row > dropdown > button:hover,
 .found-chips > flowboxchild > button:hover {
     background: alpha(currentColor, 0.12);
 }
@@ -1034,8 +1085,6 @@ button.numa-primary:disabled {
 
 .breadcrumbs button,
 .breadcrumbs > label {
-    padding-left: 6px;
-    padding-right: 6px;
     font-weight: 600;
 }
 
@@ -1048,7 +1097,7 @@ button.numa-primary:disabled {
 }
 
 .mask-part {
-    font-size: 13px;
+    font-size: 9.75pt;
     min-height: 34px;
 }
 
@@ -1243,14 +1292,6 @@ button.numa-primary:disabled {
     box-shadow: 0 8px 20px alpha(black, 0.6);
 }
 
-.home-invite {
-    padding: 16px 12px 16px 16px;
-}
-
-.home-invite .print {
-    background: mix(@card_bg_color, @window_fg_color, 0.22);
-}
-
 .home-badge {
     background: @numa_accent;
     color: @numa_on_accent;
@@ -1277,7 +1318,7 @@ button.numa-primary:disabled {
     background: @numa_label;
 }
 
-.side-route { color: @numa_label; margin: 0 -3px; }
+.side-route { color: @numa_label; }
 .library-tint.tint-0 { background: @numa_library_tint_0; }
 .library-tint.tint-1 { background: @numa_library_tint_1; }
 .library-tint.tint-2 { background: @numa_library_tint_2; }
@@ -1353,7 +1394,7 @@ button.numa-primary:disabled {
     border-radius: 999px;
     background: @numa_ground_hud;
     color: @numa_photo_ink;
-    font-size: 10px;
+    font-size: 7.5pt;
     font-weight: 700;
 }
 
@@ -1383,7 +1424,7 @@ button.numa-primary:disabled {
 
 .today-fade {
     min-height: 88px;
-    background: linear-gradient(to bottom, @window_bg_color, alpha(@window_bg_color, 0.9) 40%, alpha(@window_bg_color, 0.6) 65%, alpha(@window_bg_color, 0));
+    background: linear-gradient(to bottom, alpha(@window_bg_color, 0.6), alpha(@window_bg_color, 0));
 }
 
 toolbarview.see-through .top-bar {
@@ -1404,13 +1445,13 @@ toolbarview.see-through windowtitle .subtitle {
 }
 
 .hero-title {
-    font-size: 48px;
+    font-size: 36pt;
     font-weight: 700;
     letter-spacing: -0.8px;
 }
 
 .hero-words label.hero-when {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: alpha(@window_fg_color, 0.8);
     font-feature-settings: "tnum";
 }
@@ -1467,13 +1508,18 @@ toolbarview.see-through windowtitle .subtitle {
     color: @numa_on_accent;
 }
 
+.loupe-tick.kept {
+    background: @numa_accent;
+    color: @numa_on_accent;
+}
+
 .tidy-best {
     margin: 8px;
     padding: 0 8px;
     border-radius: 999px;
     background: @numa_accent;
     color: @numa_on_accent;
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }
 
@@ -1498,7 +1544,7 @@ button.rail-tab {
 }
 
 .rail-label {
-    font-size: 10px;
+    font-size: 7.5pt;
 }
 
 .rail-tab label {
@@ -1529,7 +1575,7 @@ button.rail-tab {
     padding: 0 2px 0 10px;
     border-radius: 8px;
     background: @raised_bg_color;
-    font-size: 13px;
+    font-size: 9.75pt;
 }
 
 .mask-scope > button {
@@ -1566,17 +1612,8 @@ button.rail-tab {
     font-weight: 700;
 }
 
-.panel-action {
-    min-height: 32px;
-    padding: 0 16px;
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
-    box-shadow: none;
-}
-
 .pass-word {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_name;
     font-feature-settings: "tnum";
 }
@@ -1586,22 +1623,22 @@ button.rail-tab {
 }
 
 .info-page row .title {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_name;
 }
 
 .info-page row .subtitle,
 .info-page row .suffixes label {
-    font-size: 12px;
+    font-size: 9pt;
     font-feature-settings: "tnum";
 }
 
 .info-page preferencesgroup label:not(.heading):not(.title):not(.subtitle) {
-    font-size: 12px;
+    font-size: 9pt;
 }
 
 .info-page preferencesgroup button.text-field-prompt label {
-    font-size: 15px;
+    font-size: 11.25pt;
 }
 
 .info-page list.boxed-list > row > box.header {
@@ -1609,16 +1646,14 @@ button.rail-tab {
 }
 
 .info-page preferencesgroup label.heading {
-    font-size: 10px;
+    font-size: 7.5pt;
     font-weight: 600;
-    letter-spacing: 1.1px;
     color: @numa_label;
 }
 
 .empty-line {
-    font-size: 10px;
+    font-size: 7.5pt;
     font-weight: 600;
-    letter-spacing: 1.1px;
     color: @numa_label;
     margin-top: 4px;
     margin-bottom: 4px;
@@ -1652,7 +1687,7 @@ list.boxed-list .empty-line {
 }
 
 .look-name {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_name;
 }
 
@@ -1693,10 +1728,6 @@ button.before-toggle:checked {
     color: @numa_on_accent;
 }
 
-.filmstrip-frame.current {
-    border-color: @numa_accent;
-}
-
 .photo-mark {
     color: white;
 }
@@ -1721,7 +1752,7 @@ button.before-toggle:checked {
 .label-action {
     min-height: 24px;
     padding: 0 8px;
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
 }
 
@@ -1765,7 +1796,7 @@ listview.filmstrip-frames > row { margin: 0; }
 }
 
 .mask-inline {
-    font-size: 12px;
+    font-size: 9pt;
     color: alpha(@window_fg_color, 0.72);
 }
 
@@ -1790,14 +1821,13 @@ listview.filmstrip-frames > row { margin: 0; }
 }
 
 .value-hud .hud-name {
-    font-size: 12px;
+    font-size: 9pt;
     font-weight: 600;
-    letter-spacing: 1.1px;
     color: rgba(255, 255, 255, 0.6);
 }
 
 .value-hud .hud-value {
-    font-size: 26px;
+    font-size: 19.5pt;
     font-weight: 300;
     font-feature-settings: "tnum";
     color: white;
@@ -1814,7 +1844,7 @@ listview.filmstrip-frames > row { margin: 0; }
 .card-strip .strip-badge {
     margin: 0;
     padding: 0 4px;
-    font-size: 10px;
+    font-size: 7.5pt;
 }
 
 .import-safe {
@@ -1865,29 +1895,29 @@ listview.filmstrip-frames > row { margin: 0; }
 }
 
 .made-what {
-    font-size: 13px;
+    font-size: 9.75pt;
     font-weight: 600;
     color: @numa_photo_ink;
 }
 
 .made-tab {
-    font-size: 13px;
+    font-size: 9.75pt;
     color: @numa_photo_name;
 }
 
 .made-why {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_photo_name;
 }
 
 .made-caption {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_photo_name;
     font-feature-settings: "tnum";
 }
 
 .month-count {
-    font-size: 12px;
+    font-size: 9pt;
     color: @numa_label;
     font-feature-settings: "tnum";
 }
@@ -1903,6 +1933,17 @@ listview.filmstrip-frames > row { margin: 0; }
     min-height: 16px;
     min-width: 20px;
     padding: 0;
+}
+
+button.head-sync,
+menubutton.head-sync > button {
+    font-weight: normal;
+}
+
+button.head-sync:not(:hover):not(:active),
+menubutton.head-sync > button:not(:hover):not(:active):not(:checked) {
+    background: none;
+    box-shadow: none;
 }
 
 .place-head entry {
@@ -1942,35 +1983,47 @@ entry.album-add { min-height: 32px; }
 .album-say { padding: 48px 24px 8px; background: linear-gradient(to bottom, alpha(@window_bg_color, 0), alpha(@window_bg_color, 0.16) 8px, alpha(@window_bg_color, 0.5) 16px, alpha(@window_bg_color, 0.84) 24px, @window_bg_color 32px); }
 .album-scrim { background: linear-gradient(to bottom, alpha(@window_bg_color, 0.4), alpha(@window_bg_color, 0) 24%, alpha(@window_bg_color, 0) 36%, alpha(@window_bg_color, 0.8) 72%, @window_bg_color); }
 .album-say label.section-header, .album-say label.album-of { color: @numa_name; }
-label.album-name { font-size: 32px; font-weight: 700; }
-label.album-figure { font-size: 20px; font-weight: 700; }
-label.album-of { font-size: 13px; font-weight: 400; }
+label.album-name { font-size: 24pt; font-weight: 700; }
+label.album-figure { font-size: 15pt; font-weight: 700; }
+label.album-of { font-size: 9.75pt; font-weight: 400; }
 
 .album-part { min-height: 4px; border-radius: 2px; background: alpha(@window_fg_color, 0.28); }
 .album-part.been { background: @window_fg_color; }
 
 .album-rail { min-width: 2px; background: @window_fg_color; }
 .album-rail.ahead { min-width: 0; background: none; border-left: 2px dotted @numa_label; }
-.album-mark { min-width: 24px; min-height: 24px; border-radius: 12px; background: @window_fg_color; color: @window_bg_color; font-size: 12px; font-weight: 700; }
+.album-mark { min-width: 24px; min-height: 24px; border-radius: 12px; background: @window_fg_color; color: @window_bg_color; font-size: 9pt; font-weight: 700; }
 .album-mark.ahead { background: @window_bg_color; color: @numa_label; box-shadow: inset 0 0 0 2px @numa_label; }
 .album-mark.here { box-shadow: 0 0 0 4px alpha(@window_fg_color, 0.28); }
 
-label.album-chapter-name { font-size: 20px; font-weight: 700; }
+label.album-chapter-name { font-size: 15pt; font-weight: 700; }
 label.album-chapter-name.bare { color: @numa_name; }
 label.album-chapter-name.ahead { color: @numa_label; }
 
-label.album-caption { font-size: 13px; line-height: 18px; color: @numa_name; }
+label.album-caption { font-size: 9.75pt; line-height: 18px; color: @numa_name; }
 
 button.album-more { border-radius: 6px; background: @raised_bg_color; box-shadow: none; }
 button.album-more label.caption { color: @numa_name; }
 
 separator.album-day-rule { margin: 16px 0; background: @numa_rule; }
-label.album-day-name { font-size: 15px; font-weight: 600; }
-label.album-day-count { font-size: 12px; color: @numa_label; }
+label.album-day-name { font-size: 11.25pt; font-weight: 600; }
+label.album-day-count { font-size: 9pt; color: @numa_label; }
 button.album-add-day { color: @numa_name; font-weight: 400; }
 
-button.album-range { color: @numa_label; font-weight: 400; font-size: 13px; padding: 0 4px; min-height: 24px; margin-left: -4px; }
-button.album-day-date { font-size: 15px; font-weight: 600; padding: 0 4px; min-height: 24px; margin-left: -4px; }
+button.album-range { color: @numa_label; font-weight: 400; font-size: 9.75pt; padding: 0 4px; min-height: 24px; margin-left: -4px; }
+button.album-day-date { font-size: 11.25pt; font-weight: 600; padding: 0 4px; min-height: 24px; margin-left: -4px; }
+
+button.add-days-button { padding: 0; border-radius: 8px; background: none; box-shadow: none; }
+.add-days-tile { border-radius: 8px; border: 1.5px dashed alpha(@window_fg_color, 0.25); color: @numa_label; }
+button.add-days-button.added .add-days-tile { border: 2.5px solid @numa_accent; background: @raised_bg_color; }
+button.add-days-button:hover .add-days-tile { border-color: alpha(@window_fg_color, 0.5); }
+button.add-days-button.added:hover .add-days-tile { border-color: @numa_accent; }
+button.add-days-button:focus-visible .add-days-tile { outline: 2px solid @numa_accent; outline-offset: 2px; }
+label.add-days-line { margin: 8px 32px 8px 12px; font-size: 9.75pt; color: @numa_name; }
+image.add-days-check { margin: 4px; min-width: 26px; min-height: 26px; border-radius: 999px; background: @numa_accent; color: @window_bg_color; -gtk-icon-size: 14px; }
+label.add-days-date { font-size: 9.75pt; font-weight: 600; color: @numa_label; }
+button.add-days-button.added label.add-days-date { color: @window_fg_color; }
+button.add-days-place-button { border-radius: 8px; padding: 8px 16px; }
 
 .text-field { border-radius: 8px; }
 
@@ -1982,23 +2035,28 @@ button.text-field-prompt { margin: 0 -10px; }
 .text-field.writing { padding: 14px 16px 8px; border-radius: 12px; background: @raised_bg_color; box-shadow: inset 0 0 0 1px @numa_rule; }
 .text-field.writing:focus-within { box-shadow: inset 0 0 0 1px alpha(@numa_accent, 0.5); }
 .text-field.writing textview { min-height: 88px; }
-button.text-field-prompt { padding: 6px 10px; border-radius: 8px; min-height: 0; font-size: 15px; font-weight: 400; color: @numa_label; }
+button.text-field-prompt { padding: 6px 10px; border-radius: 8px; min-height: 0; font-size: 11.25pt; font-weight: 400; color: @numa_label; }
 button.text-field-prompt:hover { color: @numa_ink; background: alpha(@window_fg_color, 0.06); }
 .text-field-pencil { color: @numa_label; opacity: 0; }
 .text-field.written:hover .text-field-pencil { opacity: 1; }
-.text-field textview, .text-field textview > text { background: none; font-size: 15px; color: @numa_ink; }
-.text-field-hint { font-size: 15px; color: @numa_label; }
+.text-field textview, .text-field textview > text { background: none; font-size: 11.25pt; color: @numa_ink; }
+button.album-stop.lit { background: alpha(@window_fg_color, 0.08); }
+
+.trip-today-words textview, .trip-today-words textview > text { font-family: "Source Serif 4", serif; }
+.text-field-hint { font-size: 11.25pt; color: @numa_label; }
 .text-field-foot { margin-top: 12px; }
 .text-field-foot separator { background: @numa_rule; }
 .text-field-bar { margin-top: 8px; }
-.text-field-kept { margin: 0 12px; font-size: 12px; color: @numa_label; }
+.text-field-kept { margin: 0 12px; font-size: 9pt; color: @numa_label; }
+
+.text-field-full { margin-top: 8px; font-size: 9pt; color: @numa_label; }
 button.text-field-done { min-height: 28px; padding: 0 8px; border-radius: 8px; font-weight: 600; color: @numa_ink; }
 .text-field-bar button:not(.text-field-done) { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @numa_name; background: none; box-shadow: none; }
 .text-field-bar button.in { color: @numa_ink; background: @numa_ground_chip; }
 
-.album-empty image.icon { -gtk-icon-size: 48px; color: @numa_label; }
-.album-empty .title { font-size: 20px; font-weight: 700; }
-.album-empty .description { color: @numa_label; }
+.album-empty image.icon, .numa-empty image.icon { -gtk-icon-size: 48px; color: @numa_label; }
+.album-empty .title, .numa-empty .title { font-size: 15pt; font-weight: 700; }
+.album-empty .description, .numa-empty .description { color: @numa_label; }
 
 list.album-plain { background: none; }
 list.album-plain > row:not(:last-child) { border-bottom: 1px solid @numa_rule; }
@@ -2006,12 +2064,14 @@ list.album-begin > row { min-height: 52px; }
 list.album-begin row .title { font-weight: 600; }
 list.album-begin row image { color: @numa_name; }
 
-list.album-towns row .title { font-size: 13px; font-weight: 600; }
+list.album-towns row .title { font-size: 9.75pt; font-weight: 600; }
 .album-town-dot { min-width: 8px; min-height: 8px; border-radius: 5px; border: 1.5px solid @numa_ink; }
 
 button.album-stop { padding: 8px; border-radius: 8px; font-weight: 400; }
 button.album-stop.here { background: @raised_bg_color; }
 button.album-stop.here label.caption { color: @numa_name; }
+
+button.album-stop-day { padding: 4px 8px 4px 38px; min-height: 28px; border-radius: 8px; font-weight: 400; }
 .album-stops > separator { background: @numa_rule; }
 
 listview.album-strip { background: none; }
@@ -2047,6 +2107,12 @@ button.album-strip-chevron:hover { background: @numa_ground_bar; }
 .bar-rating button.label-green { color: @numa_colour_label_green; }
 .bar-rating button.label-blue { color: @numa_colour_label_blue; }
 
+.marks-face image.label-red { color: @numa_colour_label_red; }
+.marks-face image.label-yellow { color: @numa_colour_label_yellow; }
+.marks-face image.label-green { color: @numa_colour_label_green; }
+.marks-face image.label-blue { color: @numa_colour_label_blue; }
+.marks-face .rejected { color: @numa_reject; }
+
 .moment-place {
     min-width: 160px;
 }
@@ -2056,14 +2122,106 @@ button.album-strip-chevron:hover { background: @numa_ground_bar; }
 }
 
 .album-drop { outline: 2px solid @numa_accent; outline-offset: 4px; border-radius: 8px; }
-button.add-photos-print { padding: 0; border-radius: 8px; }
-button.add-photos-print:checked { outline: 2px solid @numa_accent; outline-offset: -2px; background: none; }
-button.add-photos-print .add-photos-tick { opacity: 0; margin: 6px; padding: 2px; border-radius: 999px; background: @numa_accent; color: @numa_on_accent; }
-button.add-photos-print:checked .add-photos-tick { opacity: 1; }
 
 .album-drop:drop(active) { box-shadow: none; color: inherit; }
 
 scrolledwindow.loupe-zoom > undershoot {
     box-shadow: none;
     background: none;
+}
+
+label.body {
+    line-height: 1.54;
+}
+
+.folder-card {
+    padding: 12px;
+}
+
+.folder-mosaic {
+    border-radius: 8px;
+}
+
+.folder-mosaic-empty {
+    background-color: alpha(currentColor, 0.08);
+}
+
+flowbox.folder-shelf > flowboxchild {
+    padding: 0;
+}
+
+.folder-offline {
+    opacity: 0.5;
+}
+
+button.card-pick {
+    padding: 0;
+    border-radius: 8px;
+    background: none;
+    min-width: 0;
+    min-height: 0;
+}
+button.card-pick > picture {
+    border-radius: 8px;
+    opacity: 0.55;
+}
+button.card-pick:checked {
+    outline: 2px solid @numa_accent;
+    outline-offset: 2px;
+}
+button.card-pick:checked > picture {
+    opacity: 1;
+}
+
+.live-pane {
+    background: @numa_ground_photo;
+}
+
+.live-pane .live-shutter {
+    min-width: 56px;
+    min-height: 56px;
+}
+
+.live-shot {
+    padding: 12px;
+}
+
+.live-shot button:not(.rated):not(.rejected) {
+    color: @numa_photo_ink;
+}
+
+.live-shot button.flat:hover {
+    background: none;
+}
+
+.live-shot .bar-rating button.rated {
+    color: @numa_photo_star;
+}
+
+.live-shot .bar-rating button.flag-pick.rated {
+    color: @numa_photo_pick;
+}
+
+.live-shot .bar-rating.rejected button.rated,
+.live-shot .bar-rating button.rejected {
+    color: @numa_photo_reject;
+}
+
+.trip-today-open { padding: 0; border-radius: 14px; }
+.trip-today-cover { border-radius: 14px; background: @numa_map_sea; }
+.trip-today-scrim {
+    padding: 16px;
+    color: white;
+    background: linear-gradient(to bottom, transparent, alpha(black, 0.62));
+}
+.trip-today-route { color: white; }
+.trip-today-who {
+    margin: 4px;
+    min-width: 18px;
+    min-height: 18px;
+    border-radius: 50%;
+    font-size: 7.5pt;
+    font-weight: 600;
+    color: white;
+    background: alpha(black, 0.55);
 }

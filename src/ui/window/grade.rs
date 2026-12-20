@@ -24,13 +24,13 @@ impl State {
     pub(super) fn new() -> Self {
         Self {
             grading_sliders: vec![
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 360.0, 1.0),
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0),
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0),
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 360.0, 1.0),
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0),
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0),
             ],
             grading_shape: vec![
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0),
-            gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0),
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0),
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0),
             ],
 
             grading_range: Rc::new(Cell::new(3)),
@@ -56,8 +56,10 @@ pub(super) fn build_grading(state: &App) -> gtk::Box {
         }
         tab.set_active(index == state.grade.grading_range.get());
         tab.connect_toggled(glib::clone!(
-            #[strong] state,
-            #[weak] wheel,
+            #[strong]
+            state,
+            #[weak]
+            wheel,
             move |tab| {
                 if !tab.is_active() {
                     return;
@@ -67,9 +69,9 @@ pub(super) fn build_grading(state: &App) -> gtk::Box {
                 write_grading(&state);
 
                 wheel.queue_draw();
-        refresh_retouch(&state);
-        refresh_face(&state);
-        refresh_found(&state);
+                refresh_retouch(&state);
+                refresh_face(&state);
+                refresh_found(&state);
             }
         ));
         ranges.append(&tab);
@@ -88,8 +90,10 @@ pub(super) fn build_grading(state: &App) -> gtk::Box {
             scale.add_css_class("hue-slider");
         }
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
-            #[weak] wheel,
+            #[strong]
+            state,
+            #[weak]
+            wheel,
             move |_| {
                 if !state.applying.get() {
                     read_grading(&state);
@@ -104,15 +108,13 @@ pub(super) fn build_grading(state: &App) -> gtk::Box {
     }
 
     column.append(&section_header("Blending"));
-    let shaping = [
-        ("Blending", Readout::Positive(0)),
-        ("Balance", Readout::Signed(0)),
-    ];
+    let shaping = [("Blending", Readout::Positive(0)), ("Balance", Readout::Signed(0))];
     set_neutral(&state.grade.grading_shape[0], Grading::default().blending as f64);
     for (index, (name, readout)) in shaping.into_iter().enumerate() {
         let scale = &state.grade.grading_shape[index];
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if !state.applying.get() {
                     read_grading(&state);
@@ -135,7 +137,8 @@ fn build_grading_wheel(state: &App) -> gtk::DrawingArea {
     wheel.set_content_height(side);
     wheel.set_halign(gtk::Align::Center);
     wheel.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| {
             let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
 
@@ -179,16 +182,20 @@ fn build_grading_wheel(state: &App) -> gtk::DrawingArea {
     let start = Rc::new(Cell::new((0.0, 0.0)));
     let drag = gtk::GestureDrag::new();
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] start,
+        #[strong]
+        state,
+        #[strong]
+        start,
         move |_, _, _| {
             let (hue, saturation) = wheel_value(&state);
             start.set(wheel_offset(hue, saturation));
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] start,
+        #[strong]
+        state,
+        #[strong]
+        start,
         move |_, dx, dy| {
             let (x, y) = (start.get().0 + dx, start.get().1 + dy);
             let distance = x.hypot(y).min(WHEEL_RADIUS);
@@ -203,8 +210,10 @@ fn build_grading_wheel(state: &App) -> gtk::DrawingArea {
 
     let click = gtk::GestureClick::new();
     click.connect_pressed(glib::clone!(
-        #[strong] state,
-        #[strong] start,
+        #[strong]
+        state,
+        #[strong]
+        start,
         move |_, presses, _, _| {
             if presses == 2 {
 

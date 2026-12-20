@@ -28,19 +28,97 @@ macro_rules! clip {
 }
 
 static TILES: [Tile; 13] = [
-    Tile { title: "Sky and greenery", line: "Finds the sky, trees and grass so you can edit them alone.", models: &["EfficientViT-Seg B2"], ticked: true, clip: clip!("sky") },
-    Tile { title: "Click to select", line: "Click on something in the photograph to select it.", models: &["SlimSAM"], ticked: true, clip: clip!("select") },
-    Tile { title: "The subject", line: "Picks out the subject and its edges.", models: &["BiRefNet"], ticked: false, clip: clip!("subject") },
-    Tile { title: "Hair and fur", line: "Cleaner edges around hair and fur.", models: &["ViTMatte-S"], ticked: false, clip: clip!("hair") },
-    Tile { title: "Faces and people", line: "Finds faces and groups the same person together.", models: &["YuNet", "SFace"], ticked: true, clip: clip!("faces") },
-    Tile { title: "Closed eyes", line: "Flags photographs where eyes are closed, when culling.", models: &["Open-closed eye"], ticked: true, clip: clip!("eyes") },
-    Tile { title: "Animals", line: "Names the animal when the subject is one.", models: &["PP-ResNet50"], ticked: false, clip: clip!("animals") },
-    Tile { title: "Remove a spot", line: "Fills a spot from what is around it.", models: &["LaMa"], ticked: false, clip: clip!("spot") },
-    Tile { title: "Remove people", line: "Finds passers-by so you can remove them.", models: &["YOLOX-s"], ticked: false, clip: clip!("people") },
-    Tile { title: "Sharpen", line: "Reduces blur from camera shake.", models: &["Restormer"], ticked: false, clip: clip!("sharpen") },
-    Tile { title: "Enlarge", line: "Exports at twice the size.", models: &["RealPLKSR"], ticked: false, clip: clip!("enlarge") },
-    Tile { title: "Reduce noise", line: "Cleans up grain in high-ISO photographs.", models: &["SCUNet"], ticked: false, clip: clip!("noise") },
-    Tile { title: "Search by words", line: "Find photographs by describing them.", models: &[numa::io::words::MODEL], ticked: false, clip: clip!("search") },
+    Tile {
+        title: "Sky and greenery",
+        line: "Finds the sky, trees and grass so you can edit them alone.",
+        models: &["EfficientViT-Seg B2"],
+        ticked: true,
+        clip: clip!("sky"),
+    },
+    Tile {
+        title: "Click to select",
+        line: "Click on something in the photograph to select it.",
+        models: &["SlimSAM"],
+        ticked: true,
+        clip: clip!("select"),
+    },
+    Tile {
+        title: "The subject",
+        line: "Picks out the subject and its edges.",
+        models: &["BiRefNet"],
+        ticked: false,
+        clip: clip!("subject"),
+    },
+    Tile {
+        title: "Hair and fur",
+        line: "Cleaner edges around hair and fur.",
+        models: &["ViTMatte-S"],
+        ticked: false,
+        clip: clip!("hair"),
+    },
+    Tile {
+        title: "Faces and people",
+        line: "Finds faces and groups the same person together.",
+        models: &["YuNet", "SFace"],
+        ticked: true,
+        clip: clip!("faces"),
+    },
+    Tile {
+        title: "Closed eyes",
+        line: "Flags photographs where eyes are closed, when culling.",
+        models: &["Open-closed eye"],
+        ticked: true,
+        clip: clip!("eyes"),
+    },
+    Tile {
+        title: "Animals",
+        line: "Names the animal when the subject is one.",
+        models: &["PP-ResNet50"],
+        ticked: false,
+        clip: clip!("animals"),
+    },
+    Tile {
+        title: "Remove a spot",
+        line: "Fills a spot from what is around it.",
+        models: &["LaMa"],
+        ticked: false,
+        clip: clip!("spot"),
+    },
+    Tile {
+        title: "Remove people",
+        line: "Finds passers-by so you can remove them.",
+        models: &["YOLOX-s"],
+        ticked: false,
+        clip: clip!("people"),
+    },
+    Tile {
+        title: "Sharpen",
+        line: "Reduces blur from camera shake.",
+        models: &["Restormer"],
+        ticked: false,
+        clip: clip!("sharpen"),
+    },
+    Tile {
+        title: "Enlarge",
+        line: "Exports at twice the size.",
+        models: &["RealPLKSR"],
+        ticked: false,
+        clip: clip!("enlarge"),
+    },
+    Tile {
+        title: "Reduce noise",
+        line: "Cleans up grain in high-ISO photographs.",
+        models: &["SCUNet"],
+        ticked: false,
+        clip: clip!("noise"),
+    },
+    Tile {
+        title: "Search by words",
+        line: "Find photographs by describing them.",
+        models: &[numa::io::words::MODEL],
+        ticked: false,
+        clip: clip!("search"),
+    },
 ];
 
 fn opens(asked: Option<bool>, libraries: usize) -> bool {
@@ -89,8 +167,10 @@ pub(super) fn open_if_first_start(state: &App, window: &adw::ApplicationWindow) 
     }
 
     glib::idle_add_local_once(glib::clone!(
-        #[strong] state,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        window,
         move || present(&state, &window)
     ));
     true
@@ -107,6 +187,7 @@ pub(super) fn step_page(title: &str, intro: &str, body: &impl IsA<gtk::Widget>) 
     column.append(&heading);
     let line = gtk::Label::new(Some(intro));
     line.set_wrap(true);
+    line.add_css_class("body");
     line.set_xalign(0.5);
     line.set_justify(gtk::Justification::Center);
     column.append(&line);
@@ -123,13 +204,21 @@ fn centred_step(title: &str, intro: &str, card: &gtk::Box) -> gtk::Box {
     page.set_valign(gtk::Align::Center);
 
     let shown = glib::clone!(
-        #[weak] card,
-        #[weak] body,
-        move || body.set_visible(std::iter::successors(card.first_child(), |child| child.next_sibling()).any(|child| child.get_visible()))
+        #[weak]
+        card,
+        #[weak]
+        body,
+        move || body.set_visible(
+            std::iter::successors(card.first_child(), |child| child.next_sibling()).any(|child| child.get_visible())
+        )
     );
     let mut child = card.first_child();
     while let Some(each) = child {
-        each.connect_visible_notify(glib::clone!(#[strong] shown, move |_| shown()));
+        each.connect_visible_notify(glib::clone!(
+            #[strong]
+            shown,
+            move |_| shown()
+        ));
         child = each.next_sibling();
     }
     shown();
@@ -180,23 +269,28 @@ fn present(state: &App, window: &adw::ApplicationWindow) {
     let pages = gtk::Stack::new();
     pages.set_transition_type(gtk::StackTransitionType::SlideLeftRight);
     pages.connect_visible_child_name_notify(glib::clone!(
-        #[weak] place,
+        #[weak]
+        place,
         move |pages| titled(&place, pages.visible_child_name().as_deref())
     ));
     view.set_content(Some(&pages));
     dialog.set_child(Some(&view));
 
     let go: Go = Rc::new(glib::clone!(
-        #[weak] pages,
-        #[weak] back,
+        #[weak]
+        pages,
+        #[weak]
+        back,
         move |step: usize| {
             pages.set_visible_child_name(&step.to_string());
             back.set_visible(step > 0);
         }
     ));
     back.connect_clicked(glib::clone!(
-        #[weak] pages,
-        #[strong] go,
+        #[weak]
+        pages,
+        #[strong]
+        go,
         move |_| {
             let at: usize = pages.visible_child_name().and_then(|name| name.parse().ok()).unwrap_or(0);
             go(at.saturating_sub(1));
@@ -204,9 +298,12 @@ fn present(state: &App, window: &adw::ApplicationWindow) {
     ));
 
     let page: Rc<dyn Fn(Option<&gtk::Widget>)> = Rc::new(glib::clone!(
-        #[weak] pages,
-        #[weak] back,
-        #[strong] go,
+        #[weak]
+        pages,
+        #[weak]
+        back,
+        #[strong]
+        go,
         move |widget: Option<&gtk::Widget>| match widget {
             Some(widget) => {
                 pages.add_named(widget, Some("rules"));
@@ -224,7 +321,8 @@ fn present(state: &App, window: &adw::ApplicationWindow) {
 
     state.stack.set_opacity(0.0);
     dialog.connect_closed(glib::clone!(
-        #[weak(rename_to = stack)] state.stack,
+        #[weak(rename_to = stack)]
+        state.stack,
         move |_| stack.set_opacity(1.0)
     ));
     go(0);
@@ -250,7 +348,12 @@ fn walk_line(walk: Walk) -> String {
     }
 }
 
-fn photographs_step(state: &App, window: &adw::ApplicationWindow, go: &Go, page: Rc<dyn Fn(Option<&gtk::Widget>)>) -> gtk::Box {
+fn photographs_step(
+    state: &App,
+    window: &adw::ApplicationWindow,
+    go: &Go,
+    page: Rc<dyn Fn(Option<&gtk::Widget>)>,
+) -> gtk::Box {
     let continue_1 = gtk::Button::with_label(NOT_NOW);
     let add = primary_button("Add Folder…");
     let card = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -275,49 +378,78 @@ fn photographs_step(state: &App, window: &adw::ApplicationWindow, go: &Go, page:
 
     let told = Rc::new(add_library::Told {
         chosen: Box::new(glib::clone!(
-            #[weak] continue_1,
-            #[weak] add,
-            #[weak] title,
-            #[weak] line,
-            #[weak] waiting,
-            #[weak] behind,
-            #[weak] line_row,
-            #[weak] hello,
+            #[weak]
+            continue_1,
+            #[weak]
+            add,
+            #[weak]
+            title,
+            #[weak]
+            line,
+            #[weak]
+            waiting,
+            #[weak]
+            behind,
+            #[weak]
+            line_row,
+            #[weak]
+            hello,
             move |path, read| {
                 hello.set_visible(false);
                 line_row.set_visible(true);
                 title.set_visible(true);
                 to_continue(&continue_1, &add);
                 add.set_sensitive(false);
-                title.set_text(&path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned()));
+                title.set_text(
+                    &path
+                        .file_name()
+                        .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned()),
+                );
                 waiting.set_visible(true);
                 behind.set_opacity(1.0);
                 line.set_text(&walk_line(Walk::Reading(0)));
 
-                glib::timeout_add_local(std::time::Duration::from_millis(200), glib::clone!(
-                    #[weak] line,
-                    #[weak] waiting,
-                    #[upgrade_or] glib::ControlFlow::Break,
-                    move || {
-                        if !waiting.is_visible() {
-                            return glib::ControlFlow::Break;
+                glib::timeout_add_local(
+                    std::time::Duration::from_millis(200),
+                    glib::clone!(
+                        #[weak]
+                        line,
+                        #[weak]
+                        waiting,
+                        #[upgrade_or]
+                        glib::ControlFlow::Break,
+                        move || {
+                            if !waiting.is_visible() {
+                                return glib::ControlFlow::Break;
+                            }
+                            line.set_text(&walk_line(Walk::Reading(
+                                read.read.load(std::sync::atomic::Ordering::Relaxed),
+                            )));
+                            glib::ControlFlow::Continue
                         }
-                        line.set_text(&walk_line(Walk::Reading(read.read.load(std::sync::atomic::Ordering::Relaxed))));
-                        glib::ControlFlow::Continue
-                    }
-                ));
+                    ),
+                );
             }
         )),
         done: Box::new(glib::clone!(
-            #[strong] state,
-            #[weak] continue_1,
-            #[weak] add,
-            #[weak] title,
-            #[weak] line,
-            #[weak] waiting,
-            #[weak] behind,
-            #[weak] line_row,
-            #[weak] hello,
+            #[strong]
+            state,
+            #[weak]
+            continue_1,
+            #[weak]
+            add,
+            #[weak]
+            title,
+            #[weak]
+            line,
+            #[weak]
+            waiting,
+            #[weak]
+            behind,
+            #[weak]
+            line_row,
+            #[weak]
+            hello,
             move |added| {
                 waiting.set_visible(false);
                 behind.set_opacity(0.0);
@@ -333,21 +465,31 @@ fn photographs_step(state: &App, window: &adw::ApplicationWindow, go: &Go, page:
                     return;
                 };
 
-                let count: usize = added.iter().map(|(library, count)| state.catalog.photo_count(*library).map_or(*count, |held| held as usize)).sum();
+                let count: usize = added
+                    .iter()
+                    .map(|(library, count)| state.catalog.photo_count(*library).map_or(*count, |held| held as usize))
+                    .sum();
                 line.set_text(&walk_line(Walk::Found(count)));
             }
         )),
         page,
     });
     add.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] window,
-        #[strong] told,
+        #[strong]
+        state,
+        #[weak]
+        window,
+        #[strong]
+        told,
         move |_| add_library::add_library_then(&state, &window, Some(told.clone()))
     ));
 
     card.append(&from_apps::rows(state, window, told.clone()));
-    let one = centred_step(PHOTOGRAPHS, "To get started, point Numa to your photos, or to where Lightroom or darktable keeps them.", &card);
+    let one = centred_step(
+        PHOTOGRAPHS,
+        "To get started, point Numa to your photos, or to where Lightroom or darktable keeps them.",
+        &card,
+    );
     one.prepend(&hello);
     let foot = button_row(&[&continue_1], &add);
     if state.catalog.libraries().is_ok_and(|libraries| !libraries.is_empty()) {
@@ -358,7 +500,11 @@ fn photographs_step(state: &App, window: &adw::ApplicationWindow, go: &Go, page:
     one.append(&foot);
     behind.set_margin_bottom(16);
     one.append(&behind);
-    continue_1.connect_clicked(glib::clone!(#[strong] go, move |_| go(1)));
+    continue_1.connect_clicked(glib::clone!(
+        #[strong]
+        go,
+        move |_| go(1)
+    ));
     one
 }
 
@@ -375,7 +521,9 @@ fn welcome() -> gtk::Box {
     let mut child = fan.first_child();
     for print in prints {
         let Some(frame) = child else { break };
-        if let Some(picture) = frame.downcast_ref::<gtk::Frame>().and_then(|frame| frame.child()).and_downcast::<gtk::Image>() {
+        if let Some(picture) =
+            frame.downcast_ref::<gtk::Frame>().and_then(|frame| frame.child()).and_downcast::<gtk::Image>()
+        {
             picture.set_paintable(print.map(|image| render_loop::texture_from(&image)).as_ref());
         }
         child = frame.next_sibling();
@@ -393,7 +541,12 @@ const WELCOME_PRINT: f32 = 96.0;
 fn square(bytes: &[u8], edge: u32) -> Option<image::RgbImage> {
     let whole = image::load_from_memory(bytes).ok()?;
     let side = whole.width().min(whole.height());
-    Some(whole.crop_imm((whole.width() - side) / 2, (whole.height() - side) / 2, side, side).resize_exact(edge, edge, image::imageops::FilterType::Triangle).to_rgb8())
+    Some(
+        whole
+            .crop_imm((whole.width() - side) / 2, (whole.height() - side) / 2, side, side)
+            .resize_exact(edge, edge, image::imageops::FilterType::Triangle)
+            .to_rgb8(),
+    )
 }
 
 fn marked(edge: u32) -> Option<image::RgbImage> {
@@ -460,9 +613,12 @@ fn extras_step(state: &App, dialog: &adw::Dialog) -> adw::ToolbarView {
     summary.set_hexpand(true);
     let download = primary_button("Download");
     let refresh = Rc::new(glib::clone!(
-        #[strong] ticks,
-        #[weak] summary,
-        #[weak] download,
+        #[strong]
+        ticks,
+        #[weak]
+        summary,
+        #[weak]
+        download,
         move || {
             let ticks = ticks.borrow();
             let files = files_for(&*ticks);
@@ -491,7 +647,11 @@ fn extras_step(state: &App, dialog: &adw::Dialog) -> adw::ToolbarView {
     buttons.append(&download);
     bar.append(&buttons);
 
-    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MaxWidth, 560.0, adw::LengthUnit::Px));
+    let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        560.0,
+        adw::LengthUnit::Px,
+    ));
     narrow.add_setter(&bar, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     narrow.add_setter(&buttons, "halign", Some(&gtk::Align::End.to_value()));
     dialog.add_breakpoint(narrow);
@@ -511,11 +671,20 @@ fn extras_step(state: &App, dialog: &adw::Dialog) -> adw::ToolbarView {
     page.add_bottom_bar(&foot);
     page.set_bottom_bar_style(adw::ToolbarStyle::Raised);
     refresh();
-    later_2.connect_clicked(glib::clone!(#[weak] dialog, move |_| { dialog.close(); }));
+    later_2.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        move |_| {
+            dialog.close();
+        }
+    ));
     download.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[strong] ticks,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[strong]
+        ticks,
         move |_| {
             download_additional(&state, files_for(&*ticks.borrow()));
             dialog.close();
@@ -554,8 +723,10 @@ fn tile_row(
     row.add_suffix(check);
     row.set_activatable_widget(Some(check));
     check.connect_toggled(glib::clone!(
-        #[strong] ticks,
-        #[strong] refresh,
+        #[strong]
+        ticks,
+        #[strong]
+        refresh,
         move |check| {
             ticks.borrow_mut()[index] = check.is_active();
             refresh();
@@ -584,9 +755,12 @@ fn preview(clip: &'static Clip, row: &adw::ActionRow) -> gtk::Frame {
     let media: Rc<RefCell<Option<gtk::MediaFile>>> = Rc::default();
     let hover = gtk::EventControllerMotion::new();
     hover.connect_enter(glib::clone!(
-        #[weak] picture,
-        #[strong] media,
-        #[strong] still,
+        #[weak]
+        picture,
+        #[strong]
+        media,
+        #[strong]
+        still,
         move |_, _, _| {
             if !can_play() {
                 return;
@@ -601,9 +775,12 @@ fn preview(clip: &'static Clip, row: &adw::ActionRow) -> gtk::Frame {
         }
     ));
     hover.connect_leave(glib::clone!(
-        #[weak] picture,
-        #[strong] media,
-        #[strong] still,
+        #[weak]
+        picture,
+        #[strong]
+        media,
+        #[strong]
+        still,
         move |_| {
             if let Some(media) = media.borrow().as_ref() {
                 media.pause();
@@ -620,12 +797,13 @@ fn can_play() -> bool {
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CAN.get_or_init(|| {
         let listed = |name: &str| std::env::var_os(name).map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>());
-        let mut folders = listed("GST_PLUGIN_SYSTEM_PATH_1_0").or_else(|| listed("GST_PLUGIN_SYSTEM_PATH")).unwrap_or_else(|| {
-            ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/app/lib"]
-                .iter()
-                .map(|lib| Path::new(lib).join("gstreamer-1.0"))
-                .collect()
-        });
+        let mut folders =
+            listed("GST_PLUGIN_SYSTEM_PATH_1_0").or_else(|| listed("GST_PLUGIN_SYSTEM_PATH")).unwrap_or_else(|| {
+                ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/app/lib"]
+                    .iter()
+                    .map(|lib| Path::new(lib).join("gstreamer-1.0"))
+                    .collect()
+            });
         folders.extend(listed("GST_PLUGIN_PATH_1_0").or_else(|| listed("GST_PLUGIN_PATH")).unwrap_or_default());
         plugins_for_loops(&folders)
     })
@@ -642,7 +820,8 @@ fn warm_loops() {
         }
         let init = libc::dlsym(library, c"gst_init_check".as_ptr());
         if !init.is_null() {
-            let init: extern "C" fn(*mut i32, *mut *mut *mut i8, *mut *mut std::ffi::c_void) -> i32 = std::mem::transmute(init);
+            let init: extern "C" fn(*mut i32, *mut *mut *mut i8, *mut *mut std::ffi::c_void) -> i32 =
+                std::mem::transmute(init);
             init(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
         }
     });
@@ -666,7 +845,8 @@ fn open_clip(clip: &Clip, picture: &gtk::Picture, still: Option<gtk::gdk::Textur
     media.set_loop(true);
     media.set_muted(true);
     media.connect_prepared_notify(glib::clone!(
-        #[weak] picture,
+        #[weak]
+        picture,
         move |media| {
             if media.is_prepared() && media.error().is_none() && media.is_playing() {
                 picture.set_paintable(Some(media));
@@ -674,7 +854,8 @@ fn open_clip(clip: &Clip, picture: &gtk::Picture, still: Option<gtk::gdk::Textur
         }
     ));
     media.connect_error_notify(glib::clone!(
-        #[weak] picture,
+        #[weak]
+        picture,
         move |media| {
             if let Some(err) = media.error() {
                 log::info!("a first-start loop will not play, its first frame stays: {err}");
@@ -695,7 +876,8 @@ fn everything_row(everything: &gtk::CheckButton, boxes: &[gtk::CheckButton], all
     row.set_activatable_widget(Some(everything));
     everything.update_property(&[gtk::accessible::Property::Label("Download Everything")]);
     everything.connect_toggled(glib::clone!(
-        #[strong] boxes,
+        #[strong]
+        boxes,
         move |everything| {
             for check in boxes.iter().filter(|check| check.is_sensitive()) {
                 check.set_active(everything.is_active());
@@ -717,7 +899,8 @@ fn boxed_list(rows: &[adw::ActionRow]) -> gtk::ListBox {
 
 fn ask_once(state: &App, dialog: &adw::Dialog) {
     dialog.connect_closed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             state.catalog.remember(WIZARD, &true);
             state.catalog.remember(OFFERED_MODELS, &true);

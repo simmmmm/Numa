@@ -66,20 +66,23 @@ pub(super) fn opened_types() -> Vec<String> {
     include_str!("../../../data/com.tijmen.Numa.desktop")
         .lines()
         .find_map(|line| line.strip_prefix("MimeType="))
-        .map(|types| types.split(';').filter(|t| !t.is_empty() && !t.starts_with("x-scheme-handler/")).map(str::to_string).collect())
+        .map(|types| {
+            types
+                .split(';')
+                .filter(|t| !t.is_empty() && !t.starts_with("x-scheme-handler/"))
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 pub(super) fn desktop_entry() -> Option<gio::AppInfo> {
-    gio::AppInfo::all().into_iter().find(|info| {
-        info.id().is_some_and(|id| id == "com.tijmen.Numa.desktop")
-    })
+    gio::AppInfo::all().into_iter().find(|info| info.id().is_some_and(|id| id == "com.tijmen.Numa.desktop"))
 }
 
 pub(super) fn opens_photographs() -> bool {
     let Some(ours) = desktop_entry() else { return false };
-    gio::AppInfo::default_for_type("image/x-adobe-dng", false)
-        .is_some_and(|other| other.id() == ours.id())
+    gio::AppInfo::default_for_type("image/x-adobe-dng", false).is_some_and(|other| other.id() == ours.id())
 }
 
 pub(super) fn set_opens_photographs(on: bool) -> Result<(), String> {
@@ -124,9 +127,8 @@ pub(super) fn integrate_appimage(state: &App) {
     };
     if menu_entry_target().is_some() {
 
-        let current = menu_entry_files().and_then(|(entry, icon)| {
-            Some((std::fs::read_to_string(entry).ok()?, menu_entry_for(&path, &icon)))
-        });
+        let current = menu_entry_files()
+            .and_then(|(entry, icon)| Some((std::fs::read_to_string(entry).ok()?, menu_entry_for(&path, &icon))));
         if current.is_none_or(|(have, want)| have != want) {
             if let Err(err) = write_menu_entry(&path) {
                 log::warn!("could not update the menu entry: {err}");
@@ -143,7 +145,8 @@ pub(super) fn integrate_appimage(state: &App) {
     toast.set_button_label(Some("Add"));
     toast.set_timeout(0);
     toast.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| match write_menu_entry(&path) {
             Ok(()) => state.toast("Numa is in the applications menu"),
             Err(err) => state.toast(&format!("Could not add the menu entry: {err}")),

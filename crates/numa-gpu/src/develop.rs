@@ -106,7 +106,8 @@ fn budget() -> u64 {
         .unwrap_or_else(|| numa_core::power::available_memory().map_or(BUDGET, |room| BUDGET.min(room / 3)))
 }
 
-const WAIT: wgpu::PollType = wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(10)) };
+const WAIT: wgpu::PollType =
+    wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(10)) };
 
 pub fn develop(job: &Job, frugal: bool, exposure: impl FnOnce(&[f32]) -> f32) -> Result<Developed, String> {
     let gpu = ready(frugal).ok_or("no card ready")?;
@@ -183,7 +184,8 @@ fn plan(gpu: &Gpu, job: &Job, budget: u64) -> Result<Plan, String> {
     let m = &job.mosaic;
     let [ax, ay, aw, ah] = m.active;
     let [cx, cy, cw, ch] = m.crop;
-    if aw < 32 || ah < 32 || ax + aw > m.width || ay + ah > m.height || cx + cw > aw || cy + ch > ah || cw < 3 || ch < 3 {
+    if aw < 32 || ah < 32 || ax + aw > m.width || ay + ah > m.height || cx + cw > aw || cy + ch > ah || cw < 3 || ch < 3
+    {
         return Err("a frame the card does not handle".into());
     }
     if m.pixels.len() < m.width * m.height || job.lens.is_some_and(|lens| lens.radii.len() > 64) {
@@ -243,7 +245,11 @@ fn plan(gpu: &Gpu, job: &Job, budget: u64) -> Result<Plan, String> {
                     .into_iter()
                     .map(|entry| Dispatch { entry, record, groups: (aw.div_ceil(16) as u32, rows.div_ceil(16) as u32) })
                     .collect();
-                band.push(Dispatch { entry: "mk_final", record, groups: (cw.div_ceil(16) as u32, (y1 - y0).div_ceil(16) as u32) });
+                band.push(Dispatch {
+                    entry: "mk_final",
+                    record,
+                    groups: (cw.div_ceil(16) as u32, (y1 - y0).div_ceil(16) as u32),
+                });
                 band
             })
             .collect(),
@@ -283,12 +289,12 @@ fn plan(gpu: &Gpu, job: &Job, budget: u64) -> Result<Plan, String> {
         baseline: job.baseline,
         fc_black: job.false_colour.unwrap_or(0.0),
         factor: 1.0,
-        flags: (job.lens.is_some() && job.vignetting) as u32 * VIGNETTING
-            | bends as u32 * GEOMETRY
-            | (bends != job.false_colour.is_some()) as u32 * FINISHED_BENT
-            | transpose as u32 * TRANSPOSE
-            | flip_x as u32 * FLIP_X
-            | flip_y as u32 * FLIP_Y,
+        flags: ((job.lens.is_some() && job.vignetting) as u32 * VIGNETTING)
+            | (bends as u32 * GEOMETRY)
+            | ((bends != job.false_colour.is_some()) as u32 * FINISHED_BENT)
+            | (transpose as u32 * TRANSPOSE)
+            | (flip_x as u32 * FLIP_X)
+            | (flip_y as u32 * FLIP_Y),
         centre_x,
         centre_y,
         half_diag: (centre_x * centre_x + centre_y * centre_y).sqrt().max(1.0),
@@ -323,7 +329,13 @@ fn plan(gpu: &Gpu, job: &Job, budget: u64) -> Result<Plan, String> {
     Ok(Plan { table, params, records, develop, output, chunks, n_samples, out, full, proxy: proxy.is_some(), frame })
 }
 
-fn output(records: &mut Vec<[u32; 4]>, gpu: &Gpu, entry: &'static str, out: (u32, u32), per: usize) -> (Vec<Vec<Dispatch>>, Vec<Chunk>, u64) {
+fn output(
+    records: &mut Vec<[u32; 4]>,
+    gpu: &Gpu,
+    entry: &'static str,
+    out: (u32, u32),
+    per: usize,
+) -> (Vec<Vec<Dispatch>>, Vec<Chunk>, u64) {
     let (width, height) = (out.0 as usize, out.1 as usize);
     let rows = (STAGING.min(gpu.max_binding) / (12 * width as u64)).max(1) as usize;
     let per = per.min(rows);
@@ -334,7 +346,11 @@ fn output(records: &mut Vec<[u32; 4]>, gpu: &Gpu, entry: &'static str, out: (u32
         for y0 in (c0..c1).step_by(per) {
             let y1 = (y0 + per).min(c1);
             records.push([y0, y1, c0, 0].map(|v| v as u32));
-            output.push(vec![Dispatch { entry, record: records.len() - 1, groups: (width.div_ceil(16) as u32, (y1 - y0).div_ceil(16) as u32) }]);
+            output.push(vec![Dispatch {
+                entry,
+                record: records.len() - 1,
+                groups: (width.div_ceil(16) as u32, (y1 - y0).div_ceil(16) as u32),
+            }]);
         }
         chunks.push((c0..c1, first..output.len()));
     }
@@ -343,7 +359,13 @@ fn output(records: &mut Vec<[u32; 4]>, gpu: &Gpu, entry: &'static str, out: (u32
 
 type Chunk = (std::ops::Range<usize>, std::ops::Range<usize>);
 
-fn tiled(records: &mut Vec<[u32; 4]>, entry: &'static str, rows: usize, per: usize, width: usize) -> Vec<Vec<Dispatch>> {
+fn tiled(
+    records: &mut Vec<[u32; 4]>,
+    entry: &'static str,
+    rows: usize,
+    per: usize,
+    width: usize,
+) -> Vec<Vec<Dispatch>> {
     (0..rows)
         .step_by(per)
         .map(|y0| {
@@ -401,7 +423,11 @@ fn run(gpu: &Gpu, job: &Job, exposure: impl FnOnce(&[f32]) -> f32) -> Result<Dev
     plan.params.factor = exposure(&samples);
     laps.lap(gpu, "samples");
 
-    queue.write_buffer(&buffers.params, std::mem::offset_of!(Params, factor) as u64, bytemuck::bytes_of(&plan.params.factor));
+    queue.write_buffer(
+        &buffers.params,
+        std::mem::offset_of!(Params, factor) as u64,
+        bytemuck::bytes_of(&plan.params.factor),
+    );
     let row = 3 * plan.out.0 as usize;
     for (rows, submissions) in &plan.chunks {
         submit(gpu, pipelines, &groups, &plan.output[submissions.clone()]);
@@ -457,26 +483,37 @@ fn submit(gpu: &Gpu, pipelines: &crate::Pipelines, groups: &[wgpu::BindGroup; 3]
                 None => spent.push((dispatch.entry, ms)),
             }
         }
-        log::info!("gpu profile: {}", spent.iter().map(|(entry, ms)| format!("{entry} {ms:.1}")).collect::<Vec<_>>().join(", "));
+        log::info!(
+            "gpu profile: {}",
+            spent.iter().map(|(entry, ms)| format!("{entry} {ms:.1}")).collect::<Vec<_>>().join(", ")
+        );
         return;
     }
     submit_each(gpu, pipelines, groups, submissions);
 }
 
 fn submit_each(gpu: &Gpu, pipelines: &crate::Pipelines, groups: &[wgpu::BindGroup; 3], submissions: &[Vec<Dispatch>]) {
-    let pipeline = |name: &str| &pipelines.iter().find(|(entry, _)| *entry == name).expect("every entry point has a pipeline").1;
+    let pipeline =
+        |name: &str| &pipelines.iter().find(|(entry, _)| *entry == name).expect("every entry point has a pipeline").1;
     let mut in_flight = std::collections::VecDeque::new();
     for dispatches in submissions {
         if in_flight.len() >= 4 {
             let oldest = in_flight.pop_front();
-            let _ = gpu.device.poll(wgpu::PollType::Wait { submission_index: oldest, timeout: Some(std::time::Duration::from_secs(10)) });
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: oldest,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            });
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             for dispatch in dispatches {
                 pass.set_pipeline(pipeline(dispatch.entry));
-                pass.set_bind_group(0, &groups[part(dispatch.entry)], &[(dispatch.record as u64 * gpu.band_stride) as u32]);
+                pass.set_bind_group(
+                    0,
+                    &groups[part(dispatch.entry)],
+                    &[(dispatch.record as u64 * gpu.band_stride) as u32],
+                );
                 pass.dispatch_workgroups(dispatch.groups.0, dispatch.groups.1, 1);
             }
         }
@@ -509,7 +546,8 @@ fn upload_mosaic(gpu: &Gpu, m: &Mosaic, size: u64) -> wgpu::Buffer {
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("mosaic"),
         size,
-        usage: wgpu::BufferUsages::STORAGE | if gpu.mapped { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::COPY_DST },
+        usage: wgpu::BufferUsages::STORAGE
+            | if gpu.mapped { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::COPY_DST },
         mapped_at_creation: gpu.mapped,
     });
     if gpu.mapped {
@@ -572,7 +610,10 @@ impl Staging {
         let _ = gpu.device.poll(wgpu::PollType::Poll);
         if let Ok(Ok(())) = self.mapped.try_recv() {
             if let Ok(view) = self.buffer.get_mapped_range(..) {
-                let touched: u64 = view.par_chunks(1 << 20).map(|chunk| chunk.iter().step_by(4096).map(|&b| u64::from(b)).sum::<u64>()).sum();
+                let touched: u64 = view
+                    .par_chunks(1 << 20)
+                    .map(|chunk| chunk.iter().step_by(4096).map(|&b| u64::from(b)).sum::<u64>())
+                    .sum();
                 std::hint::black_box(touched);
             }
             self.buffer.unmap();
@@ -604,7 +645,9 @@ impl Staging {
             {
                 let view = self.buffer.get_mapped_range(0..bytes).map_err(|err| err.to_string())?;
                 let from: &[f32] = bytemuck::cast_slice(&view);
-                part.par_chunks_mut(1 << 18).zip(from.par_chunks(1 << 18)).for_each(|(to, from)| to.copy_from_slice(from));
+                part.par_chunks_mut(1 << 18)
+                    .zip(from.par_chunks(1 << 18))
+                    .for_each(|(to, from)| to.copy_from_slice(from));
             }
             self.buffer.unmap();
         }
@@ -639,7 +682,9 @@ fn level_tables(m: &Mosaic, balance: [f32; 3], table: &mut Vec<u32>) -> [u32; 4]
                 let start = table.len() as u32;
                 let clip = |v: f32| if v.is_sign_negative() { 0.0 } else { v };
 
-                table.extend((0..=u16::MAX).map(|count| ((clip(count as f32 - black) * (1.0 / range)) * factor).to_bits()));
+                table.extend(
+                    (0..=u16::MAX).map(|count| ((clip(count as f32 - black) * (1.0 / range)) * factor).to_bits()),
+                );
                 made.push(([black, range, factor], start));
                 start
             }
@@ -650,10 +695,8 @@ fn level_tables(m: &Mosaic, balance: [f32; 3], table: &mut Vec<u32>) -> [u32; 4]
 
 fn hexagon(cfa: &[[u8; 6]; 6]) -> ([i32; 144], usize, usize) {
     const ORTH: [i32; 12] = [1, 0, 0, 1, -1, 0, 0, -1, 1, 0, 0, 1];
-    const PATT: [[i32; 16]; 2] = [
-        [0, 1, 0, -1, 2, 0, -1, 0, 1, 1, 1, -1, 0, 0, 0, 0],
-        [0, 1, 0, -2, 1, 0, -2, 0, 1, 1, -2, -2, 1, -1, -1, 1],
-    ];
+    const PATT: [[i32; 16]; 2] =
+        [[0, 1, 0, -1, 2, 0, -1, 0, 1, 1, 1, -1, 0, 0, 0, 0], [0, 1, 0, -2, 1, 0, -2, 0, 1, 1, -2, -2, 1, -1, -1, 1]];
     let colour = |row: i32, col: i32| cfa[row.rem_euclid(6) as usize][col.rem_euclid(6) as usize];
     let mut hex = [0i32; 144];
     let (mut sgrow, mut sgcol) = (0, 0);
@@ -674,7 +717,7 @@ fn hexagon(cfa: &[[u8; 6]; 6]) -> ([i32; 144], usize, usize) {
                     for c in 0..8 {
                         let v = ORTH[d] * PATT[g][c * 2] + ORTH[d + 1] * PATT[g][c * 2 + 1];
                         let h = ORTH[d + 2] * PATT[g][c * 2] + ORTH[d + 3] * PATT[g][c * 2 + 1];
-                        let at = ((row as usize * 3 + col as usize) * 8 + (c ^ (g * 2 & d))) * 2;
+                        let at = ((row as usize * 3 + col as usize) * 8 + (c ^ ((g * 2) & d))) * 2;
                         (hex[at], hex[at + 1]) = (v, h);
                     }
                 }
@@ -685,7 +728,7 @@ fn hexagon(cfa: &[[u8; 6]; 6]) -> ([i32; 144], usize, usize) {
 }
 
 fn last_tile(width: usize) -> (u32, u32) {
-    let Some(left) = (0..width).step_by(40).filter(|left| width - left > 24).last() else {
+    let Some(left) = (0..width).step_by(40).rfind(|left| width - left > 24) else {
         return (u32::MAX, 0);
     };
     ((left + PAD) as u32, (64.min(width - left) % 2) as u32)

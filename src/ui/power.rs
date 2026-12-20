@@ -18,14 +18,17 @@ fn apply() {
     if numa::core::power::frugal() == on {
         return;
     }
-    log::info!("power: {}", if on { "frugal — nothing decoded ahead, background work on a quarter of the cores" } else { "full speed" });
+    log::info!(
+        "power: {}",
+        if on { "frugal — nothing decoded ahead, background work on a quarter of the cores" } else { "full speed" }
+    );
     numa::core::power::set_frugal(on);
 
     numa::io::raw::gpu_follows_power();
 
     if on {
         numa::infer::release_all();
-        give_back();
+        give_back_freed_memory();
     }
 }
 
@@ -33,7 +36,7 @@ pub fn pass_note() -> Option<&'static str> {
     numa::core::panel::pass_power_note(SAVER.load(Ordering::Relaxed), BATTERY.load(Ordering::Relaxed))
 }
 
-fn give_back() {
+pub(crate) fn give_back_freed_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     std::thread::spawn(|| unsafe {
         libc::malloc_trim(0);
@@ -49,7 +52,7 @@ fn sweep_idle_models() {
         let released = numa::infer::release_idle(idle);
         if released > 0 {
             log::info!("{released} model(s) let go after {} s unused", idle.as_secs());
-            give_back();
+            give_back_freed_memory();
         }
         glib::ControlFlow::Continue
     });

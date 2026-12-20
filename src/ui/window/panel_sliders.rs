@@ -235,10 +235,8 @@ impl Sliders {
     }
 
     pub(super) fn write(&self, basic: Basic) {
-        const _: () = assert!(
-            SLIDER_COUNT == 40,
-            "a slider was added to `each`; add it to `write` and `at_rest_of` too"
-        );
+        const _: () =
+            assert!(SLIDER_COUNT == 40, "a slider was added to `each`; add it to `write` and `at_rest_of` too");
         let put = |scale: &gtk::Scale, value: f32| scale.set_value(value as f64);
 
         let (tone, set) = (&self.tone, basic.tone);

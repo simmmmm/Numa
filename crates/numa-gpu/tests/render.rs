@@ -1,8 +1,8 @@
 use numa_core::color::WhiteBalance;
 use numa_core::curve::Curve;
 use numa_core::document::{Basic, Document};
-use numa_core::image::LinearImage;
 use numa_core::grading::{Grading, Range};
+use numa_core::image::LinearImage;
 use numa_core::mask::{Mask, Shape, Tint};
 use numa_core::mixer::Mixer;
 use numa_core::point::{PointColour, PointColours};
@@ -14,12 +14,22 @@ fn ask_for_the_render() {
 
 fn frames() -> Vec<PathBuf> {
     if let Some(folder) = std::env::var_os("NUMA_GPU_RAWS") {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| numa_io::raw::is_raw(path)).collect();
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| numa_io::raw::is_raw(path))
+            .collect();
         found.sort();
         return found;
     }
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
-    ["Olympus/E-M1MarkII.ORF", "Fujifilm/X-T5.RAF", "Sony/ILCE-6000.ARW"].iter().map(|name| corpus.join(name)).filter(|path| path.is_file()).collect()
+    ["Olympus/E-M1MarkII.ORF", "Fujifilm/X-T5.RAF", "Sony/ILCE-6000.ARW"]
+        .iter()
+        .map(|name| corpus.join(name))
+        .filter(|path| path.is_file())
+        .collect()
 }
 
 fn edits(path: &str) -> Vec<(&'static str, Document)> {
@@ -66,14 +76,20 @@ fn edits(path: &str) -> Vec<(&'static str, Document)> {
         ("exposure -2", with(&basic(|b| b.tone.exposure = -2.0))),
         ("contrast +60", with(&basic(|b| b.tone.contrast = 60.0))),
         ("contrast -60", with(&basic(|b| b.tone.contrast = -60.0))),
-        ("highlights -80 shadows +70", with(&basic(|b| {
-            b.tone.highlights = -80.0;
-            b.tone.shadows = 70.0;
-        }))),
-        ("whites +40 blacks -60", with(&basic(|b| {
-            b.tone.whites = 40.0;
-            b.tone.blacks = -60.0;
-        }))),
+        (
+            "highlights -80 shadows +70",
+            with(&basic(|b| {
+                b.tone.highlights = -80.0;
+                b.tone.shadows = 70.0;
+            })),
+        ),
+        (
+            "whites +40 blacks -60",
+            with(&basic(|b| {
+                b.tone.whites = 40.0;
+                b.tone.blacks = -60.0;
+            })),
+        ),
         ("saturation +40", with(&basic(|b| b.presence.saturation = 40.0))),
         ("vibrance +60", with(&basic(|b| b.presence.vibrance = 60.0))),
         ("no colour noise reduction", with(&basic(|b| b.detail.denoise_colour = 0.0))),
@@ -83,32 +99,44 @@ fn edits(path: &str) -> Vec<(&'static str, Document)> {
         ("AgX", with(&|d| d.tone_mapping = numa_core::tone::ToneMapping::Agx)),
         ("mixer", with(&mixer)),
         ("turned 90", with(&|d| d.set_rotation(90.0))),
-        ("mirrored, turned 270", with(&|d| {
-            d.set_mirrored(true);
-            d.set_rotation(270.0);
-        })),
+        (
+            "mirrored, turned 270",
+            with(&|d| {
+                d.set_mirrored(true);
+                d.set_rotation(270.0);
+            }),
+        ),
         ("cropped", with(&|d| d.set_crop([0.1, 0.15, 0.6, 0.55], 0.0))),
         ("straightened 3.7°", with(&|d| d.set_crop([0.05, 0.05, 0.9, 0.9], 3.7))),
-        ("perspective, mirrored, turned 180", with(&|d| {
-            d.set_mirrored(true);
-            d.set_rotation(180.0);
-            d.set_perspective(numa_core::document::Perspective { vertical: 25.0, horizontal: -10.0, aspect: 8.0 });
-            d.set_crop([0.08, 0.1, 0.8, 0.75], -2.2);
-        })),
+        (
+            "perspective, mirrored, turned 180",
+            with(&|d| {
+                d.set_mirrored(true);
+                d.set_rotation(180.0);
+                d.set_perspective(numa_core::document::Perspective { vertical: 25.0, horizontal: -10.0, aspect: 8.0 });
+                d.set_crop([0.08, 0.1, 0.8, 0.75], -2.2);
+            }),
+        ),
         ("grading", with(&|d| d.set_grading(grading()))),
         ("point colour", with(&|d| d.set_point_colours(points(None)))),
         ("point colour, shown", with(&|d| d.set_point_colours(points(Some(2))))),
         ("black and white", with(&|d| d.set_mixer(monochrome()))),
-        ("vignette", with(&basic(|b| {
-            b.effects.vignette = -50.0;
-            b.effects.vignette_midpoint = 40.0;
-            b.effects.vignette_roundness = 20.0;
-            b.effects.vignette_feather = 60.0;
-        }))),
-        ("vignette, squared", with(&basic(|b| {
-            b.effects.vignette = 30.0;
-            b.effects.vignette_roundness = -70.0;
-        }))),
+        (
+            "vignette",
+            with(&basic(|b| {
+                b.effects.vignette = -50.0;
+                b.effects.vignette_midpoint = 40.0;
+                b.effects.vignette_roundness = 20.0;
+                b.effects.vignette_feather = 60.0;
+            })),
+        ),
+        (
+            "vignette, squared",
+            with(&basic(|b| {
+                b.effects.vignette = 30.0;
+                b.effects.vignette_roundness = -70.0;
+            })),
+        ),
     ];
     edits.extend(neighbourhood_edits(path));
     edits.extend([
@@ -122,35 +150,47 @@ fn edits(path: &str) -> Vec<(&'static str, Document)> {
         ("mask: grain", with(&|d| d.set_masks(vec![grained()]))),
         ("mask: dehaze, Clarity, Texture", with(&|d| d.set_masks(vec![hazy()]))),
         ("mask: luminance NR, colour NR, warmth, glow", with(&|d| d.set_masks(vec![smoothed()]))),
-        ("masks: the photograph's tone map, then two of their own", with(&|d| {
-            d.set_basic(Basic::with(|b| {
-                b.presence.hdr = 30.0;
-                b.detail.denoise_luma = 20.0;
-            }));
-            d.set_masks(vec![local_toned(), gradient(), smoothed()]);
-        })),
-        ("masks, five, turned and cropped", with(&|d| {
-            d.set_masks(vec![gradient(), radial(), curved(), toned(), coloured()]);
-            d.set_rotation(90.0);
-            d.set_crop([0.1, 0.05, 0.8, 0.85], 2.0);
-        })),
-        ("everything", with(&|d| {
-            everything(d);
-            d.set_rotation(90.0);
-            d.set_crop([0.05, 0.05, 0.9, 0.9], 1.5);
-        })),
-        ("everything, and grading, point colour, vignette and masks", with(&|d| {
-            everything(d);
-            d.set_grading(grading());
-            d.set_point_colours(points(None));
-            let mut basic = d.basic();
-            basic.effects.vignette = -30.0;
-            basic.presence.clarity = 25.0;
-            basic.presence.texture = -20.0;
-            basic.detail.denoise_luma = 25.0;
-            d.set_basic(basic);
-            d.set_masks(vec![gradient(), curved(), coloured()]);
-        })),
+        (
+            "masks: the photograph's tone map, then two of their own",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.presence.hdr = 30.0;
+                    b.detail.denoise_luma = 20.0;
+                }));
+                d.set_masks(vec![local_toned(), gradient(), smoothed()]);
+            }),
+        ),
+        (
+            "masks, five, turned and cropped",
+            with(&|d| {
+                d.set_masks(vec![gradient(), radial(), curved(), toned(), coloured()]);
+                d.set_rotation(90.0);
+                d.set_crop([0.1, 0.05, 0.8, 0.85], 2.0);
+            }),
+        ),
+        (
+            "everything",
+            with(&|d| {
+                everything(d);
+                d.set_rotation(90.0);
+                d.set_crop([0.05, 0.05, 0.9, 0.9], 1.5);
+            }),
+        ),
+        (
+            "everything, and grading, point colour, vignette and masks",
+            with(&|d| {
+                everything(d);
+                d.set_grading(grading());
+                d.set_point_colours(points(None));
+                let mut basic = d.basic();
+                basic.effects.vignette = -30.0;
+                basic.presence.clarity = 25.0;
+                basic.presence.texture = -20.0;
+                basic.detail.denoise_luma = 25.0;
+                d.set_basic(basic);
+                d.set_masks(vec![gradient(), curved(), coloured()]);
+            }),
+        ),
     ]);
     edits
 }
@@ -164,65 +204,89 @@ fn neighbourhood_edits(path: &str) -> Vec<(&'static str, Document)> {
     let basic = |change: fn(&mut Basic)| move |document: &mut Document| document.set_basic(Basic::with(change));
     vec![
         ("luminance NR 40", with(&basic(|b| b.detail.denoise_luma = 40.0))),
-        ("luminance NR 70, detail 20, contrast 60", with(&basic(|b| {
-            b.detail.denoise_luma = 70.0;
-            b.detail.denoise_detail = 20.0;
-            b.detail.denoise_contrast = 60.0;
-        }))),
+        (
+            "luminance NR 70, detail 20, contrast 60",
+            with(&basic(|b| {
+                b.detail.denoise_luma = 70.0;
+                b.detail.denoise_detail = 20.0;
+                b.detail.denoise_contrast = 60.0;
+            })),
+        ),
         ("HDR +60", with(&basic(|b| b.presence.hdr = 60.0))),
         ("HDR -40", with(&basic(|b| b.presence.hdr = -40.0))),
         ("Clarity +50", with(&basic(|b| b.presence.clarity = 50.0))),
         ("Clarity -40", with(&basic(|b| b.presence.clarity = -40.0))),
         ("Texture +60", with(&basic(|b| b.presence.texture = 60.0))),
         ("Texture -50", with(&basic(|b| b.presence.texture = -50.0))),
-        ("HDR, Clarity, Texture, luminance NR", with(&basic(|b| {
-            b.presence.hdr = 40.0;
-            b.presence.clarity = 30.0;
-            b.presence.texture = 25.0;
-            b.detail.denoise_luma = 30.0;
-            b.tone.exposure = 0.3;
-        }))),
+        (
+            "HDR, Clarity, Texture, luminance NR",
+            with(&basic(|b| {
+                b.presence.hdr = 40.0;
+                b.presence.clarity = 30.0;
+                b.presence.texture = 25.0;
+                b.detail.denoise_luma = 30.0;
+                b.tone.exposure = 0.3;
+            })),
+        ),
         ("dehaze +40", with(&basic(|b| b.effects.dehaze = 40.0))),
-        ("dehaze -50, cropped", with(&|d| {
-            d.set_basic(Basic::with(|b| b.effects.dehaze = -50.0));
-            d.set_crop([0.1, 0.15, 0.6, 0.55], 0.0);
-        })),
-        ("dehaze +70, luminance NR, Clarity", with(&basic(|b| {
-            b.effects.dehaze = 70.0;
-            b.detail.denoise_luma = 30.0;
-            b.presence.clarity = 30.0;
-        }))),
+        (
+            "dehaze -50, cropped",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| b.effects.dehaze = -50.0));
+                d.set_crop([0.1, 0.15, 0.6, 0.55], 0.0);
+            }),
+        ),
+        (
+            "dehaze +70, luminance NR, Clarity",
+            with(&basic(|b| {
+                b.effects.dehaze = 70.0;
+                b.detail.denoise_luma = 30.0;
+                b.presence.clarity = 30.0;
+            })),
+        ),
         ("grain 40", with(&basic(|b| b.effects.grain = 40.0))),
-        ("grain 80, coarse and rough, vignette, turned", with(&|d| {
-            d.set_basic(Basic::with(|b| {
-                b.effects.grain = 80.0;
-                b.effects.grain_size = 90.0;
-                b.effects.grain_roughness = 100.0;
-                b.effects.vignette = -40.0;
-            }));
-            d.set_rotation(270.0);
-        })),
-        ("sharpen 60, radius 3, masking 20", with(&basic(|b| {
-            b.detail.sharpen = 60.0;
-            b.detail.sharpen_radius = 3.0;
-            b.detail.sharpen_masking = 20.0;
-        }))),
-        ("sharpen 80, radius 2.4, colour NR", with(&basic(|b| {
-            b.detail.sharpen = 80.0;
-            b.detail.sharpen_radius = 2.4;
-            b.detail.denoise_colour = 40.0;
-        }))),
+        (
+            "grain 80, coarse and rough, vignette, turned",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.effects.grain = 80.0;
+                    b.effects.grain_size = 90.0;
+                    b.effects.grain_roughness = 100.0;
+                    b.effects.vignette = -40.0;
+                }));
+                d.set_rotation(270.0);
+            }),
+        ),
+        (
+            "sharpen 60, radius 3, masking 20",
+            with(&basic(|b| {
+                b.detail.sharpen = 60.0;
+                b.detail.sharpen_radius = 3.0;
+                b.detail.sharpen_masking = 20.0;
+            })),
+        ),
+        (
+            "sharpen 80, radius 2.4, colour NR",
+            with(&basic(|b| {
+                b.detail.sharpen = 80.0;
+                b.detail.sharpen_radius = 2.4;
+                b.detail.denoise_colour = 40.0;
+            })),
+        ),
         ("defringe 100", with(&basic(|b| b.detail.defringe = 100.0))),
         ("moiré 100", with(&basic(|b| b.detail.moire = 100.0))),
-        ("defringe, moiré, dehaze, colour NR, turned", with(&|d| {
-            d.set_basic(Basic::with(|b| {
-                b.detail.defringe = 60.0;
-                b.detail.moire = 70.0;
-                b.detail.denoise_colour = 30.0;
-                b.effects.dehaze = 20.0;
-            }));
-            d.set_rotation(90.0);
-        })),
+        (
+            "defringe, moiré, dehaze, colour NR, turned",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.detail.defringe = 60.0;
+                    b.detail.moire = 70.0;
+                    b.detail.denoise_colour = 30.0;
+                    b.effects.dehaze = 20.0;
+                }));
+                d.set_rotation(90.0);
+            }),
+        ),
     ]
 }
 
@@ -241,7 +305,13 @@ fn points(highlight: Option<usize>) -> PointColours {
     PointColours {
         points: vec![
             PointColour { hue: 60.0, saturation: 40.0, luminance: -30.0, ..PointColour::picked([0.5, 0.25, 0.1]) },
-            PointColour { hue: -40.0, saturation: -50.0, luminance: 20.0, range: 80.0, ..PointColour::picked([0.1, 0.2, 0.5]) },
+            PointColour {
+                hue: -40.0,
+                saturation: -50.0,
+                luminance: 20.0,
+                range: 80.0,
+                ..PointColour::picked([0.1, 0.2, 0.5])
+            },
             PointColour::picked([0.1, 0.4, 0.1]),
         ],
         highlight,
@@ -347,7 +417,7 @@ fn difference(cpu: &[u8], card_rgba: &[u8], width: usize, stride: usize) -> (u8,
     let (mut most, mut moved) = (0u8, 0usize);
     for (y, row) in cpu.chunks_exact(width * 3).enumerate() {
         let card = &card_rgba[y * stride..y * stride + width * 4];
-        for (x, pixel) in row.chunks_exact(3).enumerate() {
+        for (x, pixel) in row.as_chunks::<3>().0.iter().enumerate() {
             for c in 0..3 {
                 let step = pixel[c].abs_diff(card[x * 4 + c]);
                 most = most.max(step);
@@ -387,15 +457,42 @@ fn the_card_renders_what_the_processor_does() {
         let finished = finished_picture(&raw, &path.to_string_lossy());
         for (source, kind) in [(&raw, "raw"), (&finished, "finished")] {
             for (what, document) in edits(&path.to_string_lossy()) {
-                if kind == "finished" && !matches!(what, "untouched" | "exposure +1.5" | "curves" | "AgX" | "mixer" | "vibrance +60" | "straightened 3.7°" | "grading" | "mask: gradient" | "mask: radial, warmth" | "mask: colour NR, curves" | "HDR +60" | "luminance NR 40" | "Clarity -40" | "mask: HDR, Clarity, Texture" | "dehaze +40" | "mask: dehaze, Clarity, Texture" | "grain 40" | "mask: grain" | "moiré 100" | "mask: sharpen, defringe, moiré, colour NR") {
+                if kind == "finished"
+                    && !matches!(
+                        what,
+                        "untouched"
+                            | "exposure +1.5"
+                            | "curves"
+                            | "AgX"
+                            | "mixer"
+                            | "vibrance +60"
+                            | "straightened 3.7°"
+                            | "grading"
+                            | "mask: gradient"
+                            | "mask: radial, warmth"
+                            | "mask: colour NR, curves"
+                            | "HDR +60"
+                            | "luminance NR 40"
+                            | "Clarity -40"
+                            | "mask: HDR, Clarity, Texture"
+                            | "dehaze +40"
+                            | "mask: dehaze, Clarity, Texture"
+                            | "grain 40"
+                            | "mask: grain"
+                            | "moiré 100"
+                            | "mask: sharpen, defringe, moiré, colour NR"
+                    )
+                {
                     continue;
                 }
                 let inputs = numa_io::inputs::render_inputs(&document);
-                let plan = numa_render::card::plan(&document, source, &inputs, scale).unwrap_or_else(|stage| panic!("{what}: the card lacks {stage}"));
+                let plan = numa_render::card::plan(&document, source, &inputs, scale)
+                    .unwrap_or_else(|stage| panic!("{what}: the card lacks {stage}"));
                 let working = numa_render::to_working_space(&document, source, &inputs);
                 let cpu = numa_render::apply_stack(&document, &working, scale);
                 let histogram = numa_render::histogram::of(&cpu);
-                let card = numa_gpu::render(source, &plan, 0, frugal, numa_gpu::Output::ReadBack).expect("the card renders");
+                let card =
+                    numa_gpu::render(source, &plan, 0, frugal, numa_gpu::Output::ReadBack).expect("the card renders");
                 assert_eq!((card.width, card.height), cpu.dimensions());
                 let numa_gpu::Pixels::Rgba { bytes, stride } = &card.pixels else { panic!("read back") };
                 let (most, moved) = difference(cpu.as_raw(), bytes, card.width as usize, *stride);
@@ -405,20 +502,35 @@ fn the_card_renders_what_the_processor_does() {
                     _ => histogram.channels[k / 256][k % 256],
                 });
                 let off: u64 = bins.iter().zip(&card.histogram).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-                println!("{name} {kind} {what}: 8-bit max {most}, moved {:.4}%, histogram {off} counts off of {}", moved * 100.0, histogram.total * 3);
+                println!(
+                    "{name} {kind} {what}: 8-bit max {most}, moved {:.4}%, histogram {off} counts off of {}",
+                    moved * 100.0,
+                    histogram.total * 3
+                );
                 assert!(most <= 2, "{name} {kind} {what}: {most} levels apart");
                 assert!(moved < 5e-3, "{name} {kind} {what}: {:.3}% of values moved", moved * 100.0);
-                assert!((off as f64) < histogram.total as f64 * 3.0 * 1e-2, "{name} {kind} {what}: the histogram is {off} counts off");
+                assert!(
+                    (off as f64) < histogram.total as f64 * 3.0 * 1e-2,
+                    "{name} {kind} {what}: the histogram is {off} counts off"
+                );
 
                 let width = card.width as usize;
                 let mut own = image::RgbImage::from_fn(card.width, card.height, |x, y| {
                     let at = y as usize * stride + x as usize * 4;
                     image::Rgb([bytes[at], bytes[at + 1], bytes[at + 2]])
                 });
-                numa_render::histogram::mark_clipping(&mut own, numa_render::histogram::ClippingOverlay { shadows: true, highlights: true });
-                let marked = numa_gpu::render(source, &plan, 3, frugal, numa_gpu::Output::ReadBack).expect("the card renders");
+                numa_render::histogram::mark_clipping(
+                    &mut own,
+                    numa_render::histogram::ClippingOverlay { shadows: true, highlights: true },
+                );
+                let marked =
+                    numa_gpu::render(source, &plan, 3, frugal, numa_gpu::Output::ReadBack).expect("the card renders");
                 let numa_gpu::Pixels::Rgba { bytes, stride } = &marked.pixels else { panic!("read back") };
-                assert_eq!(difference(own.as_raw(), bytes, width, *stride), (0, 0.0), "{name} {kind} {what}: the overlay");
+                assert_eq!(
+                    difference(own.as_raw(), bytes, width, *stride),
+                    (0, 0.0),
+                    "{name} {kind} {what}: the overlay"
+                );
             }
         }
     }
@@ -459,7 +571,7 @@ fn a_kept_prefix_is_the_same_picture() {
     ] {
         let inputs = numa_io::inputs::render_inputs(&document);
         let plan = numa_render::card::plan(&document, &raw, &inputs, scale).expect("the card has it");
-        let cpu = numa_render::apply_stack(&document, &numa_render::to_working_space(&document, &raw, &inputs), scale);
+        let cpu = numa_render::apply_stack(&document, numa_render::to_working_space(&document, &raw, &inputs), scale);
         let card = numa_gpu::render(&raw, &plan, 0, frugal, numa_gpu::Output::ReadBack).expect("renders");
         let numa_gpu::Pixels::Rgba { bytes, stride } = &card.pixels else { panic!("read back") };
         let (most, moved) = difference(cpu.as_raw(), bytes, card.width as usize, *stride);
@@ -480,7 +592,10 @@ fn a_stage_the_card_lacks_is_named() {
         document.set_basic(Basic::with(|b| b.optics.lens_distortion = 10.0));
         document
     };
-    assert_eq!(numa_render::card::plan(&document, &image, &Default::default(), 0.3).err(), Some("manual lens correction"));
+    assert_eq!(
+        numa_render::card::plan(&document, &image, &Default::default(), 0.3).err(),
+        Some("manual lens correction")
+    );
 }
 
 #[test]
@@ -492,26 +607,35 @@ fn a_discrete_card_takes_the_heavy_edits() {
         numa_render::card::plan(&document, &image, &Default::default(), 0.3).expect("the card has it").heavy()
     };
     assert!(!heavy(&|_| {}), "untouched");
-    assert!(!heavy(&|d| d.set_basic(Basic::with(|b| {
-        b.tone.exposure = 1.0;
-        b.tone.contrast = 20.0;
-        b.tone.shadows = 30.0;
-    }))), "basic sliders");
+    assert!(
+        !heavy(&|d| d.set_basic(Basic::with(|b| {
+            b.tone.exposure = 1.0;
+            b.tone.contrast = 20.0;
+            b.tone.shadows = 30.0;
+        }))),
+        "basic sliders"
+    );
     assert!(!heavy(&|d| d.set_masks(vec![gradient()])), "a mask");
     assert!(heavy(&|d| d.set_grading(grading())), "a grade");
     assert!(heavy(&|d| d.set_masks(vec![curved()])), "a mask's curves");
-    assert!(heavy(&|d| {
-        d.set_masks(vec![gradient(), radial()]);
-        d.set_basic(Basic::with(|b| b.presence.hdr = 18.0));
-        d.set_grading(grading());
-    }), "his DSCF3204's kind: masks, HDR and a grade");
+    assert!(
+        heavy(&|d| {
+            d.set_masks(vec![gradient(), radial()]);
+            d.set_basic(Basic::with(|b| b.presence.hdr = 18.0));
+            d.set_grading(grading());
+        }),
+        "his DSCF3204's kind: masks, HDR and a grade"
+    );
 
     assert!(heavy(&|d| d.set_masks(vec![hazy()])), "his DSCF2843's kind: a mask's dehaze, Clarity and Texture");
     assert!(heavy(&|d| d.set_masks(vec![detailed()])), "a mask's detail passes");
-    assert!(!heavy(&|d| d.set_basic(Basic::with(|b| {
-        b.effects.dehaze = 30.0;
-        b.effects.grain = 25.0;
-    }))), "dehaze and grain");
+    assert!(
+        !heavy(&|d| d.set_basic(Basic::with(|b| {
+            b.effects.dehaze = 30.0;
+            b.effects.grain = 25.0;
+        }))),
+        "dehaze and grain"
+    );
 }
 
 #[test]
@@ -536,7 +660,8 @@ fn small_frame(frugal: bool) {
     document.set_rotation(90.0);
     document.set_crop([0.1, 0.1, 0.8, 0.8], 5.0);
 
-    document.set_grading(Grading { global: Range { hue: 30.0, saturation: 30.0, luminance: 10.0 }, ..Grading::default() });
+    document
+        .set_grading(Grading { global: Range { hue: 30.0, saturation: 30.0, luminance: 10.0 }, ..Grading::default() });
     let mut mask = Mask::new(Shape::Radial { centre: [0.5, 0.5], radius: [0.3, 0.3], feather: 0.5 });
     mask.basic.tone.exposure = 0.7;
     mask.basic.detail.denoise_colour = 25.0;
@@ -583,10 +708,14 @@ fn a_masks_temperature_moves_a_turned_cropped_frame() {
     };
     let (plain, warm) = (with(0.0), with(1500.0));
 
-    let warmth = |pixels: &mut dyn Iterator<Item = &[u8]>| pixels.map(|p| f64::from(p[0]) - f64::from(p[2])).sum::<f64>();
-    let processor = |document: &Document| numa_render::apply_stack(document, &numa_render::to_working_space(document, &image, &Default::default()), 1.0);
+    let warmth =
+        |pixels: &mut dyn Iterator<Item = &[u8]>| pixels.map(|p| f64::from(p[0]) - f64::from(p[2])).sum::<f64>();
+    let processor = |document: &Document| {
+        numa_render::apply_stack(document, numa_render::to_working_space(document, &image, &Default::default()), 1.0)
+    };
     let (cpu_plain, cpu_warm) = (processor(&plain), processor(&warm));
-    let (before, after) = (warmth(&mut cpu_plain.as_raw().chunks_exact(3)), warmth(&mut cpu_warm.as_raw().chunks_exact(3)));
+    let (before, after) =
+        (warmth(&mut cpu_plain.as_raw().chunks_exact(3)), warmth(&mut cpu_warm.as_raw().chunks_exact(3)));
     assert!(after > before + 1000.0, "the processor: red over blue {before} → {after}");
 
     ask_for_the_render();
@@ -599,7 +728,8 @@ fn a_masks_temperature_moves_a_turned_cropped_frame() {
         let plan = numa_render::card::plan(document, &image, &Default::default(), 1.0).expect("the card has these");
         let rendered = numa_gpu::render(&image, &plan, 0, false, numa_gpu::Output::ReadBack).expect("the card renders");
         let numa_gpu::Pixels::Rgba { bytes, stride } = rendered.pixels else { panic!("read back") };
-        let rows: Vec<u8> = bytes.chunks_exact(stride).flat_map(|row| row[..rendered.width as usize * 4].to_vec()).collect();
+        let rows: Vec<u8> =
+            bytes.chunks_exact(stride).flat_map(|row| row[..rendered.width as usize * 4].to_vec()).collect();
         (rows, rendered.width as usize)
     };
     let ((card_plain, width), (card_warm, _)) = (card(&plain), card(&warm));
@@ -688,7 +818,12 @@ fn drag(frames: usize, idle: (f64, f64), mut frame: impl FnMut()) -> (f64, f64, 
         println!("  card W: {:?}", samples.iter().map(|s| s.0.round() as i32).collect::<Vec<_>>());
         println!("  package W: {:?}", samples.iter().map(|s| s.1.round() as i32).collect::<Vec<_>>());
     }
-    (times[times.len() / 2], cpu / frames as f64, watts * seconds / frames as f64, (mean(|s| s.0) - idle.0).max(0.0) * seconds / frames as f64)
+    (
+        times[times.len() / 2],
+        cpu / frames as f64,
+        watts * seconds / frames as f64,
+        (mean(|s| s.0) - idle.0).max(0.0) * seconds / frames as f64,
+    )
 }
 
 #[test]
@@ -712,25 +847,36 @@ fn what_a_drag_costs() {
     let (w, h) = (raw.width, raw.height);
     let cases = [
         ("untouched", with(&|_| {})),
-        ("basic sliders, curves, mixer", with(&|d| {
-            d.set_basic(Basic::with(|b| {
-                b.tone.contrast = 20.0;
-                b.tone.highlights = -40.0;
-                b.tone.shadows = 30.0;
-                b.presence.vibrance = 20.0;
-            }));
-            d.white_balance = Some(WhiteBalance { temperature: 4800.0, tint: 5.0 });
-            d.set_curves([Curve::new([[0.0, 0.0], [0.25, 0.2], [0.75, 0.82], [1.0, 1.0]]), Curve::identity(), Curve::identity(), Curve::identity()]);
-            d.set_mixer({
-                let mut mixer = Mixer::default();
-                mixer.bands[3] = [-15.0, -40.0, 25.0];
-                mixer
-            });
-        })),
-        ("black and white, vignette", with(&|d| {
-            d.set_mixer(monochrome());
-            d.set_basic(Basic::with(|b| b.effects.vignette = -30.0));
-        })),
+        (
+            "basic sliders, curves, mixer",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.tone.contrast = 20.0;
+                    b.tone.highlights = -40.0;
+                    b.tone.shadows = 30.0;
+                    b.presence.vibrance = 20.0;
+                }));
+                d.white_balance = Some(WhiteBalance { temperature: 4800.0, tint: 5.0 });
+                d.set_curves([
+                    Curve::new([[0.0, 0.0], [0.25, 0.2], [0.75, 0.82], [1.0, 1.0]]),
+                    Curve::identity(),
+                    Curve::identity(),
+                    Curve::identity(),
+                ]);
+                d.set_mixer({
+                    let mut mixer = Mixer::default();
+                    mixer.bands[3] = [-15.0, -40.0, 25.0];
+                    mixer
+                });
+            }),
+        ),
+        (
+            "black and white, vignette",
+            with(&|d| {
+                d.set_mixer(monochrome());
+                d.set_basic(Basic::with(|b| b.effects.vignette = -30.0));
+            }),
+        ),
         ("grading", with(&|d| d.set_grading(grading()))),
         ("point colour", with(&|d| d.set_point_colours(points(None)))),
         ("mask: gradient", with(&|d| d.set_masks(vec![gradient()]))),
@@ -740,34 +886,53 @@ fn what_a_drag_costs() {
         ("masks: painted, gradient, colour NR", with(&|d| d.set_masks(vec![painted(w, h), gradient(), curved()]))),
         ("luminance NR 30", with(&|d| d.set_basic(Basic::with(|b| b.detail.denoise_luma = 30.0)))),
         ("HDR +50", with(&|d| d.set_basic(Basic::with(|b| b.presence.hdr = 50.0)))),
-        ("Clarity +30, Texture +20", with(&|d| d.set_basic(Basic::with(|b| {
-            b.presence.clarity = 30.0;
-            b.presence.texture = 20.0;
-        })))),
+        (
+            "Clarity +30, Texture +20",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.presence.clarity = 30.0;
+                    b.presence.texture = 20.0;
+                }))
+            }),
+        ),
 
-        ("two masks, HDR 18, luminance NR 48, grading", with(&|d| {
-            d.set_masks(vec![painted(w, h), gradient()]);
-            d.set_basic(Basic::with(|b| {
-                b.presence.hdr = 18.0;
-                b.detail.denoise_luma = 48.0;
-            }));
-            d.set_grading(grading());
-        })),
+        (
+            "two masks, HDR 18, luminance NR 48, grading",
+            with(&|d| {
+                d.set_masks(vec![painted(w, h), gradient()]);
+                d.set_basic(Basic::with(|b| {
+                    b.presence.hdr = 18.0;
+                    b.detail.denoise_luma = 48.0;
+                }));
+                d.set_grading(grading());
+            }),
+        ),
 
         ("mask: dehaze, Clarity, Texture", with(&|d| d.set_masks(vec![hazy()]))),
         ("mask: sharpen, defringe, moiré, colour NR", with(&|d| d.set_masks(vec![detailed()]))),
-        ("dehaze 30, grain 25", with(&|d| d.set_basic(Basic::with(|b| {
-            b.effects.dehaze = 30.0;
-            b.effects.grain = 25.0;
-        })))),
-        ("defringe 40, moiré 40", with(&|d| d.set_basic(Basic::with(|b| {
-            b.detail.defringe = 40.0;
-            b.detail.moire = 40.0;
-        })))),
+        (
+            "dehaze 30, grain 25",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.effects.dehaze = 30.0;
+                    b.effects.grain = 25.0;
+                }))
+            }),
+        ),
+        (
+            "defringe 40, moiré 40",
+            with(&|d| {
+                d.set_basic(Basic::with(|b| {
+                    b.detail.defringe = 40.0;
+                    b.detail.moire = 40.0;
+                }))
+            }),
+        ),
     ];
     std::thread::sleep(std::time::Duration::from_secs(2));
     let idle = {
-        let samples: Vec<(f64, f64)> = (0..40).map(|_| (power(), std::thread::sleep(std::time::Duration::from_millis(50))).0).collect();
+        let samples: Vec<(f64, f64)> =
+            (0..40).map(|_| (power(), std::thread::sleep(std::time::Duration::from_millis(50))).0).collect();
         (samples.iter().map(|s| s.0).sum::<f64>() / 40.0, samples.iter().map(|s| s.1).sum::<f64>() / 40.0)
     };
     println!("idle: card {:.1} W, package {:.1} W; {} at {}×{}", idle.0, idle.1, path.display(), raw.width, raw.height);
@@ -795,18 +960,24 @@ fn what_a_drag_costs() {
 
         let mut tick = 0.0;
         let card = drag(120, idle, || {
-            let plan = numa_render::card::plan(&ticked(document, &mut tick), &raw, &inputs, scale).expect("the card has it");
+            let plan =
+                numa_render::card::plan(&ticked(document, &mut tick), &raw, &inputs, scale).expect("the card has it");
             std::hint::black_box(numa_gpu::render(&raw, &plan, 0, false, numa_gpu::Output::ReadBack).expect("renders"));
         });
 
         let low = numa_gpu::open_now(true).then(|| {
             drag(120, idle, || {
                 let plan = numa_render::card::plan(document, &raw, &inputs, scale).expect("the card has it");
-                std::hint::black_box(numa_gpu::render(&raw, &plan, 0, true, numa_gpu::Output::ReadBack).expect("renders"));
+                std::hint::black_box(
+                    numa_gpu::render(&raw, &plan, 0, true, numa_gpu::Output::ReadBack).expect("renders"),
+                );
             })
         });
         if let Some(low) = low {
-            println!("{what}: integrated GPU {:.1} ms, {:.3} CPU-s, {:.2} J a frame ({:.2} J the discrete card's)", low.0, low.1, low.2, low.3);
+            println!(
+                "{what}: integrated GPU {:.1} ms, {:.3} CPU-s, {:.2} J a frame ({:.2} J the discrete card's)",
+                low.0, low.1, low.2, low.3
+            );
         }
         let plan_ms = {
             let at = std::time::Instant::now();
@@ -835,9 +1006,19 @@ fn the_dmabuf_hand_over_does_not_fault_the_card() {
         return;
     }
     let kernel_log = |since: &str| {
-        let out = std::process::Command::new("journalctl").args(["-k", "--no-pager", "-o", "cat", "--since", since]).output().expect("journalctl");
+        let out = std::process::Command::new("journalctl")
+            .args(["-k", "--no-pager", "-o", "cat", "--since", since])
+            .output()
+            .expect("journalctl");
         assert!(out.status.success(), "the kernel log cannot be read: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).lines().filter(|line| line.contains("amdgpu") && (line.contains("page fault") || line.contains("gfxhub") || line.contains("VM_L2_PROTECTION"))).map(str::to_owned).collect::<Vec<_>>()
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| {
+                line.contains("amdgpu")
+                    && (line.contains("page fault") || line.contains("gfxhub") || line.contains("VM_L2_PROTECTION"))
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
     };
     let started = std::process::Command::new("date").arg("+%Y-%m-%d %H:%M:%S").output().expect("date");
     let started = String::from_utf8_lossy(&started.stdout).trim().to_string();
@@ -845,15 +1026,21 @@ fn the_dmabuf_hand_over_does_not_fault_the_card() {
     let mut read_back = 0;
     let sizes: Vec<(u32, u32)> = match std::env::var("NUMA_DMABUF_SIZE") {
 
-        Ok(size) => size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).into_iter().collect(),
-        Err(_) => vec![(1920, 1277), (1, 1), (63, 65), (4000, 2999), (1279, 1281), (2401, 1601), (640, 427), (1280, 1281)],
+        Ok(size) => {
+            size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).into_iter().collect()
+        }
+        Err(_) => {
+            vec![(1920, 1277), (1, 1), (63, 65), (4000, 2999), (1279, 1281), (2401, 1601), (640, 427), (1280, 1281)]
+        }
     };
     for (width, height) in sizes {
         let image = LinearImage::new(width, height, vec![0.2; (width * height * 3) as usize]);
         let document = Document::new(String::new());
-        let plan = numa_render::card::plan(&document, &image, &Default::default(), 1.0).expect("the card has an untouched photograph");
+        let plan = numa_render::card::plan(&document, &image, &Default::default(), 1.0)
+            .expect("the card has an untouched photograph");
         for _ in 0..40 {
-            let rendered = numa_gpu::render(&image, &plan, 0, false, numa_gpu::Output::Dmabuf).expect("the card renders");
+            let rendered =
+                numa_gpu::render(&image, &plan, 0, false, numa_gpu::Output::Dmabuf).expect("the card renders");
             assert_eq!((rendered.width, rendered.height), (width, height));
             match rendered.pixels {
                 numa_gpu::Pixels::Dmabuf(_) => on_the_card += 1,
@@ -870,8 +1057,11 @@ fn the_dmabuf_hand_over_does_not_fault_the_card() {
             let (width, height) = (600 + (round * 37) % 900, 400 + (round * 53) % 900);
             let image = LinearImage::new(width, height, vec![0.2; (width * height * 3) as usize]);
             let document = Document::new(String::new());
-            let plan = numa_render::card::plan(&document, &image, &Default::default(), 1.0).expect("the card has an untouched photograph");
-            if let numa_gpu::Pixels::Dmabuf(_) = numa_gpu::render(&image, &plan, 0, false, numa_gpu::Output::Dmabuf).expect("the card renders").pixels {
+            let plan = numa_render::card::plan(&document, &image, &Default::default(), 1.0)
+                .expect("the card has an untouched photograph");
+            if let numa_gpu::Pixels::Dmabuf(_) =
+                numa_gpu::render(&image, &plan, 0, false, numa_gpu::Output::Dmabuf).expect("the card renders").pixels
+            {
                 on_the_card += 1;
             }
         }

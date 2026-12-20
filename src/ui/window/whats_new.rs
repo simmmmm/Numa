@@ -22,8 +22,10 @@ pub(super) fn consider(state: &App, window: &adw::ApplicationWindow, first_start
         return;
     };
     glib::idle_add_local_once(glib::clone!(
-        #[strong] state,
-        #[weak] window,
+        #[strong]
+        state,
+        #[weak]
+        window,
         move || {
             if window.visible_dialog().is_some() {
                 return;
@@ -54,6 +56,7 @@ fn present(window: &adw::ApplicationWindow, version: &'static str, lines: &[Stri
         let row = gtk::Label::new(Some(&format!("•  {line}")));
         row.set_xalign(0.0);
         row.set_wrap(true);
+        row.add_css_class("body");
         row.set_max_width_chars(48);
         list.append(&row);
     }
@@ -69,8 +72,10 @@ fn present(window: &adw::ApplicationWindow, version: &'static str, lines: &[Stri
     dialog.set_child(Some(&column));
 
     more.connect_clicked(glib::clone!(
-        #[weak] dialog,
-        #[weak] window,
+        #[weak]
+        dialog,
+        #[weak]
+        window,
         move |_| {
             let page = format!("{}#{version}", whats_new::READ_MORE);
             gtk::UriLauncher::new(&page).launch(Some(&window), gio::Cancellable::NONE, |_| {});
@@ -78,7 +83,8 @@ fn present(window: &adw::ApplicationWindow, version: &'static str, lines: &[Stri
         }
     ));
     go.connect_clicked(glib::clone!(
-        #[weak] dialog,
+        #[weak]
+        dialog,
         move |_| {
             dialog.close();
         }

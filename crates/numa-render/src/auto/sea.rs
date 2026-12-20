@@ -40,7 +40,8 @@ pub fn horizon(planes: &Planes) -> Option<Horizon> {
 
     let on: Vec<&Point> = inliers.iter().map(|&at| &points[at]).collect();
     let (left, right) = on.iter().fold((f32::MAX, f32::MIN), |(l, r), p| (l.min(p.x), r.max(p.x)));
-    let rms = (on.iter().map(|p| (normal[0] * p.x + normal[1] * p.y - offset).powi(2)).sum::<f32>() / on.len() as f32).sqrt();
+    let rms =
+        (on.iter().map(|p| (normal[0] * p.x + normal[1] * p.y - offset).powi(2)).sum::<f32>() / on.len() as f32).sqrt();
     if right - left < guide.width as f32 * SPAN
         || (on.len() as f32) < crossings.len() as f32 * ON_THE_LINE
         || rms > guide.height as f32 * STRAIGHT
@@ -82,7 +83,8 @@ fn crossings(planes: &Planes) -> Vec<Crossing> {
                 if lean(top, column) <= DECIDED {
                     continue;
                 }
-                let Some(bottom) = (top + 1..(top + WITHIN + 1).min(height)).find(|&row| lean(row, column) < -DECIDED) else {
+                let Some(bottom) = (top + 1..(top + WITHIN + 1).min(height)).find(|&row| lean(row, column) < -DECIDED)
+                else {
                     continue;
                 };
                 let steep = (lean(top, column) - lean(bottom, column)) / (bottom - top) as f32;
@@ -156,7 +158,9 @@ fn refined(crossings: &[Crossing], log: &[f32], guide: &Plane, cells_high: usize
 
             let (before, after) = (edge.get(chosen.wrapping_sub(1)).copied(), edge.get(chosen + 1).copied());
             let shift = match (before, after) {
-                (Some(b), Some(a)) if b - 2.0 * peak + a < 0.0 => (0.5 * (b - a) / (b - 2.0 * peak + a)).clamp(-0.5, 0.5),
+                (Some(b), Some(a)) if b - 2.0 * peak + a < 0.0 => {
+                    (0.5 * (b - a) / (b - 2.0 * peak + a)).clamp(-0.5, 0.5)
+                }
                 _ => 0.0,
             };
             let at_end = (crossing.column as f32) < ends || (crossing.column as f32) >= cells_wide as f32 - ends;

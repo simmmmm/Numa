@@ -75,21 +75,31 @@ struct Shown {
 pub(super) fn build_filter_bar(state: &App, window: &adw::ApplicationWindow) -> gtk::Revealer {
     let actions = install_sort_actions(state, window);
 
-    let (group, export) = export_buttons(state, |state| export_selected_now(state));
+    let (group, export) = export_buttons(state, export_selected_now);
     group.set_visible(false);
     state.export.library_export.replace(Some(export.clone()));
-    state.grid.wall.connect_selection_changed(glib::clone!(
-        #[weak] group,
-        #[weak] export,
-        move |wall| {
-            let chosen = wall.chosen();
-            group.set_visible(chosen > 0);
+    let show = Rc::new(glib::clone!(
+        #[weak]
+        group,
+        #[weak]
+        export,
+        #[strong]
+        state,
+        move || {
+            let chosen = state.grid.wall.chosen();
+            group.set_visible(chosen > 0 && state.loupe.reveal.reveals_child());
             export.set_label(&match chosen {
                 0 | 1 => "Export".to_string(),
                 many => format!("Export {}", places::grouped(many as i64)),
             });
         }
     ));
+    state.grid.wall.connect_selection_changed(glib::clone!(
+        #[strong]
+        show,
+        move |_| show()
+    ));
+    state.loupe.reveal.connect_reveal_child_notify(move |_| show());
 
     let end = &state.grid.header_end;
     end.append(&group);
@@ -102,7 +112,8 @@ pub(super) fn build_filter_bar(state: &App, window: &adw::ApplicationWindow) -> 
     let shown = Shown { actions, chip_row, quick, count, order, direction };
 
     state.libraries.show_filter.replace(Some(Box::new(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || show_filter(&state, &shown)
     ))));
     chips
@@ -122,7 +133,9 @@ fn quick_press(filter: &mut Filter, at: usize, on: bool) {
     }
 }
 
-fn build_chips(state: &App) -> (gtk::Revealer, gtk::Box, Vec<gtk::ToggleButton>, gtk::Label, gtk::MenuButton, gtk::Button) {
+fn build_chips(
+    state: &App,
+) -> (gtk::Revealer, gtk::Box, Vec<gtk::ToggleButton>, gtk::Label, gtk::MenuButton, gtk::Button) {
     let quick_row = chip_row();
     let quick: Vec<gtk::ToggleButton> = QUICK
         .iter()
@@ -135,7 +148,8 @@ fn build_chips(state: &App) -> (gtk::Revealer, gtk::Box, Vec<gtk::ToggleButton>,
                 button.set_tooltip_text(Some("Everything in the library: clears what narrows it"));
             }
             button.connect_toggled(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |button| {
                     if state.applying.get() {
                         return;
@@ -176,15 +190,20 @@ fn build_chips(state: &App) -> (gtk::Revealer, gtk::Box, Vec<gtk::ToggleButton>,
     let (order, direction) = order_buttons();
 
     bar.append(&head_strip::stacks());
-    bar.append(&order);
+
+    let order_row = super::chip_row();
+    order_row.append(&order);
+    bar.append(&order_row);
     direction.set_visible(false);
     bar.append(&select_toggle(state));
 
     let sizes = build_grid_sizes(state);
     cullbar::back_to_grid(state, &sizes);
-    bar.append(&sizes);
+    let sizes_row = super::chip_row();
+    sizes_row.append(&sizes);
+    bar.append(&sizes_row);
     let chips = gtk::Revealer::new();
-    chips.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    chips.set_transition_type(gtk::RevealerTransitionType::None);
     chips.set_child(Some(&bar));
     chips.set_reveal_child(true);
     (chips, chip_row, quick, count, order, direction)
@@ -195,7 +214,8 @@ fn select_toggle(state: &App) -> gtk::Box {
     select.set_focus_on_click(false);
     select.set_tooltip_text(Some("Choose photographs with a click (Esc to stop)"));
     select.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |select| {
             state.grid.wall.set_choosing(select.is_active());
 
@@ -203,12 +223,44 @@ fn select_toggle(state: &App) -> gtk::Box {
         }
     ));
     state.grid.wall.connect_selection_changed(glib::clone!(
-        #[weak] select,
+        #[weak]
+        select,
         move |wall| select.set_active(wall.choosing())
     ));
+
+    let everything = gtk::Button::with_label("Select All");
+    everything.add_css_class("flat");
+    everything.set_focus_on_click(false);
+    everything.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| match all_chosen(&state) {
+            true => state.grid.wall.unpick(),
+            false => state.grid.wall.select_all(),
+        }
+    ));
+    state.grid.wall.connect_selection_changed(glib::clone!(
+        #[weak]
+        everything,
+        #[strong]
+        state,
+        move |wall| {
+            let all = all_chosen(&state);
+            everything.set_visible(wall.chosen() > 0 || wall.choosing());
+            everything.set_label(if all { "Select None" } else { "Select All" });
+            everything.set_tooltip_text(Some(if all { "Select None (Esc)" } else { "Select All (Ctrl+A)" }));
+        }
+    ));
+    everything.set_visible(false);
     let row = chip_row();
+    row.append(&everything);
     row.append(&select);
     row
+}
+
+fn all_chosen(state: &App) -> bool {
+    let wall = &state.grid.wall;
+    wall.len() > 0 && wall.chosen() - wall.held().len() == wall.len()
 }
 
 fn order_buttons() -> (gtk::MenuButton, gtk::Button) {
@@ -226,7 +278,6 @@ fn order_buttons() -> (gtk::MenuButton, gtk::Button) {
     menu.append_section(None, &reverse);
     let order = gtk::MenuButton::new();
     order.set_menu_model(Some(&menu));
-    order.set_has_frame(false);
     order.set_label("Date");
     order.set_tooltip_text(Some("Sort by, and which end first"));
     let direction = gtk::Button::with_label("Oldest First");
@@ -249,7 +300,11 @@ fn direction_words(sort: Sort, reversed: bool) -> (&'static str, &'static str) {
         Sort::Suggested => ("Best First", "Weakest First"),
         Sort::Label => ("Red First", "No Label First"),
     };
-    if reversed { (back, ahead) } else { (ahead, back) }
+    if reversed {
+        (back, ahead)
+    } else {
+        (ahead, back)
+    }
 }
 
 fn show_filter(state: &App, shown: &Shown) {
@@ -312,13 +367,20 @@ fn chip(state: &App, facet: Facet, label: &str) -> gtk::Button {
     chip.set_focus_on_click(false);
     chip.set_tooltip_text(Some("Remove This Filter"));
     chip.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| clear(&state, &[facet])
     ));
     chip
 }
 
-fn facets(filter: &Filter, folder: Option<&Path>, words: Option<&str>, thing: Option<&str>, narrow: &filter_menu::Narrow) -> Vec<(Facet, String)> {
+fn facets(
+    filter: &Filter,
+    folder: Option<&Path>,
+    words: Option<&str>,
+    thing: Option<&str>,
+    narrow: &filter_menu::Narrow,
+) -> Vec<(Facet, String)> {
     let mut facets = Vec::new();
     if filter.min_rating > 0 {
         facets.push((Facet::Rating, filter_menu::rated(filter.min_rating)));
@@ -347,7 +409,12 @@ fn facets(filter: &Filter, folder: Option<&Path>, words: Option<&str>, thing: Op
     if let Some(thing) = thing {
         facets.push((Facet::Thing, thing.to_string()));
     }
-    for (facet, said) in [(Facet::Person, &narrow.person), (Facet::Place, &narrow.place), (Facet::Camera, &narrow.camera), (Facet::Keyword, &narrow.keyword)] {
+    for (facet, said) in [
+        (Facet::Person, &narrow.person),
+        (Facet::Place, &narrow.place),
+        (Facet::Camera, &narrow.camera),
+        (Facet::Keyword, &narrow.keyword),
+    ] {
         if let Some(said) = said {
             facets.push((facet, said.clone()));
         }
@@ -361,7 +428,8 @@ fn facets(filter: &Filter, folder: Option<&Path>, words: Option<&str>, thing: Op
 pub(super) fn searched(state: &App) -> Option<String> {
     let (words, thing) = words::chips(state);
     let narrow = state.libraries.narrow.borrow().clone();
-    let mut said: Vec<String> = facets(&Filter::default(), None, None, thing, &narrow).into_iter().map(|(_, label)| label).collect();
+    let mut said: Vec<String> =
+        facets(&Filter::default(), None, None, thing, &narrow).into_iter().map(|(_, label)| label).collect();
     said.extend(words.map(|words| format!("\u{201c}{words}\u{201d}")));
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
 }
@@ -383,7 +451,14 @@ fn let_through(filter: &mut Filter, facet: Facet) {
         Facet::BestOfBurst => filter.best_of_burst = false,
         Facet::Type => filter.file_type = FileType::Any,
 
-        Facet::Folder | Facet::Words | Facet::Thing | Facet::Person | Facet::Place | Facet::Camera | Facet::Date | Facet::Keyword => {}
+        Facet::Folder
+        | Facet::Words
+        | Facet::Thing
+        | Facet::Person
+        | Facet::Place
+        | Facet::Camera
+        | Facet::Date
+        | Facet::Keyword => {}
     }
 }
 
@@ -432,7 +507,8 @@ fn unnarrowed(state: &App) -> Option<usize> {
 fn install_sort_actions(state: &App, window: &adw::ApplicationWindow) -> Vec<gio::SimpleAction> {
     let sort = gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &"date".to_variant());
     sort.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, target| {
             let Some(target) = target.and_then(|target| target.get::<String>()) else { return };
             let Some((_, _, sort)) = SORTS.iter().find(|(name, _, _)| *name == target) else { return };
@@ -444,7 +520,8 @@ fn install_sort_actions(state: &App, window: &adw::ApplicationWindow) -> Vec<gio
 
     let reversed = gio::SimpleAction::new_stateful("sort-reversed", None, &false.to_variant());
     reversed.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, _| {
             let on = !action.state().and_then(|state| state.get::<bool>()).unwrap_or(false);
             action.set_state(&on.to_variant());
@@ -459,10 +536,8 @@ fn install_sort_actions(state: &App, window: &adw::ApplicationWindow) -> Vec<gio
 
 fn build_grid_sizes(state: &App) -> gtk::MenuButton {
 
-    let (height, spacing) = state
-        .catalog
-        .recall::<(f32, f32)>(GRID_SIZES)
-        .unwrap_or((justified::ROW_HEIGHT, justified::SPACING));
+    let (height, spacing) =
+        state.catalog.recall::<(f32, f32)>(GRID_SIZES).unwrap_or((justified::ROW_HEIGHT, justified::SPACING));
 
     let stepped = |lower: f64, upper: f64, step: f64, value: f32| {
         let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, lower, upper, step);
@@ -498,10 +573,14 @@ fn build_grid_sizes(state: &App) -> gtk::MenuButton {
     let syncing = Rc::new(Cell::new(false));
     for scale in [&size, &gap] {
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
-            #[strong] syncing,
-            #[weak] size,
-            #[weak] gap,
+            #[strong]
+            state,
+            #[strong]
+            syncing,
+            #[weak]
+            size,
+            #[weak]
+            gap,
             move |_| {
                 let sizes = (size.value() as f32, gap.value() as f32);
                 if syncing.get() {
@@ -521,11 +600,15 @@ fn build_grid_sizes(state: &App) -> gtk::MenuButton {
     let popover = gtk::Popover::new();
     popover.set_child(Some(&panel));
     popover.connect_show(glib::clone!(
-        #[strong] state,
-        #[weak] size,
-        #[weak] gap,
+        #[strong]
+        state,
+        #[weak]
+        size,
+        #[weak]
+        gap,
         move |_| {
-            let (height, spacing) = state.catalog.recall::<(f32, f32)>(GRID_SIZES).unwrap_or((justified::ROW_HEIGHT, justified::SPACING));
+            let (height, spacing) =
+                state.catalog.recall::<(f32, f32)>(GRID_SIZES).unwrap_or((justified::ROW_HEIGHT, justified::SPACING));
             syncing.set(true);
             size.set_value(height as f64);
             gap.set_value(spacing as f64);
@@ -534,7 +617,6 @@ fn build_grid_sizes(state: &App) -> gtk::MenuButton {
     ));
     let sizes = gtk::MenuButton::new();
     sizes.set_icon_name("view-grid-symbolic");
-    sizes.add_css_class("raised-control");
     sizes.set_tooltip_text(Some("Size of the photographs and the space between them"));
     sizes.set_popover(Some(&popover));
     sizes
@@ -550,11 +632,24 @@ mod tests {
         assert!(facets(&Filter::default(), None, None, None, &none).is_empty());
         let filter = Filter { min_rating: 3, flag: Some(Flag::Picked), best_of_burst: true, ..Filter::default() };
         let narrow = filter_menu::Narrow { place: Some("Kyoto".into()), date: Some("2024-03".into()), ..none.clone() };
-        let chips: Vec<String> = facets(&filter, Some(Path::new("2024/Rome")), Some("bride with bouquet"), Some("bouquet"), &narrow)
-            .into_iter()
-            .map(|(_, label)| label)
-            .collect();
-        assert_eq!(chips, ["★ 3+", "Picked", "Best of Each Burst", "2024/Rome", "Words: bride with bouquet", "bouquet", "Kyoto", "March 2024"]);
+        let chips: Vec<String> =
+            facets(&filter, Some(Path::new("2024/Rome")), Some("bride with bouquet"), Some("bouquet"), &narrow)
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect();
+        assert_eq!(
+            chips,
+            [
+                "★ 3+",
+                "Picked",
+                "Best of Each Burst",
+                "2024/Rome",
+                "Words: bride with bouquet",
+                "bouquet",
+                "Kyoto",
+                "March 2024"
+            ]
+        );
         let mut cleared = filter.clone();
         for facet in EVERY_FACET {
             let_through(&mut cleared, facet);

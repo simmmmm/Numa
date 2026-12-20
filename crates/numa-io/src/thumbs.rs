@@ -37,7 +37,8 @@ fn key(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> String {
             text.push_str("\0faces");
         }
     }
-    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
+    let hash =
+        text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
     format!("{hash:016x}.jpg")
 }
 
@@ -78,9 +79,7 @@ pub const STEPS: [u32; 4] = [640, 960, 1280, 1920];
 
 fn at_least(max_edge: u32) -> impl Iterator<Item = u32> {
 
-    let ladder = (max_edge != LIBRARY_EDGE)
-        .then_some(STEPS)
-        .unwrap_or_default();
+    let ladder = if max_edge != LIBRARY_EDGE { STEPS } else { Default::default() };
     std::iter::once(max_edge).chain(ladder.into_iter().filter(move |step| *step > max_edge))
 }
 
@@ -95,7 +94,11 @@ fn stood_in(path: &Path) -> Option<PathBuf> {
 }
 
 pub(crate) fn stand_in(path: PathBuf, file: PathBuf) {
-    STAND_INS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_or_insert_with(HashMap::new).insert(path, file);
+    STAND_INS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(path, file);
 }
 
 pub(crate) fn forget_stand_in(path: &Path) {
@@ -113,7 +116,10 @@ pub(crate) fn forget_stand_ins(root: &Path) {
 pub(crate) fn largest_cached(path: &Path, mtime: i64, edits: Option<&str>) -> Option<PathBuf> {
     let edges = || STEPS.into_iter().rev().chain([LIBRARY_EDGE]);
     let wanted = edits.into_iter().flat_map(move |edits| edges().map(move |edge| (edge, Some(edits))));
-    wanted.chain(edges().map(|edge| (edge, None))).map(|(edge, edits)| cache_path(path, mtime, edge, edits)).find(|file| file.exists())
+    wanted
+        .chain(edges().map(|edge| (edge, None)))
+        .map(|(edge, edits)| cache_path(path, mtime, edge, edits))
+        .find(|file| file.exists())
 }
 
 fn candidates(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> impl Iterator<Item = PathBuf> {
@@ -149,6 +155,18 @@ pub fn load_cached(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) 
         }
         .into_rgb8(),
     )
+}
+
+pub fn developed(path: &Path, edits: Option<String>) -> Option<String> {
+    edits.or_else(|| {
+        crate::raw::is_raw(path)
+            .then(|| serde_json::to_string(&numa_core::document::Document::new(path.display().to_string())).ok())
+            .flatten()
+    })
+}
+
+pub fn cover_edge(asked: u32) -> u32 {
+    asked.clamp(1024, 4096).div_ceil(512) * 512
 }
 
 pub fn load(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> Result<RgbImage, String> {
@@ -215,7 +233,9 @@ fn from_larger(path: &Path, mtime: i64, max_edge: u32, edits: Option<&str>) -> O
     if max_edge != LIBRARY_EDGE {
         return None;
     }
-    let larger = STEPS.into_iter().find_map(|step| candidates(path, mtime, step, edits).find_map(|cached| image::open(&cached).ok()))?;
+    let larger = STEPS
+        .into_iter()
+        .find_map(|step| candidates(path, mtime, step, edits).find_map(|cached| image::open(&cached).ok()))?;
     Some(shrunk(larger, max_edge).into_rgb8())
 }
 
@@ -345,8 +365,7 @@ pub fn cached_size(path: &Path, mtime: i64, max_edge: u32) -> Option<(u32, u32)>
             let width = u16::from_be_bytes([frame[3], frame[4]]) as u32;
             return (width > 0 && height > 0).then_some((width, height));
         }
-        std::io::copy(&mut reader.by_ref().take(length.checked_sub(2)? as u64), &mut std::io::sink())
-            .ok()?;
+        std::io::copy(&mut reader.by_ref().take(length.checked_sub(2)? as u64), &mut std::io::sink()).ok()?;
     }
 }
 
@@ -368,7 +387,8 @@ mod tests {
         }
         assert_eq!(prune_dir(&dir, 400), 0, "at the budget");
         assert_eq!(prune_dir(&dir, 300), 200, "down to 225: the two oldest go");
-        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut left: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["1.jpg", "3.jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -397,7 +417,11 @@ mod tests {
     #[test]
     fn a_schema_stamp_does_not_rename_an_edited_thumbnail() {
         let before = r#"{"source":{"path":"a/b.RAF"},"operations":[],"moment":7}"#;
-        assert_eq!(key(Path::new("a/b.RAF"), 1, 320, Some(before)), "fd0348f10de28b8e.jpg", "the name it was made under");
+        assert_eq!(
+            key(Path::new("a/b.RAF"), 1, 320, Some(before)),
+            "fd0348f10de28b8e.jpg",
+            "the name it was made under"
+        );
         for stamp in [1, numa_core::document::SCHEMA, 12] {
             let stamped = format!("{},\"schema\":{stamp}}}", &before[..before.len() - 1]);
             assert_eq!(key(Path::new("a/b.RAF"), 1, 320, Some(&stamped)), "fd0348f10de28b8e.jpg", "{stamped}");
@@ -408,14 +432,22 @@ mod tests {
         assert!(written.ends_with(&format!(",\"schema\":{}}}", numa_core::document::SCHEMA)), "{written}");
         assert_eq!(unstamped(&written), written.rsplit_once(",\"schema\"").unwrap().0.to_string() + "}");
         assert_eq!(unstamped(r#"{"caption":"x,\"schema\":2"}"#), r#"{"caption":"x,\"schema\":2"}"#);
-        assert_ne!(key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":8}"#)), key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":7}"#)));
+        assert_ne!(
+            key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":8}"#)),
+            key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"moment":7}"#))
+        );
     }
 
     #[test]
     fn a_thumbnail_name_does_not_depend_on_the_build() {
-        assert_eq!(key(Path::new("2024/Holiday/DSCF0001.RAF"), 1_700_000_000, 320, None), key(Path::new("2024/Holiday/DSCF0001.RAF"), 1_700_000_000, 320, None));
+        assert_eq!(
+            key(Path::new("2024/Holiday/DSCF0001.RAF"), 1_700_000_000, 320, None),
+            key(Path::new("2024/Holiday/DSCF0001.RAF"), 1_700_000_000, 320, None)
+        );
         let text = format!("{CACHE_VERSION}\0a/b.RAF\01\0320");
-        let expected = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
+        let expected = text
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3));
         assert_eq!(key(Path::new("a/b.RAF"), 1, 320, None), format!("{expected:016x}.jpg"));
 
         let edited = key(Path::new("a/b.RAF"), 1, 320, Some(r#"{"exposure":0.5}"#));
@@ -434,12 +466,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("numa-thumbs-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("photo.png");
-        RgbImage::from_fn(900, 600, |x, y| image::Rgb([x as u8, y as u8, 9]))
-            .save(&source)
-            .unwrap();
+        RgbImage::from_fn(900, 600, |x, y| image::Rgb([x as u8, y as u8, 9])).save(&source).unwrap();
 
         let first = load(&source, MTIME, 200, None).unwrap();
         assert_eq!((first.width(), first.height()), (200, 133));
@@ -464,7 +496,9 @@ mod tests {
     #[test]
     fn the_librarys_size_is_made_from_a_bigger_one_kept() {
         const MTIME: i64 = 1_700_000_000;
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let gone = std::env::temp_dir().join(format!("numa-thumbs-larger-{}", std::process::id())).join("photo.raf");
         for edits in [None, Some("{\"an\":\"edit\"}")] {
             assert!(load(&gone, MTIME, LIBRARY_EDGE, edits).is_err(), "nothing kept, nothing to decode");
@@ -487,7 +521,9 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("numa-thumbs-edited-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         std::fs::create_dir_all(&dir).unwrap();
         let source = dir.join("photo.png");
         RgbImage::from_pixel(300, 200, image::Rgb([128, 128, 128])).save(&source).unwrap();
@@ -501,7 +537,8 @@ mod tests {
 
         let grey = |image: &RgbImage| image.get_pixel(image.width() / 2, image.height() / 2).0[0];
         assert!(
-            grey(&load(&source, MTIME, 64, Some(&dark)).unwrap()) < grey(&load(&source, MTIME, 64, Some(&bright)).unwrap()),
+            grey(&load(&source, MTIME, 64, Some(&dark)).unwrap())
+                < grey(&load(&source, MTIME, 64, Some(&bright)).unwrap()),
             "two stops apart has to look two stops apart"
         );
 
@@ -522,7 +559,9 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("numa-thumbs-library-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let here = dir.join("here");
         std::fs::create_dir_all(here.join(LIBRARY_DIR)).unwrap();
         std::fs::create_dir_all(here.join("shoot")).unwrap();
@@ -542,5 +581,17 @@ mod tests {
         assert!(load(&moved, MTIME, LIBRARY_EDGE, None).is_ok());
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cover_of_a_raw_without_edits_is_developed_and_its_edge_is_kept_to_a_few_sizes() {
+        assert!(developed(Path::new("/p/DSCF0001.RAF"), None).is_some_and(|json| json.contains("DSCF0001.RAF")));
+        assert_eq!(developed(Path::new("/p/a.jpg"), None), None, "a JPEG is its own picture");
+        assert_eq!(
+            developed(Path::new("/p/a.RAF"), Some("{mine}".into())).as_deref(),
+            Some("{mine}"),
+            "its own edits stay"
+        );
+        assert_eq!((cover_edge(300), cover_edge(2304), cover_edge(9000)), (1024, 2560, 4096));
     }
 }

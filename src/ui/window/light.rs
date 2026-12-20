@@ -51,11 +51,10 @@ pub(super) fn build_light(
 
     let auto_tone_button = state.light.auto.clone();
     word_or_spinner(&auto_tone_button, "Auto", &state.light.auto_waiting);
-    auto_tone_button.set_tooltip_text(Some(
-        "Level the photograph and set its light from what is in it (A)",
-    ));
+    auto_tone_button.set_tooltip_text(Some("Level the photograph and set its light from what is in it (A)"));
     auto_tone_button.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
 
         move |_| auto_press(&state)
     ));
@@ -89,7 +88,8 @@ pub(super) fn build_tone_curve(state: &App, global_only: &dyn Fn(&gtk::Widget)) 
     area.set_focusable(true);
 
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| {
 
             let open = state.open.borrow();
@@ -146,8 +146,10 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
 
     let drag = gtk::GestureDrag::new();
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] held,
+        #[strong]
+        state,
+        #[strong]
+        held,
         move |_, x, y| {
             let Some(press) = curve_point(&state, x, y) else { return };
             let grabbed = with_curve(&state, |curve| {
@@ -170,8 +172,10 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] held,
+        #[strong]
+        state,
+        #[strong]
+        held,
         move |gesture, dx, dy| {
             let Some((index, from, press)) = held.get() else { return };
             let Some((sx, sy)) = gesture.start_point() else { return };
@@ -182,8 +186,10 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
         }
     ));
     drag.connect_drag_end(glib::clone!(
-        #[strong] state,
-        #[strong] held,
+        #[strong]
+        state,
+        #[strong]
+        held,
         move |gesture, dx, dy| {
 
             if let (Some((index, _, _)), Some((sx, sy))) = (held.get(), gesture.start_point()) {
@@ -204,7 +210,8 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
     let remove = gtk::GestureClick::new();
     remove.set_button(gtk::gdk::BUTTON_SECONDARY);
     remove.connect_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, x, y| {
             let Some([at, _]) = curve_point(&state, x, y) else { return };
 
@@ -229,7 +236,8 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
     let twice = gtk::GestureClick::new();
     twice.set_button(gtk::gdk::BUTTON_PRIMARY);
     twice.connect_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, presses, _, _| {
             if presses == 2 {
                 with_curve(&state, |curve| *curve = Curve::identity());
@@ -242,17 +250,19 @@ fn curve_gestures(state: &App, area: &gtk::DrawingArea) {
     area.add_controller(curve_keys(state));
 }
 
-const CURVE_HINT: &str = "Drag to shape · right-click a point to remove";
 const CURVE_KEYS: &str = "Drag to shape · right-click a point to remove\n← → choose a point · ↑ ↓ its Out · Alt+← → its In · Shift for 10 · Return adds one · Delete removes it";
 
 fn curve_footer(state: &App) -> gtk::Widget {
-    let hint = gtk::Label::new(Some(CURVE_HINT));
+
+    let hint = gtk::Label::new(None);
     hint.set_xalign(0.0);
     hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
     hint.add_css_class("caption");
     hint.add_css_class("curve-hint");
     let values = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for (index, (word, entry)) in [("In", &state.light.curve_in), ("→ Out", &state.light.curve_out)].into_iter().enumerate() {
+    for (index, (word, entry)) in
+        [("In", &state.light.curve_in), ("→ Out", &state.light.curve_out)].into_iter().enumerate()
+    {
         let label = gtk::Label::new(Some(word));
         label.add_css_class("curve-hint");
         values.append(&label);
@@ -263,7 +273,8 @@ fn curve_footer(state: &App) -> gtk::Widget {
         entry.add_css_class("curve-value");
         entry.update_property(&[gtk::accessible::Property::Label(if index == 0 { "In" } else { "Out" })]);
         entry.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |entry| {
                 let Some(chosen) = state.light.curve_chosen.get() else { return };
                 let Ok(typed) = entry.text().trim().parse::<f32>() else { return };
@@ -283,7 +294,8 @@ fn curve_footer(state: &App) -> gtk::Widget {
     remove.add_css_class("row-accessory");
     remove.set_tooltip_text(Some("Remove Point"));
     remove.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| remove_chosen_point(&state)
     ));
 
@@ -350,7 +362,8 @@ fn curve_keys(state: &App) -> gtk::EventControllerKey {
     use gtk::gdk::Key;
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, modifiers| {
             let Some(points) = shown_curve(&state).map(|curve| curve.points().to_vec()) else {
                 return glib::Propagation::Proceed;
@@ -366,9 +379,15 @@ fn curve_keys(state: &App) -> gtk::EventControllerKey {
                 (Key::Left | Key::Right, Some(chosen)) if alt => {
                     nudge(&state, chosen, [if key == Key::Left { -step } else { step }, 0.0]);
                 }
-                (Key::Left, _) => state.light.curve_chosen.set(Some(chosen.map_or(0, |chosen| chosen.saturating_sub(1)))),
-                (Key::Right, _) => state.light.curve_chosen.set(Some(chosen.map_or(0, |chosen| (chosen + 1).min(points.len() - 1)))),
-                (Key::Up | Key::Down, Some(chosen)) => nudge(&state, chosen, [0.0, if key == Key::Down { -step } else { step }]),
+                (Key::Left, _) => {
+                    state.light.curve_chosen.set(Some(chosen.map_or(0, |chosen| chosen.saturating_sub(1))))
+                }
+                (Key::Right, _) => {
+                    state.light.curve_chosen.set(Some(chosen.map_or(0, |chosen| (chosen + 1).min(points.len() - 1))))
+                }
+                (Key::Up | Key::Down, Some(chosen)) => {
+                    nudge(&state, chosen, [0.0, if key == Key::Down { -step } else { step }])
+                }
                 (Key::Return | Key::KP_Enter, _) => {
                     let from = chosen.unwrap_or(0).min(points.len().saturating_sub(2));
                     let x = (points[from][0] + points[from + 1][0]) / 2.0;
@@ -433,7 +452,8 @@ fn curve_line(state: &App) -> (gtk::Box, gtk::Box) {
             first = Some(button.clone());
         }
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| {
                 if button.is_active() {
                     state.light.curve_channel.set(index);
@@ -457,7 +477,8 @@ fn curve_line(state: &App) -> (gtk::Box, gtk::Box) {
     reset.set_valign(gtk::Align::Center);
     reset.set_visible(false);
     reset.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let channel = state.light.curve_channel.get();
             for each in 0..4 {
@@ -516,10 +537,7 @@ pub(super) fn curve_point(state: &App, x: f64, y: f64) -> Option<[f32; 2]> {
     }
 
     let (left, top, plot_width, plot_height) = plot_rect(width, height);
-    Some([
-        ((x - left) / plot_width).clamp(0.0, 1.0) as f32,
-        (1.0 - (y - top) / plot_height).clamp(0.0, 1.0) as f32,
-    ])
+    Some([((x - left) / plot_width).clamp(0.0, 1.0) as f32, (1.0 - (y - top) / plot_height).clamp(0.0, 1.0) as f32])
 }
 
 fn curve_scope(state: &App) -> CurveScope {

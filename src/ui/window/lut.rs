@@ -17,7 +17,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     remove.add_css_class("label-action");
     remove.set_tooltip_text(Some("Remove LUT"));
     remove.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| choose(&state, None)
     ));
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -30,7 +31,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     set_neutral(&amount, 100.0);
     let row = slider_row(state, "Amount", &amount, Readout::Positive(0));
     amount.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |amount| {
             if state.applying.get() {
                 return;
@@ -51,6 +53,7 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let note = gtk::Label::new(Some("Choose a LUT to set its amount here."));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     let slot = gtk::Stack::new();
     slot.add_named(&row, Some("amount"));
@@ -88,13 +91,16 @@ pub(super) fn more_button(state: &App) -> gtk::MenuButton {
     let actions = gio::SimpleActionGroup::new();
     let import = gio::SimpleAction::new("import", None);
     import.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] more,
+        #[strong]
+        state,
+        #[weak]
+        more,
         move |_, _| choose_files(&state, more.upcast_ref())
     ));
     let folder = gio::SimpleAction::new("folder", None);
     folder.connect_activate(glib::clone!(
-        #[weak] more,
+        #[weak]
+        more,
         move |_, _| open_folder(more.upcast_ref(), Kind::Luts.folder())
     ));
     actions.add_action(&import);
@@ -119,8 +125,7 @@ pub(super) fn write(state: &App) {
     name.set_text(&match lut {
         Some(choice) => format!("Amount · {}", Kind::Luts.title(&choice.name).0),
         None => "Amount".to_string(),
-    }
-    .to_uppercase());
+    });
 }
 
 pub(super) fn choose(state: &App, chosen: Option<&str>) {
@@ -175,9 +180,13 @@ fn open_folder(button: &gtk::Widget, dir: std::path::PathBuf) {
         log::warn!("could not create {}: {err}", dir.display());
     }
     let window = button.root().and_downcast::<gtk::Window>();
-    gtk::FileLauncher::new(Some(&gio::File::for_path(&dir))).launch(window.as_ref(), None::<&gio::Cancellable>, |result| {
-        if let Err(err) = result {
-            log::warn!("could not open the LUT folder: {err}");
-        }
-    });
+    gtk::FileLauncher::new(Some(&gio::File::for_path(&dir))).launch(
+        window.as_ref(),
+        None::<&gio::Cancellable>,
+        |result| {
+            if let Err(err) = result {
+                log::warn!("could not open the LUT folder: {err}");
+            }
+        },
+    );
 }

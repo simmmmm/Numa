@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
-use numa_core::image::LinearImage;
 use crate::align;
+use numa_core::image::LinearImage;
 
 const NOISE_FLOOR: f32 = 0.02;
 
@@ -46,10 +46,7 @@ pub fn merge(frames: &[Frame]) -> Result<LinearImage, String> {
         }
     }
 
-    let reference = frames
-        .iter()
-        .map(|frame| frame.exposure)
-        .fold(f32::MIN, f32::max);
+    let reference = frames.iter().map(|frame| frame.exposure).fold(f32::MIN, f32::max);
 
     let mut order: Vec<usize> = (0..frames.len()).collect();
     order.sort_by(|&a, &b| frames[a].exposure.total_cmp(&frames[b].exposure));
@@ -63,47 +60,45 @@ pub fn merge(frames: &[Frame]) -> Result<LinearImage, String> {
 
     let mut data = vec![0.0f32; (width as usize) * (height as usize) * 3];
 
-    data.par_chunks_exact_mut(3)
-        .enumerate()
-        .for_each(|(index, target)| {
-            let (x, y) = ((index as i64) % columns, (index as i64) / columns);
+    data.par_chunks_exact_mut(3).enumerate().for_each(|(index, target)| {
+        let (x, y) = ((index as i64) % columns, (index as i64) / columns);
 
-            let at = |frame: usize| {
-                let (fx, fy) = (x + shifts[frame].0 as i64, y + shifts[frame].1 as i64);
-                ((0..columns).contains(&fx) && (0..rows).contains(&fy)).then(|| (fy * columns + fx) as usize * 3)
-            };
-            let mut sum = [0.0f32; 3];
-            let mut total = 0.0f32;
+        let at = |frame: usize| {
+            let (fx, fy) = (x + shifts[frame].0 as i64, y + shifts[frame].1 as i64);
+            ((0..columns).contains(&fx) && (0..rows).contains(&fy)).then(|| (fy * columns + fx) as usize * 3)
+        };
+        let mut sum = [0.0f32; 3];
+        let mut total = 0.0f32;
 
-            for (number, frame) in frames.iter().enumerate() {
-                let Some(offset) = at(number) else { continue };
-                let pixel = &frame.image.data[offset..offset + 3];
-                let w = weight(pixel);
-                if w <= 0.0 {
-                    continue;
-                }
-
-                let scale = reference / frame.exposure;
-                for channel in 0..3 {
-                    sum[channel] += w * pixel[channel] * scale;
-                }
-                total += w;
+        for (number, frame) in frames.iter().enumerate() {
+            let Some(offset) = at(number) else { continue };
+            let pixel = &frame.image.data[offset..offset + 3];
+            let w = weight(pixel);
+            if w <= 0.0 {
+                continue;
             }
 
-            if total > 1e-6 {
-                for channel in 0..3 {
-                    target[channel] = sum[channel] / total;
-                }
-            } else {
-
-                let (fallback, offset) = at(darkest)
-                    .map_or((&frames[anchor], index * 3), |offset| (&frames[darkest], offset));
-                let scale = reference / fallback.exposure;
-                for channel in 0..3 {
-                    target[channel] = fallback.image.data[offset + channel] * scale;
-                }
+            let scale = reference / frame.exposure;
+            for channel in 0..3 {
+                sum[channel] += w * pixel[channel] * scale;
             }
-        });
+            total += w;
+        }
+
+        if total > 1e-6 {
+            for channel in 0..3 {
+                target[channel] = sum[channel] / total;
+            }
+        } else {
+
+            let (fallback, offset) =
+                at(darkest).map_or((&frames[anchor], index * 3), |offset| (&frames[darkest], offset));
+            let scale = reference / fallback.exposure;
+            for channel in 0..3 {
+                target[channel] = fallback.image.data[offset + channel] * scale;
+            }
+        }
+    });
 
     Ok(LinearImage {
         white_point: None,
@@ -136,10 +131,7 @@ mod tests {
 
     fn frame(values: &[[f32; 3]], exposure: f32) -> Frame {
         let data: Vec<f32> = values.iter().flatten().copied().collect();
-        Frame {
-            image: LinearImage::new(values.len() as u32, 1, data),
-            exposure,
-        }
+        Frame { image: LinearImage::new(values.len() as u32, 1, data), exposure }
     }
 
     #[test]
@@ -157,11 +149,7 @@ mod tests {
     #[test]
     fn agreeing_frames_land_on_the_same_radiance() {
 
-        let merged = merge(&[
-            frame(&[[0.4; 3]], 4.0),
-            frame(&[[0.1; 3]], 1.0),
-        ])
-        .unwrap();
+        let merged = merge(&[frame(&[[0.4; 3]], 4.0), frame(&[[0.1; 3]], 1.0)]).unwrap();
 
         assert!((merged.data[0] - 0.4).abs() < 1e-4, "got {}", merged.data[0]);
     }
@@ -169,11 +157,7 @@ mod tests {
     #[test]
     fn the_dark_frame_rescues_a_clipped_highlight() {
 
-        let merged = merge(&[
-            frame(&[[1.0; 3]], 4.0),
-            frame(&[[0.5; 3]], 1.0),
-        ])
-        .unwrap();
+        let merged = merge(&[frame(&[[1.0; 3]], 4.0), frame(&[[0.5; 3]], 1.0)]).unwrap();
 
         assert!(merged.data[0] > 1.8, "clipped highlight not recovered: {}", merged.data[0]);
     }
@@ -181,22 +165,14 @@ mod tests {
     #[test]
     fn the_bright_frame_rescues_a_noisy_shadow() {
 
-        let merged = merge(&[
-            frame(&[[0.24; 3]], 4.0),
-            frame(&[[0.001; 3]], 1.0),
-        ])
-        .unwrap();
+        let merged = merge(&[frame(&[[0.24; 3]], 4.0), frame(&[[0.001; 3]], 1.0)]).unwrap();
 
         assert!((merged.data[0] - 0.24).abs() < 0.02, "shadow came from the noise: {}", merged.data[0]);
     }
 
     #[test]
     fn a_pixel_clipped_in_every_frame_still_reads_bright() {
-        let merged = merge(&[
-            frame(&[[1.0; 3]], 4.0),
-            frame(&[[1.0; 3]], 1.0),
-        ])
-        .unwrap();
+        let merged = merge(&[frame(&[[1.0; 3]], 4.0), frame(&[[1.0; 3]], 1.0)]).unwrap();
 
         assert!(merged.data[0] >= 1.0, "fell into a hole: {}", merged.data[0]);
         assert!(merged.data[0].is_finite());

@@ -57,9 +57,12 @@ pub(super) fn caption_group(state: &App, id: i64) -> adw::PreferencesGroup {
 
     let waiting: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     buffer.connect_changed(glib::clone!(
-        #[strong] waiting,
-        #[strong] keep,
-        #[weak] hint,
+        #[strong]
+        waiting,
+        #[strong]
+        keep,
+        #[weak]
+        hint,
         move |buffer| {
             hint.set_visible(buffer.char_count() == 0);
 
@@ -96,19 +99,23 @@ pub(super) fn caption_group(state: &App, id: i64) -> adw::PreferencesGroup {
     };
     let focus = gtk::EventControllerFocus::new();
     focus.connect_leave(glib::clone!(
-        #[strong] leave,
+        #[strong]
+        leave,
         move |_| leave()
     ));
     text.add_controller(focus);
     text.connect_unrealize(glib::clone!(
-        #[strong] leave,
+        #[strong]
+        leave,
         move |_| leave()
     ));
 
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[weak] text,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[weak]
+        text,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, key, _, _| {
             if key != gtk::gdk::Key::Escape {
                 return glib::Propagation::Proceed;

@@ -15,8 +15,11 @@ fn unpacked(bytes: &[u8]) -> Vec<u8> {
 
 fn row(who: &str, id: i64) -> Value {
     let months = ask("GET", "/api/v1/timeline", Some(who), "", "").json();
-    let months: Vec<String> = months.as_array().unwrap().iter().map(|month| month["month"].as_str().unwrap().to_string()).collect();
-    let rows = months.iter().flat_map(|month| ask("GET", &format!("/api/v1/timeline/{month}"), Some(who), "", "").json().as_array().unwrap().clone());
+    let months: Vec<String> =
+        months.as_array().unwrap().iter().map(|month| month["month"].as_str().unwrap().to_string()).collect();
+    let rows = months.iter().flat_map(|month| {
+        ask("GET", &format!("/api/v1/timeline/{month}"), Some(who), "", "").json().as_array().unwrap().clone()
+    });
     rows.into_iter().find(|row| row["id"] == id).expect("the photograph is on the timeline")
 }
 
@@ -33,7 +36,10 @@ fn a_kept_list_follows_a_mark() {
     assert_eq!((after["rating"].as_i64(), after["flag"].as_str()), (Some(4), Some("pick")));
 
     assert_eq!(row(&fixture.sam, id)["rating"], 4);
-    assert_eq!(ask("PUT", &format!("/api/v1/photos/{id}/marks"), Some(&who), r#"{"rating":0,"flag":"none"}"#, "").status, 200);
+    assert_eq!(
+        ask("PUT", &format!("/api/v1/photos/{id}/marks"), Some(&who), r#"{"rating":0,"flag":"none"}"#, "").status,
+        200
+    );
     assert_eq!(row(&who, id)["rating"], 0);
 }
 
@@ -76,7 +82,8 @@ fn a_long_list_comes_packed() {
     let plain = ask("GET", &format!("/api/v1/timeline/{month}"), Some(&fixture.sam), "", "");
     let packed = ask("GET", &format!("/api/v1/timeline/{month}"), Some(&fixture.sam), "", GZIP);
 
-    let ids = |list: Value| list.as_array().unwrap().iter().map(|row| row["id"].as_i64().unwrap()).collect::<Vec<i64>>();
+    let ids =
+        |list: Value| list.as_array().unwrap().iter().map(|row| row["id"].as_i64().unwrap()).collect::<Vec<i64>>();
     let listed = ids(plain.json());
     assert!(!listed.is_empty());
     match plain.body.len() >= 1024 {

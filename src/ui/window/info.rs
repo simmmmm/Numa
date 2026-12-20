@@ -13,8 +13,10 @@ pub(super) fn build_histogram_hud(state: &App) -> gtk::Box {
     hud.append(&graph);
     state.editor_page.actions.add_action(&gio::PropertyAction::new("histogram", &graph, "visible"));
     let follow = glib::clone!(
-        #[weak] hud,
-        move |stack: &gtk::Stack| hud.set_visible(matches!(stack.visible_child_name().as_deref(), Some("light" | "colour")))
+        #[weak]
+        hud,
+        move |stack: &gtk::Stack| hud
+            .set_visible(matches!(stack.visible_child_name().as_deref(), Some("light" | "colour")))
     );
     follow(&state.panel.stack);
     state.panel.stack.connect_visible_child_name_notify(follow);
@@ -25,19 +27,15 @@ pub(super) fn build_histogram(state: &App) -> gtk::Box {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
 
     let area = state.info.histogram_area.clone();
-    area.set_content_width(192);
-    area.set_content_height(60);
     area.add_css_class("histogram");
 
     let histogram = state.info.histogram.clone();
     let (scope, kind) = (state.info.scope.clone(), state.info.scope_kind.clone());
-    area.set_draw_func(move |_, context, width, height| {
-        match (kind.get(), scope.borrow().as_ref()) {
-            (render::scope::Kind::Histogram, _) | (_, None) => {
-                draw_histogram(context, width as f64, height as f64, histogram.borrow().as_ref())
-            }
-            (_, Some(scope)) => draw_scope(context, width as f64, height as f64, scope),
+    area.set_draw_func(move |area, context, width, height| match (kind.get(), scope.borrow().as_ref()) {
+        (render::scope::Kind::Histogram, _) | (_, None) => {
+            draw_histogram(context, width as f64, height as f64, histogram.borrow().as_ref())
         }
+        (_, Some(scope)) => draw_scope(area, context, width as f64, height as f64, scope),
     });
 
     let stacked = gtk::Overlay::new();
@@ -56,7 +54,8 @@ pub(super) fn build_histogram(state: &App) -> gtk::Box {
         button.set_margin_end(4);
         button.set_margin_top(4);
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| request_render(&state)
         ));
         stacked.add_overlay(button);
@@ -70,17 +69,21 @@ pub(super) fn build_histogram(state: &App) -> gtk::Box {
 const SCOPE_SETTING: &str = "scope";
 
 fn install_scope_menu(state: &App, area: &gtk::DrawingArea, stacked: &gtk::Overlay) {
-    let saved = state.catalog.setting(SCOPE_SETTING).map(|name| render::scope::Kind::from_name(&name)).unwrap_or_default();
+    let saved =
+        state.catalog.setting(SCOPE_SETTING).map(|name| render::scope::Kind::from_name(&name)).unwrap_or_default();
     state.info.scope_kind.set(saved);
+    size_for(area, saved);
 
     let action = gio::SimpleAction::new_stateful("kind", Some(glib::VariantTy::STRING), &saved.name().to_variant());
     action.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, name| {
             let Some(name) = name.and_then(|name| name.str()) else { return };
             let kind = render::scope::Kind::from_name(name);
             action.set_state(&kind.name().to_variant());
             state.info.scope_kind.set(kind);
+            size_for(&state.info.histogram_area, kind);
             let _ = state.catalog.set_setting(SCOPE_SETTING, kind.name());
             state.info.histogram_area.queue_draw();
             request_render(&state);
@@ -102,7 +105,8 @@ fn install_scope_menu(state: &App, area: &gtk::DrawingArea, stacked: &gtk::Overl
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_SECONDARY);
     click.connect_pressed(glib::clone!(
-        #[weak] popover,
+        #[weak]
+        popover,
         move |_, _, x, y| {
             popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
             popover.popup();
@@ -126,11 +130,13 @@ fn install_scope_menu(state: &App, area: &gtk::DrawingArea, stacked: &gtk::Overl
     stacked.add_overlay(&chevron);
     let hover = gtk::EventControllerMotion::new();
     hover.connect_enter(glib::clone!(
-        #[weak] chevron,
+        #[weak]
+        chevron,
         move |_, _, _| chevron.set_opacity(1.0)
     ));
     hover.connect_leave(glib::clone!(
-        #[weak] chevron,
+        #[weak]
+        chevron,
         move |_| {
             if !chevron.is_active() {
                 chevron.set_opacity(0.0);
@@ -140,7 +146,22 @@ fn install_scope_menu(state: &App, area: &gtk::DrawingArea, stacked: &gtk::Overl
     stacked.add_controller(hover);
 }
 
-fn draw_scope(context: &gtk::cairo::Context, width: f64, height: f64, scope: &render::scope::Scope) {
+fn size_for(area: &gtk::DrawingArea, kind: render::scope::Kind) {
+    let (width, height) = match kind {
+        render::scope::Kind::Histogram => (192, 60),
+        _ => (260, 93),
+    };
+    area.set_content_width(width);
+    area.set_content_height(height);
+}
+
+fn draw_scope(
+    area: &gtk::DrawingArea,
+    context: &gtk::cairo::Context,
+    width: f64,
+    height: f64,
+    scope: &render::scope::Scope,
+) {
 
     let stride = scope.width as i32 * 4;
     let mut data = Vec::with_capacity(scope.rgba.len());
@@ -162,6 +183,13 @@ fn draw_scope(context: &gtk::cairo::Context, width: f64, height: f64, scope: &re
     context.source().set_filter(gtk::cairo::Filter::Good);
     let _ = context.paint();
     let _ = context.restore();
+
+    context.set_source_color(&area.color().with_alpha(0.55));
+    context.set_font_size(9.0);
+    for (label, y) in [("100", 9.0), ("50", height / 2.0 + 3.0), ("0", height - 2.0)] {
+        context.move_to(3.0, y);
+        let _ = context.show_text(label);
+    }
 }
 
 pub(super) fn draw_histogram(
@@ -222,6 +250,7 @@ pub(super) fn build_info(state: &App) -> gtk::Box {
     let label = &state.info.render_info;
     label.set_xalign(0.0);
     label.set_wrap(true);
+    label.add_css_class("body");
     label.set_selectable(true);
     label.add_css_class("profile-note");
 
@@ -243,9 +272,11 @@ pub(super) fn build_info(state: &App) -> gtk::Box {
     everything.set_child(Some(rows));
     everything.set_expanded(state.catalog.setting(EVERYTHING_SETTING).as_deref() == Some("open"));
     everything.connect_expanded_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |everything| {
-            let _ = state.catalog.set_setting(EVERYTHING_SETTING, if everything.is_expanded() { "open" } else { "shut" });
+            let _ =
+                state.catalog.set_setting(EVERYTHING_SETTING, if everything.is_expanded() { "open" } else { "shut" });
             fill_everything(&state);
         }
     ));
@@ -356,12 +387,14 @@ pub(super) fn people_group(state: &App, photo: &OpenPhoto) -> Option<adw::Prefer
             });
         };
         row.connect_apply(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |row| name(&state, row)
         ));
 
         row.connect_entry_activated(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |row| name(&state, row)
         ));
         group.add(&row);
@@ -371,7 +404,8 @@ pub(super) fn people_group(state: &App, photo: &OpenPhoto) -> Option<adw::Prefer
     on_canvas.set_title("Show the names on the photograph");
     on_canvas.set_active(state.overlays.show_face_names.get());
     on_canvas.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |row| show_face_names(&state, row.is_active())
     ));
     group.add(&on_canvas);
@@ -442,14 +476,24 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
             Some(bias) if bias != 0.0 => shot.push(("Compensation", format!("{bias:+.1} EV"))),
             _ => {}
         }
-        match clock.as_ref().and_then(|clock| Some((clock.taken?, clock.own?))) {
-            Some((taken, own)) => {
+        match clock.as_ref().and_then(|clock| Some((clock.taken?, clock.own, clock))) {
+
+            Some((taken, own, clock)) if clock.adjusted => {
+                let zone = clock.zone.as_deref().map(|zone| format!(" UTC{zone}")).unwrap_or_default();
+                shot.push(("Taken", format!("{}{zone}", numa::io::clocks::when(taken))));
+                match (own, &summary.taken) {
+                    (Some(own), _) if own != taken => shot.push(("File's time", numa::io::clocks::when(own))),
+                    (None, Some(file)) => shot.push(("File's time", file.clone())),
+                    _ => {}
+                }
+            }
+            Some((taken, Some(own), _)) => {
                 shot.push(("Taken", numa::io::clocks::when(taken)));
                 if taken != own {
                     shot.push(("Camera's clock", numa::io::clocks::when(own)));
                 }
             }
-            None => {
+            _ => {
                 if let Some(taken) = &summary.taken {
                     shot.push(("Taken", taken.clone()));
                 }
@@ -458,9 +502,8 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
     }
 
     if body.is_empty() && shot.is_empty() {
-        let empty = adw::StatusPage::new();
-        empty.set_title("No Camera Data");
-        empty.set_description(Some("This file does not say which camera took it, or how."));
+        let empty = super::kit::empty_page(numa::io::pages::Page::NoCameraData, |_| {});
+        empty.set_vexpand(false);
         empty.add_css_class("compact");
         state.info.page.append(&empty);
     }
@@ -488,10 +531,7 @@ fn append_photo_groups(state: &App, photo: &OpenPhoto) {
     if let Some(summary) = &photo.summary {
         let frame = adw::PreferencesGroup::new();
         label_group(&frame, "Frame");
-        frame.add(&fact_row(
-            "Size",
-            &format!("{} × {}", summary.sensor.0, summary.sensor.1),
-        ));
+        frame.add(&fact_row("Size", &format!("{} × {}", summary.sensor.0, summary.sensor.1)));
         frame.add(&fact_row("Resolution", &format!("{:.1} MP", summary.megapixels())));
         if let Some(bytes) = summary.file_size {
             frame.add(&fact_row("File", &format!("{:.0} MB", bytes as f64 / 1_048_576.0)));
@@ -569,7 +609,8 @@ fn mini_map(state: &App) -> Option<(gtk::Overlay, libshumate::Map, libshumate::M
     frame.set_cursor_from_name(Some("pointer"));
     let click = gtk::GestureClick::new();
     click.connect_released(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, _, _| {
             let (latitude, longitude) = AT.get();
             close_editor(&state);
@@ -592,13 +633,16 @@ pub(super) fn refresh_render_info(state: &App) {
     let (width, height) = (photo.full_size.0, photo.full_size.1);
     lines.push(match &photo.full_working {
         Some(full) => match &photo.full_working_key {
-            Some((_, FullHeld::Parts(parts))) => format!("Loaded: {} × {} full, {} part{} of it", full.width, full.height, parts.len(), if parts.len() == 1 { "" } else { "s" }),
+            Some((_, FullHeld::Parts(parts))) => format!(
+                "Loaded: {} × {} full, {} part{} of it",
+                full.width,
+                full.height,
+                parts.len(),
+                if parts.len() == 1 { "" } else { "s" }
+            ),
             _ => format!("Loaded: {} × {} full", full.width, full.height),
         },
-        None => format!(
-            "Loaded: {} × {} proxy of {width} × {height}",
-            photo.proxy.width, photo.proxy.height
-        ),
+        None => format!("Loaded: {} × {} proxy of {width} × {height}", photo.proxy.width, photo.proxy.height),
     });
 
     let zoom = state.zooming.level.get();
@@ -626,18 +670,14 @@ pub(super) fn refresh_render_info(state: &App) {
 
     let key = colour_key(&photo.document);
     if zoom > proxy_runs_out_at(photo) && !state.render.rendered_from_full.get() {
-        let key_is_stale =
-            photo.full_working.is_some() && photo.full_working_key.as_ref().is_some_and(|(held_key, _)| *held_key != key);
-        lines.push(
-            match (state.render.loading_full.get(), state.render.failed_key.borrow().as_ref() == Some(&key)) {
-                (true, _) => "Waiting: the original is being decoded".to_string(),
-                (_, true) => "Soft: the original could not be decoded".to_string(),
-                _ if key_is_stale => {
-                    "Soft: the colour changed since the original was decoded".to_string()
-                }
-                _ => "Soft: the original is not loaded".to_string(),
-            },
-        );
+        let key_is_stale = photo.full_working.is_some()
+            && photo.full_working_key.as_ref().is_some_and(|(held_key, _)| *held_key != key);
+        lines.push(match (state.render.loading_full.get(), state.render.failed_key.borrow().as_ref() == Some(&key)) {
+            (true, _) => "Waiting: the original is being decoded".to_string(),
+            (_, true) => "Soft: the original could not be decoded".to_string(),
+            _ if key_is_stale => "Soft: the colour changed since the original was decoded".to_string(),
+            _ => "Soft: the original is not loaded".to_string(),
+        });
     }
     drop(open);
 

@@ -37,7 +37,8 @@ pub(super) fn install(state: &App) {
     banner.set_use_markup(false);
     banner.set_button_label(Some("Add…"));
     banner.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| offer(&state)
     ));
 }
@@ -47,14 +48,17 @@ pub(super) fn look(state: &App) {
     if all.is_empty() || LOOKING.replace(true) {
         return;
     }
-    let libraries: Vec<PathBuf> = state.catalog.libraries().unwrap_or_default().into_iter().map(|library| library.path).collect();
+    let libraries: Vec<PathBuf> =
+        state.catalog.libraries().unwrap_or_default().into_iter().map(|library| library.path).collect();
     let state = state.clone();
     glib::spawn_future_local(async move {
         let mut found = Vec::new();
         for kept in all.iter().filter(|kept| kept.root.is_dir()) {
             let root = kept.root.clone();
-            let folders = gio::spawn_blocking(move || numa::io::catalog::photo_folders(&root)).await.unwrap_or_default();
-            let new: Vec<PathBuf> = kept.new_folders(&folders, &libraries).into_iter().map(|(folder, _)| folder).collect();
+            let folders =
+                gio::spawn_blocking(move || numa::io::catalog::photo_folders(&root)).await.unwrap_or_default();
+            let new: Vec<PathBuf> =
+                kept.new_folders(&folders, &libraries).into_iter().map(|(folder, _)| folder).collect();
             if !new.is_empty() {
                 found.push((kept.root.clone(), new));
             }
@@ -104,11 +108,19 @@ fn offer(state: &App) {
         0..=8 => names.join(", "),
         n => format!("{} and {} more", names[..8].join(", "), n - 8),
     };
-    let heading = if all.len() == 1 { "Add 1 New Folder?".to_string() } else { format!("Add {} New Folders?", all.len()) };
-    let ask = adw::AlertDialog::new(Some(&heading), Some(&format!("{listed}\n\n{} the rule you chose for {}.", if all.len() == 1 { "It fits" } else { "They fit" }, name_of(&found[0].0))));
+    let heading =
+        if all.len() == 1 { "Add 1 New Folder?".to_string() } else { format!("Add {} New Folders?", all.len()) };
+    let ask = adw::AlertDialog::new(
+        Some(&heading),
+        Some(&format!(
+            "{listed}\n\n{} the rule you chose for {}.",
+            if all.len() == 1 { "It fits" } else { "They fit" },
+            name_of(&found[0].0)
+        )),
+    );
     ask.add_response("cancel", "Cancel");
     ask.add_response("no", "Not These");
-    ask.add_response("add", if all.len() == 1 { "Add Library" } else { "Add Libraries" });
+    ask.add_response("add", if all.len() == 1 { "Add Folder" } else { "Add Folders" });
     ask.set_default_response(Some("add"));
     ask.set_close_response("cancel");
     let stack = state.stack.clone();
@@ -146,13 +158,21 @@ fn watch(state: &App, all: &[Kept]) {
     let mut monitors = Vec::new();
     for kept in all.iter().filter(|kept| kept.root.is_dir() && !libraries::far(&kept.root)) {
         for folder in std::iter::once(kept.root.clone()).chain(rules::top_folders(&kept.root)) {
-            let Ok(monitor) = gio::File::for_path(&folder).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else {
+            let Ok(monitor) = gio::File::for_path(&folder)
+                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            else {
                 continue;
             };
             monitor.connect_changed(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |_, _, _, event| {
-                    if !matches!(event, gio::FileMonitorEvent::Created | gio::FileMonitorEvent::MovedIn | gio::FileMonitorEvent::Renamed) {
+                    if !matches!(
+                        event,
+                        gio::FileMonitorEvent::Created
+                            | gio::FileMonitorEvent::MovedIn
+                            | gio::FileMonitorEvent::Renamed
+                    ) {
                         return;
                     }
                     let turn = TURN.get() + 1;
@@ -161,7 +181,8 @@ fn watch(state: &App, all: &[Kept]) {
                     glib::timeout_add_local_once(
                         std::time::Duration::from_secs(3),
                         glib::clone!(
-                            #[strong] state,
+                            #[strong]
+                            state,
                             move || {
                                 if TURN.get() == turn {
                                     look(&state);

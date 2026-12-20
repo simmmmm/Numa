@@ -40,7 +40,16 @@ impl Picture {
                     proof.apply_rgba(&mut bytes, width as usize, stride, hatch);
                 }
                 (
-                    Some(gtk::gdk::MemoryTexture::new(width as i32, height as i32, gtk::gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(bytes), stride).upcast()),
+                    Some(
+                        gtk::gdk::MemoryTexture::new(
+                            width as i32,
+                            height as i32,
+                            gtk::gdk::MemoryFormat::R8g8b8a8,
+                            &glib::Bytes::from_owned(bytes),
+                            stride,
+                        )
+                        .upcast(),
+                    ),
                     None,
                 )
             }
@@ -51,7 +60,10 @@ impl Picture {
 }
 
 fn overlay_of(state: &App) -> render::histogram::ClippingOverlay {
-    render::histogram::ClippingOverlay { shadows: state.info.shadow_clip.is_active(), highlights: state.info.highlight_clip.is_active() }
+    render::histogram::ClippingOverlay {
+        shadows: state.info.shadow_clip.is_active(),
+        highlights: state.info.highlight_clip.is_active(),
+    }
 }
 
 pub(super) struct CardAsk {
@@ -94,7 +106,12 @@ pub(super) fn ask(state: &App, photo: &OpenPhoto) -> Option<CardAsk> {
     }
 }
 
-pub(super) fn render_on_card(ask: &CardAsk, document: &Document, proxy_scale: f32, scope: render::scope::Kind) -> Option<(Picture, render::histogram::Histogram)> {
+pub(super) fn render_on_card(
+    ask: &CardAsk,
+    document: &Document,
+    proxy_scale: f32,
+    scope: render::scope::Kind,
+) -> Option<(Picture, render::histogram::Histogram)> {
     #[cfg(feature = "gpu")]
     {
         let plan = match render::card::plan(document, &ask.proxy, &ask.inputs, proxy_scale) {
@@ -135,7 +152,12 @@ pub(super) fn render_on_card(ask: &CardAsk, document: &Document, proxy_scale: f3
         };
         let picture = match rendered.pixels {
             numa::gpu::Pixels::Rgba { bytes, stride } if scoped => {
-                let rgb = bytes.chunks_exact(stride).flat_map(|row| row[..width as usize * 4].chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])).collect();
+                let rgb = bytes
+                    .chunks_exact(stride)
+                    .flat_map(|row| {
+                        row[..width as usize * 4].chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+                    })
+                    .collect();
                 Picture::Pixels(image::RgbImage::from_raw(width, height, rgb)?)
             }
             numa::gpu::Pixels::Rgba { bytes, stride } => Picture::Rgba { width, height, bytes, stride },
@@ -188,7 +210,9 @@ fn dmabuf_shown(state: &App) -> bool {
             .and_then(|native| native.renderer())
             .is_some_and(|renderer| !renderer.type_().name().contains("Cairo"));
         use numa::gpu::display::{FOURCC, MODIFIER};
-        drawn_by_card && state.canvas.display().dmabuf_formats().contains(FOURCC, MODIFIER) && numa::gpu::display::available(raw::card_frugal())
+        drawn_by_card
+            && state.canvas.display().dmabuf_formats().contains(FOURCC, MODIFIER)
+            && numa::gpu::display::available(raw::card_frugal())
     }
     #[cfg(not(feature = "gpu"))]
     {

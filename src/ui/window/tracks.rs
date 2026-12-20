@@ -37,7 +37,10 @@ fn read_and_place(path: &Path, photographs: &[PathBuf]) -> Result<(Track, Placin
     Ok((track, placing))
 }
 
-pub(super) fn import_group(frames: Vec<PathBuf>, placed: Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>) -> adw::PreferencesGroup {
+pub(super) fn import_group(
+    frames: Vec<PathBuf>,
+    placed: Rc<RefCell<HashMap<PathBuf, (f64, f64)>>>,
+) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Places");
     let row = adw::ActionRow::new();
@@ -53,9 +56,11 @@ pub(super) fn import_group(frames: Vec<PathBuf>, placed: Rc<RefCell<HashMap<Path
     let frames = Arc::new(frames);
     let result: Rc<RefCell<Option<adw::ActionRow>>> = Rc::default();
     choose.connect_clicked(glib::clone!(
-        #[weak] group,
+        #[weak]
+        group,
         move |button| {
-            let (frames, placed, result, window) = (frames.clone(), placed.clone(), result.clone(), button.root().and_downcast::<gtk::Window>());
+            let (frames, placed, result, window) =
+                (frames.clone(), placed.clone(), result.clone(), button.root().and_downcast::<gtk::Window>());
             glib::spawn_future_local(async move {
                 let Some(path) = choose_track(window).await else { return };
 
@@ -68,11 +73,20 @@ pub(super) fn import_group(frames: Vec<PathBuf>, placed: Rc<RefCell<HashMap<Path
                     Ok(Ok(((track, placing), frames))) => {
                         let mut places = placed.borrow_mut();
                         places.clear();
-                        places.extend(placing.placed.iter().map(|&(at, latitude, longitude)| (frames[at].clone(), (latitude, longitude))));
+                        places.extend(
+                            placing
+                                .placed
+                                .iter()
+                                .map(|&(at, latitude, longitude)| (frames[at].clone(), (latitude, longitude))),
+                        );
                         let (first, last) = (track.fixes[0].at, track.fixes[track.fixes.len() - 1].at);
                         set_row_title(&shown, &format!("{}, {}", track.name, days(first, last)));
                         set_row_subtitle(&shown, &said(&placing, total));
-                        let mark = gtk::Image::from_icon_name(if placing.placed.is_empty() { "dialog-warning-symbolic" } else { "object-select-symbolic" });
+                        let mark = gtk::Image::from_icon_name(if placing.placed.is_empty() {
+                            "dialog-warning-symbolic"
+                        } else {
+                            "object-select-symbolic"
+                        });
                         if placing.placed.is_empty() {
                             mark.add_css_class("dim-label");
                         }
@@ -100,25 +114,30 @@ pub(super) fn import_group(frames: Vec<PathBuf>, placed: Rc<RefCell<HashMap<Path
 }
 
 pub(super) fn install_track_action(state: &App, window: &adw::ApplicationWindow) {
-    let action = gio::SimpleAction::new("places-from-track", None);
+    let action = gio::SimpleAction::new("places-track", None);
     action.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] window,
-        move |_, _| add_places(&state, window.upcast_ref())
+        #[strong]
+        state,
+        #[weak]
+        window,
+        move |_, _| {
+            let all = state.catalog.photos_everywhere(&Filter::default()).unwrap_or_default();
+            add_places(&state, window.upcast_ref(), all);
+        }
     ));
     window.add_action(&action);
 }
 
-fn add_places(state: &App, window: &gtk::Window) {
-    let selected = selected_ids(state);
-    let photographs: Vec<(i64, PathBuf)> = {
-        let cards = state.grid.cards.borrow();
-        let ids: Vec<i64> = match selected.is_empty() {
-            true => state.grid.lazy.borrow().iter().map(|card| card.id).collect(),
-            false => selected,
-        };
-        ids.into_iter().filter_map(|id| cards.get(&id).map(|photo| (id, photo.path.clone()))).collect()
-    };
+pub(super) fn of_album(state: &App, window: &adw::ApplicationWindow, album: &str) {
+    let photos = state
+        .catalog
+        .photos_everywhere(&Filter { album: Some(album.to_string()), ..Filter::default() })
+        .unwrap_or_default();
+    add_places(state, window.upcast_ref(), photos);
+}
+
+fn add_places(state: &App, window: &gtk::Window, photos: Vec<Photo>) {
+    let photographs: Vec<(i64, PathBuf)> = photos.into_iter().map(|photo| (photo.id, photo.path)).collect();
     if photographs.is_empty() {
         state.toast("No photographs here to place");
         return;
@@ -144,7 +163,8 @@ fn add_places(state: &App, window: &gtk::Window) {
             Ok(Err(err)) => return state.toast(&format!("Could not use the track: {err}")),
             Err(_) => return state.toast("Reading the track stopped with an error"),
         };
-        let placed: Vec<(i64, f64, f64)> = placing.placed.iter().map(|&(at, latitude, longitude)| (photographs[at].0, latitude, longitude)).collect();
+        let placed: Vec<(i64, f64, f64)> =
+            placing.placed.iter().map(|&(at, latitude, longitude)| (photographs[at].0, latitude, longitude)).collect();
         if let Err(err) = state.catalog.set_positions(&placed) {
             return state.toast(&format!("The places were not kept: {err}"));
         }
@@ -154,7 +174,8 @@ fn add_places(state: &App, window: &gtk::Window) {
             toast.set_button_label(Some("Undo"));
             let ids: Vec<i64> = placed.iter().map(|(id, _, _)| *id).collect();
             toast.connect_button_clicked(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |_| {
                     if let Err(err) = state.catalog.clear_positions(&ids) {
                         state.toast(&format!("The places could not be taken back: {err}"));

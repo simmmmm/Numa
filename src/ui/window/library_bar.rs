@@ -32,7 +32,15 @@ impl Bar {
         more.set_icon_name("view-more-symbolic");
         more.set_tooltip_text(Some("More"));
         let actions = gio::SimpleActionGroup::new();
-        Self { bar, count, open: gtk::Button::with_label("Open"), rename: gtk::Button::with_label("Rename…"), more, actions, select: Rc::default() }
+        Self {
+            bar,
+            count,
+            open: gtk::Button::with_label("Open"),
+            rename: gtk::Button::with_label("Rename…"),
+            more,
+            actions,
+            select: Rc::default(),
+        }
     }
 }
 
@@ -53,14 +61,16 @@ pub(super) fn page(state: &App, stacks: &gtk::ScrolledWindow) -> gtk::Box {
     clear.add_css_class("flat");
     clear.set_tooltip_text(Some("Clear (Esc)"));
     clear.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| let_go(&state)
     ));
     bar.count.set_margin_start(4);
     bar.count.set_margin_end(8);
     let everything = gtk::Button::with_label("Select All");
     everything.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let all: Vec<i64> = SHOWN.with(|shown| shown.borrow().iter().map(|(id, _)| *id).collect());
             CHOSEN.with(|chosen| chosen.borrow_mut().0 = all);
@@ -77,7 +87,8 @@ pub(super) fn page(state: &App, stacks: &gtk::ScrolledWindow) -> gtk::Box {
     bar.bar.pack_end(&bar.rename);
     bar.bar.pack_end(&bar.open);
     bar.open.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let [library] = libraries(&state).as_slice() {
                 let library = library.clone();
@@ -87,7 +98,8 @@ pub(super) fn page(state: &App, stacks: &gtk::ScrolledWindow) -> gtk::Box {
         }
     ));
     bar.rename.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let [library] = libraries(&state).as_slice() {
                 rename_library(&state, library);
@@ -100,7 +112,8 @@ pub(super) fn page(state: &App, stacks: &gtk::ScrolledWindow) -> gtk::Box {
     page.append(&bar.bar);
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, _| match key == gtk::gdk::Key::Escape && choosing() {
             true => {
                 let_go(&state);
@@ -112,7 +125,8 @@ pub(super) fn page(state: &App, stacks: &gtk::ScrolledWindow) -> gtk::Box {
     page.add_controller(keys);
 
     state.stack.connect_visible_child_name_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |stack| {
             if stack.visible_child_name().as_deref() != Some("libraries") && choosing() {
                 let_go(&state);
@@ -126,13 +140,16 @@ fn install_more(state: &App) {
     let model = gio::Menu::new();
     let sync = gio::Menu::new();
     let actions = state.libraries.bar.actions.clone();
-    for (label, name) in [("Sync on This Device", "sync-here"), ("Sync to Numa Home", "sync-home"), ("Stop Syncing…", "stop-sync")] {
+    for (label, name) in
+        [("Sync on This Device", "sync-here"), ("Sync to Numa Home", "sync-home"), ("Stop Syncing…", "stop-sync")]
+    {
         let item = gio::MenuItem::new(Some(label), Some(&format!("chosen.{name}")));
         item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
         sync.append_item(&item);
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |action, _| {
                 let chosen = libraries(&state);
                 let_go(&state);
@@ -154,12 +171,14 @@ fn install_more(state: &App) {
     model.append_section(None, &here);
     let remove = gio::SimpleAction::new("remove", None);
     remove.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| confirm_remove(&state)
     ));
     let trash = gio::SimpleAction::new("trash", None);
     trash.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| confirm_trash(&state)
     ));
     actions.add_action(&remove);
@@ -171,10 +190,11 @@ fn install_more(state: &App) {
 
 pub(super) fn select_toggle(state: &App) -> gtk::ToggleButton {
     let select = gtk::ToggleButton::with_label("Select");
-    select.set_tooltip_text(Some("Choose libraries with a click (Esc to stop)"));
+    select.set_tooltip_text(Some("Choose folders with a click (Esc to stop)"));
     select.set_active(CHOSEN.with(|chosen| chosen.borrow().2));
     select.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |select| match select.is_active() {
             true => {
                 CHOSEN.with(|chosen| chosen.borrow_mut().2 = true);
@@ -204,7 +224,10 @@ pub(super) fn choosable(library: &Library, stack: &gtk::Overlay, button: &gtk::B
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
     click.connect_pressed(|gesture, _, _, _| {
         let held = gesture.current_event_state();
-        HELD.set((held.contains(gtk::gdk::ModifierType::CONTROL_MASK), held.contains(gtk::gdk::ModifierType::SHIFT_MASK)));
+        HELD.set((
+            held.contains(gtk::gdk::ModifierType::CONTROL_MASK),
+            held.contains(gtk::gdk::ModifierType::SHIFT_MASK),
+        ));
     });
     button.add_controller(click);
 }
@@ -225,7 +248,9 @@ fn choose(id: i64, ctrl: bool, shift: bool, order: &[i64]) -> bool {
     }
     CHOSEN.with(|chosen| {
         let (ids, anchor, _) = &mut *chosen.borrow_mut();
-        let run = anchor.and_then(|anchor| Some((order.iter().position(|one| *one == anchor)?, order.iter().position(|one| *one == id)?)));
+        let run = anchor.and_then(|anchor| {
+            Some((order.iter().position(|one| *one == anchor)?, order.iter().position(|one| *one == id)?))
+        });
         match (shift, run) {
             (true, Some((a, b))) => {
                 for one in &order[a.min(b)..=a.max(b)] {
@@ -258,8 +283,8 @@ fn libraries(state: &App) -> Vec<Library> {
 
 fn counted(n: usize) -> String {
     match n {
-        1 => "1 library".to_string(),
-        n => format!("{} libraries", places::grouped(n as i64)),
+        1 => "1 folder".to_string(),
+        n => format!("{} folders", places::grouped(n as i64)),
     }
 }
 
@@ -275,14 +300,20 @@ fn paint(state: &App) {
     }
     bar.bar.set_revealed(mode || !ids.is_empty());
     bar.count.set_text(&match ids.len() {
-        0 => "Choose libraries".to_string(),
+        0 => "Choose folders".to_string(),
         n => format!("{} chosen", counted(n)),
     });
 
     let chosen = libraries(state);
     let here = chosen.iter().all(|library| !home_sync::is_home(state, library.id));
     let offered = home_pair::offered(state, &chosen);
-    for (name, on) in [("sync-here", offered.here), ("sync-home", offered.home), ("stop-sync", offered.stop), ("remove", here), ("trash", here)] {
+    for (name, on) in [
+        ("sync-here", offered.here),
+        ("sync-home", offered.home),
+        ("stop-sync", offered.stop),
+        ("remove", here),
+        ("trash", here),
+    ] {
         if let Some(action) = bar.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(on);
         }
@@ -312,7 +343,7 @@ fn close_if_inside(state: &App, libraries: &[Library]) {
 pub(super) fn rename_library(state: &App, library: &Library) {
     let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
     let dialog = adw::AlertDialog::new(
-        Some("Rename Library"),
+        Some("Rename Folder"),
         Some("The folder itself is renamed, in its place. Other programs that remember the old name will not find it there any more."),
     );
     let field = gtk::Entry::new();
@@ -369,7 +400,16 @@ fn confirm_remove(state: &App) {
             return;
         }
         close_if_inside(&state, &chosen);
-        let removed = chosen.iter().filter(|library| state.catalog.remove_library(library.id).map_err(|err| log::warn!("{}: {err}", library.path.display())).is_ok()).count();
+        let removed = chosen
+            .iter()
+            .filter(|library| {
+                state
+                    .catalog
+                    .remove_library(library.id)
+                    .map_err(|err| log::warn!("{}: {err}", library.path.display()))
+                    .is_ok()
+            })
+            .count();
         let_go(&state);
         reload_libraries(&state);
         show_folders(&state);
@@ -425,7 +465,14 @@ fn trash(state: &App, chosen: Vec<Library>) {
         let folders: Vec<PathBuf> = chosen.iter().map(|library| library.path.clone()).collect();
         let label = format!("Moving {} to the trash…", counted(folders.len()));
         let Ok(results) = busy(&state, &label, move || {
-            folders.iter().map(|folder| gio::File::for_path(folder).trash(gio::Cancellable::NONE).map_err(|err| format!("{}: {err}", folder.display()))).collect::<Vec<_>>()
+            folders
+                .iter()
+                .map(|folder| {
+                    gio::File::for_path(folder)
+                        .trash(gio::Cancellable::NONE)
+                        .map_err(|err| format!("{}: {err}", folder.display()))
+                })
+                .collect::<Vec<_>>()
         })
         .await
         else {
@@ -436,7 +483,11 @@ fn trash(state: &App, chosen: Vec<Library>) {
         state.toast(&match failed.as_slice() {
             [] => format!("Moved {} to Trash", counted(chosen.len())),
             [only] => format!("Removed from Numa, but not moved to the trash — {only}"),
-            many => format!("Moved {}; {} could not be moved and are only removed from Numa", counted(chosen.len() - many.len()), counted(many.len())),
+            many => format!(
+                "Moved {}; {} could not be moved and are only removed from Numa",
+                counted(chosen.len() - many.len()),
+                counted(many.len())
+            ),
         });
     });
 }

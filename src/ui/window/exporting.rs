@@ -109,7 +109,11 @@ impl Work {
     }
 }
 
-fn develop_one(mut job: ExportJob, settings: &export::ExportSettings, work: &Work) -> Result<(export::Developed, PathBuf, Option<PathBuf>), String> {
+fn develop_one(
+    mut job: ExportJob,
+    settings: &export::ExportSettings,
+    work: &Work,
+) -> Result<(export::Developed, PathBuf, Option<PathBuf>), String> {
     work.doing(Doing::Develop);
 
     if let Err(why) = numa::io::camera_look::fill(&mut job.document) {
@@ -128,6 +132,13 @@ fn develop_one(mut job: ExportJob, settings: &export::ExportSettings, work: &Wor
     let image = match &job.source {
 
         Source::Bracket { paths, .. } => export::develop_merge(&document, linear, &paths[0], &inputs, settings),
+
+        #[cfg(feature = "gpu")]
+        Source::Photo { .. } => match export::develop_on_card(&document, &linear, &inputs, settings) {
+            Some(image) => image,
+            None => export::develop(&document, linear, &inputs, settings),
+        },
+        #[cfg(not(feature = "gpu"))]
         Source::Photo { .. } => export::develop(&document, linear, &inputs, settings),
     };
     if settings.size == export::Size::Double {
@@ -153,14 +164,24 @@ fn named(to: &Path, settings: &export::ExportSettings) -> Result<PathBuf, String
     Ok(PathBuf::from(name))
 }
 
-fn follow(text: &gtk::Label, bar: &gtk::ProgressBar, work: &Work, title: String, (index, total): (usize, usize)) -> glib::SourceId {
+fn follow(
+    text: &gtk::Label,
+    bar: &gtk::ProgressBar,
+    work: &Work,
+    title: String,
+    (index, total): (usize, usize),
+) -> glib::SourceId {
     glib::timeout_add_local(
         std::time::Duration::from_millis(500),
         glib::clone!(
-            #[strong] work,
-            #[weak] text,
-            #[weak] bar,
-            #[upgrade_or] glib::ControlFlow::Break,
+            #[strong]
+            work,
+            #[weak]
+            text,
+            #[weak]
+            bar,
+            #[upgrade_or]
+            glib::ControlFlow::Break,
             move || {
                 match work.describe() {
                     Some((doing, part)) => {
@@ -179,7 +200,9 @@ fn follow(text: &gtk::Label, bar: &gtk::ProgressBar, work: &Work, title: String,
 
 pub(super) fn run_export(state: &App, jobs: Vec<ExportJob>, settings: export::ExportSettings, directory: PathBuf) {
     let folder = directory.clone();
-    run_export_then(state, jobs, settings, directory, move |state, written, failures, last| exported(state, written, failures, last, &folder));
+    run_export_then(state, jobs, settings, directory, move |state, written, failures, last| {
+        exported(state, written, failures, last, &folder)
+    });
 }
 
 pub(super) fn exported(state: &App, written: usize, failures: &[String], last: &str, folder: &Path) {
@@ -202,11 +225,15 @@ pub(super) fn show_in_files(state: &App, said: &str, folder: &Path) {
     let window = state.stack.root().and_downcast::<gtk::Window>();
     let folder = folder.to_path_buf();
     toast.connect_button_clicked(move |_| {
-        gtk::FileLauncher::new(Some(&gio::File::for_path(&folder))).launch(window.as_ref(), None::<&gio::Cancellable>, |result| {
-            if let Err(err) = result {
-                log::warn!("could not open the export's folder: {err}");
-            }
-        });
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&folder))).launch(
+            window.as_ref(),
+            None::<&gio::Cancellable>,
+            |result| {
+                if let Err(err) = result {
+                    log::warn!("could not open the export's folder: {err}");
+                }
+            },
+        );
     });
     state.toasts.add_toast(toast);
 }
@@ -229,7 +256,8 @@ pub(super) fn run_export_then(
     let progress = (total > 1 || has_models).then(|| {
         let (toast, text, bar) = progress_toast(state, &cancel);
         toast.connect_button_clicked(glib::clone!(
-            #[strong] work,
+            #[strong]
+            work,
             move |_| work.stop.store(true, std::sync::atomic::Ordering::Relaxed)
         ));
         text.set_text(&format!("Exporting {total}…"));
@@ -296,8 +324,7 @@ pub(super) fn run_export_then(
                             Some(to) => named(&to, &settings)?,
                             None => export::next_path(&directory, &name, &settings)?,
                         };
-                        export::write(&image, &destination, &settings, raf.as_deref(), &about)
-                            .map(|()| destination)
+                        export::write(&image, &destination, &settings, raf.as_deref(), &about).map(|()| destination)
                     }))
                 }
                 Ok(Err(err)) => {
@@ -318,9 +345,7 @@ pub(super) fn run_export_then(
             toast.dismiss();
         }
         if stopped {
-            state.toast(&format!(
-                "Stopped after {written} of {total} — those files are written"
-            ));
+            state.toast(&format!("Stopped after {written} of {total} — those files are written"));
             return;
         }
         for failure in &failures {

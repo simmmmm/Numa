@@ -26,7 +26,8 @@ impl Ledger for Catalog {
     fn hashes(&self) -> Known {
         let read = || -> rusqlite::Result<Known> {
             let mut statement = self.home.prepare("SELECT path, mtime, size, hash FROM tidy_hashes")?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get::<_, i64>(2)? as u64, row.get(3)?))))?;
+            let rows = statement
+                .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get::<_, i64>(2)? as u64, row.get(3)?))))?;
             rows.collect()
         };
         read().unwrap_or_default()

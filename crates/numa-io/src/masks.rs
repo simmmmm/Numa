@@ -59,10 +59,8 @@ pub fn mask_label_parts(masks: &[Mask], index: usize) -> MaskLabel {
     let name = mask_called(&masks[index]);
 
     let reads = name.to_string();
-    let same: Vec<usize> =
-        (0..masks.len()).filter(|other| mask_name(&masks[*other]) == reads).collect();
-    let number = (same.len() > 1)
-        .then(|| same.iter().position(|other| *other == index).unwrap_or(0) + 1);
+    let same: Vec<usize> = (0..masks.len()).filter(|other| mask_name(&masks[*other]) == reads).collect();
+    let number = (same.len() > 1).then(|| same.iter().position(|other| *other == index).unwrap_or(0) + 1);
     MaskLabel { name, number }
 }
 
@@ -150,14 +148,8 @@ mod tests {
         assert_eq!(mask_label(&plain, 0), "Radial 1");
         assert_eq!(mask_label(&plain, 1), "Radial 2");
 
-        assert_eq!(
-            mask_label_parts(&three, 2),
-            MaskLabel { name: MaskName::Own("Bird".into()), number: Some(2) }
-        );
-        assert_eq!(
-            mask_label_parts(&plain, 0),
-            MaskLabel { name: MaskName::Kind("Radial"), number: Some(1) }
-        );
+        assert_eq!(mask_label_parts(&three, 2), MaskLabel { name: MaskName::Own("Bird".into()), number: Some(2) });
+        assert_eq!(mask_label_parts(&plain, 0), MaskLabel { name: MaskName::Kind("Radial"), number: Some(1) });
         let found = [Mask::new(Shape::Segment { classes: vec![12, 126] })];
         assert_eq!(
             mask_label_parts(&found, 0).name,

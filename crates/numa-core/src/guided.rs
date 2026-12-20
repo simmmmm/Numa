@@ -43,10 +43,8 @@ pub fn solve(guides: &[Guide], width: f32, height: f32, angle: f32, perspective:
         return (perspective, angle);
     }
     let (w, h) = (width as f64, height as f64);
-    let lines: Vec<[(f64, f64); 2]> = guides
-        .iter()
-        .map(|ends| ends.map(|[x, y]| (x as f64 * w, y as f64 * h)))
-        .collect();
+    let lines: Vec<[(f64, f64); 2]> =
+        guides.iter().map(|ends| ends.map(|[x, y]| (x as f64 * w, y as f64 * h))).collect();
 
     let shown = forward(w, h, angle as f64, perspective);
     let upright: Vec<bool> = lines
@@ -58,7 +56,8 @@ pub fn solve(guides: &[Guide], width: f32, height: f32, angle: f32, perspective:
         .collect();
 
     let lean = |[vertical, horizontal, angle]: [f64; 3]| -> f64 {
-        let trial = Perspective { vertical: vertical as f32, horizontal: horizontal as f32, aspect: perspective.aspect };
+        let trial =
+            Perspective { vertical: vertical as f32, horizontal: horizontal as f32, aspect: perspective.aspect };
         let map = forward(w, h, angle, trial);
         lines
             .iter()
@@ -90,10 +89,7 @@ pub fn solve(guides: &[Guide], width: f32, height: f32, angle: f32, perspective:
     };
 
     let [vertical, horizontal, angle] = found;
-    (
-        Perspective { vertical: vertical as f32, horizontal: horizontal as f32, aspect: perspective.aspect },
-        angle as f32,
-    )
+    (Perspective { vertical: vertical as f32, horizontal: horizontal as f32, aspect: perspective.aspect }, angle as f32)
 }
 
 fn search(lean: &impl Fn([f64; 3]) -> f64, start: [f64; 3], free: [bool; 3]) -> [f64; 3] {
@@ -112,8 +108,9 @@ fn search(lean: &impl Fn([f64; 3]) -> f64, start: [f64; 3], free: [bool; 3]) -> 
         for i in span(0) {
             for j in span(1) {
                 for k in span(2) {
-                    let p = [(0, i), (1, j), (2, k)]
-                        .map(|(axis, step)| (centre[axis] + reach[axis] * step as f64 / STEPS as f64).clamp(-limits[axis], limits[axis]));
+                    let p = [(0, i), (1, j), (2, k)].map(|(axis, step)| {
+                        (centre[axis] + reach[axis] * step as f64 / STEPS as f64).clamp(-limits[axis], limits[axis])
+                    });
                     let c = cost(p);
                     if c < best.0 {
                         best = (c, p);
@@ -153,7 +150,10 @@ mod tests {
             for y in [0.02, 0.4, 0.5, 0.88] {
                 let source = to_source([x, y], W, H, angle, perspective);
                 let back = to_frame(source, W, H, angle, perspective).unwrap();
-                assert!((back[0] - x).abs() * W < 0.01 && (back[1] - y).abs() * H < 0.01, "{x},{y} came back as {back:?}");
+                assert!(
+                    (back[0] - x).abs() * W < 0.01 && (back[1] - y).abs() * H < 0.01,
+                    "{x},{y} came back as {back:?}"
+                );
             }
         }
     }
@@ -179,8 +179,12 @@ mod tests {
             assert!(off < 0.02, "guide {index} still {off}° off");
         }
 
-        let (again, again_angle) = solve(&guides, W, H, -6.0, Perspective { vertical: 40.0, horizontal: -10.0, aspect: 0.0 });
-        assert!((again.vertical - truth.vertical).abs() < 0.2 && (again_angle - angle).abs() < 0.02, "{again:?} {again_angle}");
+        let (again, again_angle) =
+            solve(&guides, W, H, -6.0, Perspective { vertical: 40.0, horizontal: -10.0, aspect: 0.0 });
+        assert!(
+            (again.vertical - truth.vertical).abs() < 0.2 && (again_angle - angle).abs() < 0.02,
+            "{again:?} {again_angle}"
+        );
     }
 
     #[test]

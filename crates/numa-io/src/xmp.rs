@@ -11,10 +11,12 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
         elements += &format!("<dc:creator>{}</dc:creator>", list("Seq", &[settings.creator.trim().to_string()]));
     }
 
-    let copyright = Some(about.info.copyright.trim()).filter(|own| !own.is_empty()).unwrap_or(settings.copyright.trim());
+    let copyright =
+        Some(about.info.copyright.trim()).filter(|own| !own.is_empty()).unwrap_or(settings.copyright.trim());
     if !copyright.is_empty() {
         let rights = escape(copyright);
-        elements += &format!(r#"<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{rights}</rdf:li></rdf:Alt></dc:rights>"#);
+        elements +=
+            &format!(r#"<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{rights}</rdf:li></rdf:Alt></dc:rights>"#);
         attributes += r#" xmpRights:Marked="True""#;
     }
     if settings.no_ai_training {
@@ -26,13 +28,19 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
         }
 
         if let Some(caption) = about.caption.as_deref().map(str::trim).filter(|caption| !caption.is_empty()) {
-            elements += &format!(r#"<dc:description><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:description>"#, escape(caption));
+            elements += &format!(
+                r#"<dc:description><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:description>"#,
+                escape(caption)
+            );
         }
         if let Some(label) = Some(about.label).filter(|label| *label != crate::catalog::Label::None) {
             attributes += &format!(r#" xmp:Label="{}""#, label.word());
         }
         if !about.info.title.is_empty() {
-            elements += &format!(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:title>"#, escape(&about.info.title));
+            elements += &format!(
+                r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt></dc:title>"#,
+                escape(&about.info.title)
+            );
         }
 
         if !about.info.location.is_empty() && !settings.strip_location {
@@ -44,10 +52,12 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
         }
 
         if !about.info.keywords.is_empty() {
-            elements += &format!("<lr:hierarchicalSubject>{}</lr:hierarchicalSubject>", list("Bag", &about.info.keywords));
+            elements +=
+                &format!("<lr:hierarchicalSubject>{}</lr:hierarchicalSubject>", list("Bag", &about.info.keywords));
         }
         if !about.people.is_empty() {
-            elements += &format!("<Iptc4xmpExt:PersonInImage>{}</Iptc4xmpExt:PersonInImage>", list("Bag", &about.people));
+            elements +=
+                &format!("<Iptc4xmpExt:PersonInImage>{}</Iptc4xmpExt:PersonInImage>", list("Bag", &about.people));
         }
     }
     if let Some((more_attributes, more_elements)) = extra {
@@ -64,7 +74,14 @@ pub fn description(settings: &ExportSettings, about: &Description, extra: Option
 
 pub fn subjects(about: &Description) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    about.people.iter().chain(&about.albums).cloned().chain(about.info.every_level()).filter(|keyword| seen.insert(keyword.to_lowercase())).collect()
+    about
+        .people
+        .iter()
+        .chain(&about.albums)
+        .cloned()
+        .chain(about.info.every_level())
+        .filter(|keyword| seen.insert(keyword.to_lowercase()))
+        .collect()
 }
 
 pub fn packet(description: &str) -> String {
@@ -91,23 +108,37 @@ mod tests {
 
     #[test]
     fn the_catalogue_and_the_photographer_are_described() {
-        let settings = ExportSettings { creator: "Sam".into(), copyright: "© 2026 T & co".into(), ..ExportSettings::default() };
+        let settings =
+            ExportSettings { creator: "Sam".into(), copyright: "© 2026 T & co".into(), ..ExportSettings::default() };
         let caption = Some(" Low tide & a <red> boat,\nbefore six. ".to_string());
-        let about = Description { rating: 4, people: vec!["Anna".into()], albums: vec!["Portfolio".into()], caption, ..Description::default() };
+        let about = Description {
+            rating: 4,
+            people: vec!["Anna".into()],
+            albums: vec!["Portfolio".into()],
+            caption,
+            ..Description::default()
+        };
         let text = description(&settings, &about, None).unwrap();
         assert!(text.contains(r#"xmp:Rating="4""#));
         assert!(text.contains("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Low tide &amp; a &lt;red&gt; boat,\nbefore six.</rdf:li></rdf:Alt></dc:description>"), "{text}");
         assert!(text.contains("<dc:creator><rdf:Seq><rdf:li>Sam</rdf:li></rdf:Seq></dc:creator>"));
         assert!(text.contains("© 2026 T &amp; co"));
-        assert!(text.contains("<dc:subject><rdf:Bag><rdf:li>Anna</rdf:li><rdf:li>Portfolio</rdf:li></rdf:Bag></dc:subject>"));
+        assert!(text
+            .contains("<dc:subject><rdf:Bag><rdf:li>Anna</rdf:li><rdf:li>Portfolio</rdf:li></rdf:Bag></dc:subject>"));
         assert!(text.contains("<Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Anna</rdf:li>"));
         assert!(text.contains(r#"xmpRights:Marked="True""#), "a copyright marks the file as rights-managed");
-        assert!(text.contains(r#"plus:DataMining="http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED-AIMLTRAINING""#), "no AI training, by default");
+        assert!(
+            text.contains(r#"plus:DataMining="http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED-AIMLTRAINING""#),
+            "no AI training, by default"
+        );
 
         let quiet = ExportSettings { keywords: false, no_ai_training: false, ..ExportSettings::default() };
         assert_eq!(description(&quiet, &about, None), None, "nothing asked for, nothing written");
         let plain = Description { caption: Some("  ".into()), ..Description::default() };
-        assert!(!description(&ExportSettings::default(), &plain, None).unwrap_or_default().contains("dc:description"), "no words, no caption");
+        assert!(
+            !description(&ExportSettings::default(), &plain, None).unwrap_or_default().contains("dc:description"),
+            "no words, no caption"
+        );
     }
 
     #[test]
@@ -123,7 +154,9 @@ mod tests {
         let settings = ExportSettings { copyright: "© Sam".into(), ..ExportSettings::default() };
         let text = description(&settings, &about, None).unwrap();
         assert!(text.contains(r#"xmp:Label="Green""#), "{text}");
-        assert!(text.contains(r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Low &lt;tide&gt;</rdf:li></rdf:Alt></dc:title>"#));
+        assert!(text.contains(
+            r#"<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Low &lt;tide&gt;</rdf:li></rdf:Alt></dc:title>"#
+        ));
         assert!(text.contains("© Alex") && !text.contains("© Sam"), "its own copyright wins");
         assert!(text.contains(r#"Iptc4xmpCore:Location="Harbour""#));
         assert!(text.contains("<dc:subject><rdf:Bag><rdf:li>Anna</rdf:li><rdf:li>Places</rdf:li><rdf:li>Coast</rdf:li><rdf:li>Harbour</rdf:li><rdf:li>Boats</rdf:li></rdf:Bag></dc:subject>"), "{text}");

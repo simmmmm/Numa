@@ -16,7 +16,7 @@ import pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "dev/parity-baseline.txt"
 SOURCES = {
-    "linux": ["src/ui/**/*.rs"],
+    "linux": ["src/ui/**/*.rs", "crates/numa-io/src/pages.rs"],
     "home": ["crates/numa-server/src/web/*.js", "crates/numa-server/src/web/*.html"],
 }
 
@@ -36,7 +36,8 @@ def listed():
 def counts(apple):
     sources = {client: text(ROOT, globs) for client, globs in SOURCES.items()}
     if apple:
-        sources["apple"] = text(pathlib.Path(apple), ["*.swift", "Localizable.xcstrings"])
+        app = pathlib.Path(apple)
+        sources["apple"] = text(app, ["*.swift", "Localizable.xcstrings"]) + text(ROOT, ["crates/numa-io/src/pages.rs"])
     missing = {client: [w for w in words() if w not in body] for client, body in sources.items()}
     found = {f"words {client}": len(m) for client, m in missing.items()}
     if (n := listed()) is not None:

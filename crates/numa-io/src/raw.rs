@@ -6,11 +6,11 @@ use rawler::decoders::RawDecodeParams;
 
 use std::sync::Arc;
 
+use crate::dcp;
 use numa_core::color::CameraProfile;
+use numa_core::image::LinearImage;
 use numa_core::lens::{correct_geometry, correct_vignetting, LensProfile};
 use numa_core::profile::DngProfile;
-use crate::dcp;
-use numa_core::image::LinearImage;
 use numa_core::space::ColourSpace;
 
 mod calibration;
@@ -32,7 +32,7 @@ const PLAIN_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff",
 
 const HEIF_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
 
-fn extension(path: &Path) -> Option<String> {
+pub(crate) fn extension(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     if name.starts_with("._") {
         return None;
@@ -42,15 +42,13 @@ fn extension(path: &Path) -> Option<String> {
 
 pub fn is_raw(path: &Path) -> bool {
 
-    extension(path)
-        .is_some_and(|ext| raw_extensions().iter().any(|known| known.eq_ignore_ascii_case(&ext)))
+    extension(path).is_some_and(|ext| raw_extensions().iter().any(|known| known.eq_ignore_ascii_case(&ext)))
 }
 
 pub fn is_supported(path: &Path) -> bool {
     is_raw(path)
-        || extension(path).is_some_and(|ext| {
-            PLAIN_EXTENSIONS.contains(&ext.as_str()) || HEIF_EXTENSIONS.contains(&ext.as_str())
-        })
+        || extension(path)
+            .is_some_and(|ext| PLAIN_EXTENSIONS.contains(&ext.as_str()) || HEIF_EXTENSIONS.contains(&ext.as_str()))
 }
 
 pub fn preview(path: &Path) -> Result<DynamicImage, String> {
@@ -96,7 +94,8 @@ fn embedded_within(path: &Path, within: Option<u32>) -> Result<Option<DynamicIma
         .raw_metadata(&source, &params)
         .ok()
         .and_then(|meta| meta.exif.orientation)
-        .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal);
+        .and_then(rawler::Orientation::from_u16)
+        .unwrap_or(rawler::Orientation::Normal);
 
     Ok(Some(orient_image(image, orientation)))
 }
@@ -105,7 +104,7 @@ pub fn camera_jpeg(path: &Path, edge: u32) -> Option<DynamicImage> {
     if !is_raw(path) {
         return None;
     }
-    embedded::at_least(path, edge).or_else(|| embedded_preview(path).ok().flatten())
+    embedded::at_least(path, edge, false).or_else(|| embedded_preview(path).ok().flatten())
 }
 
 fn developed_preview(path: &Path) -> Result<DynamicImage, String> {
@@ -130,8 +129,7 @@ pub fn as_shot(path: &Path) -> Result<RgbImage, String> {
 
 fn open_heif(path: &Path) -> Result<(DynamicImage, ColourSpace), String> {
     let bytes = std::fs::read(path).map_err(|err| err.to_string())?;
-    let context =
-        heic_rs::context::Context::open(&bytes).map_err(|err: heic_rs::Error| err.to_string())?;
+    let context = heic_rs::context::Context::open(&bytes).map_err(|err: heic_rs::Error| err.to_string())?;
     let primary = context.meta.primary;
 
     let space = context.props(primary).map_or(ColourSpace::Srgb, |props| match (props.icc, props.nclx) {
@@ -173,7 +171,8 @@ fn open_heif(path: &Path) -> Result<(DynamicImage, ColourSpace), String> {
     full.map(|image| (image, space))
 }
 
-static PREVIEW_ONLY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(std::path::PathBuf, usize)>>> = std::sync::LazyLock::new(Default::default);
+static PREVIEW_ONLY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(std::path::PathBuf, usize)>>> =
+    std::sync::LazyLock::new(Default::default);
 static SAID_PREVIEW_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn icc_space(icc: &[u8]) -> ColourSpace {
@@ -208,7 +207,9 @@ fn linear_srgb(rgb: &RgbImage, space: ColourSpace) -> Vec<f32> {
         .flat_map_iter(|code| {
             let linear = [table[code[0] as usize], table[code[1] as usize], table[code[2] as usize]];
             match &matrix {
-                Some(m) => std::array::from_fn(|row| m[row][0] * linear[0] + m[row][1] * linear[1] + m[row][2] * linear[2]),
+                Some(m) => {
+                    std::array::from_fn(|row| m[row][0] * linear[0] + m[row][1] * linear[1] + m[row][2] * linear[2])
+                }
                 None => linear,
             }
         })
@@ -274,10 +275,7 @@ fn heif_previews(context: &heic_rs::context::Context<'_>, item: u32) -> Vec<u32>
     previews.into_iter().map(|(item, _)| item).collect()
 }
 
-fn heif_item(
-    context: &heic_rs::context::Context<'_>,
-    item: u32,
-) -> Result<DynamicImage, String> {
+fn heif_item(context: &heic_rs::context::Context<'_>, item: u32) -> Result<DynamicImage, String> {
     use heic_rs::props::colr::{MatrixCoefficients, Nclx, Range};
 
     let text = |err: heic_rs::Error| err.to_string();
@@ -314,8 +312,7 @@ fn heif_item(
         matrix_code: 6,
         range: Range::Full,
     });
-    let image = heic_rs::color::convert(&frame, None, nclx, heic_rs::PixelLayout::Rgb8, limit, None)
-        .map_err(text)?;
+    let image = heic_rs::color::convert(&frame, None, nclx, heic_rs::PixelLayout::Rgb8, limit, None).map_err(text)?;
     let image = heic_rs::transform::apply_all(image, &props.transforms).map_err(text)?;
     RgbImage::from_raw(image.width, image.height, image.data)
         .map(DynamicImage::ImageRgb8)
@@ -357,14 +354,47 @@ const MAX_DECODE: u64 = 1 << 30;
 pub(crate) fn bounded(decoder: &impl image::ImageDecoder) -> Result<(), String> {
     match decoder.total_bytes() <= MAX_DECODE {
         true => Ok(()),
-        false => Err(format!("a picture of {}x{} is too large to open", decoder.dimensions().0, decoder.dimensions().1)),
+        false => {
+            Err(format!("a picture of {}x{} is too large to open", decoder.dimensions().0, decoder.dimensions().1))
+        }
     }
 }
 
 pub(crate) fn decode_bounded(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|err| err.to_string())?.into_decoder().map_err(|err| err.to_string())?;
+    let decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|err| err.to_string())?
+        .into_decoder()
+        .map_err(|err| err.to_string())?;
     bounded(&decoder)?;
     DynamicImage::from_decoder(decoder).map_err(|err| err.to_string())
+}
+
+pub(crate) fn decode_for_edge(bytes: &[u8], edge: u32) -> Result<DynamicImage, String> {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        if let Some(image) = std::panic::catch_unwind(|| eighths(bytes, edge)).ok().flatten() {
+            return Ok(image);
+        }
+    }
+    decode_bounded(bytes)
+}
+
+fn eighths(bytes: &[u8], edge: u32) -> Option<DynamicImage> {
+    let mut decompress = mozjpeg::Decompress::new_mem(bytes).ok()?;
+    let (width, height) = decompress.size();
+    if (width as u64) * (height as u64) * 3 > MAX_DECODE {
+        return None;
+    }
+    let long = width.max(height) as u64;
+
+    let whole = |n: u64| (width as u64 * n).is_multiple_of(8) && (height as u64 * n).is_multiple_of(8);
+    let eighths = (1..=8u8).find(|n| long * u64::from(*n) >= 16 * u64::from(edge) && whole(u64::from(*n))).unwrap_or(8);
+    decompress.scale(eighths);
+    let mut started = decompress.rgb().ok()?;
+    let (width, height) = (started.width() as u32, started.height() as u32);
+    let pixels = started.read_scanlines::<u8>().ok()?;
+    started.finish().ok()?;
+    RgbImage::from_raw(width, height, pixels).map(DynamicImage::ImageRgb8)
 }
 
 fn open_upright(path: &Path) -> Result<(image::DynamicImage, ColourSpace), String> {
@@ -393,13 +423,21 @@ fn open_within(path: &Path, within: Option<u32>) -> Result<(image::DynamicImage,
 
     let orientation = decoder.orientation().map_err(|err| fail(err.to_string()))?;
     let space = decoder.icc_profile().ok().flatten().map_or(ColourSpace::Srgb, |icc| icc_space(&icc));
-    let mut image = within_edge(image::DynamicImage::from_decoder(decoder).map_err(|err| fail(err.to_string()))?, within);
+
+    let jpeg = within.filter(|_| extension(path).is_some_and(|ext| matches!(ext.as_str(), "jpg" | "jpeg")));
+    let decoded = match jpeg {
+        Some(edge) => {
+            std::fs::read(path).map_err(|err| err.to_string()).and_then(|bytes| decode_for_edge(&bytes, edge))
+        }
+        None => image::DynamicImage::from_decoder(decoder).map_err(|err| err.to_string()),
+    };
+    let mut image = within_edge(decoded.map_err(fail)?, within);
     image.apply_orientation(orientation);
     Ok((image, space))
 }
 
 pub fn load_thumbnail(path: &Path, max_edge: u32) -> Result<RgbImage, String> {
-    match is_raw(path).then(|| embedded::at_least(path, max_edge)).flatten() {
+    match is_raw(path).then(|| embedded::at_least(path, max_edge, true)).flatten() {
         Some(image) => Ok(crate::thumbs::shrunk(image, max_edge).into_rgb8()),
 
         None => scaled(path, max_edge, Some(max_edge)),
@@ -439,15 +477,48 @@ fn scaled(path: &Path, max_edge: u32, early: Option<u32>) -> Result<RgbImage, St
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_jpeg_for_a_thumbnail_is_decoded_smaller() {
+        let (width, height) = (1024u16, 768u16);
+        let pixels: Vec<u8> = (0..u32::from(width) * u32::from(height))
+            .flat_map(|i| {
+                let (x, y) = (i % u32::from(width), i / u32::from(width));
+                [(x / 4) as u8, (y / 3) as u8, ((x + y) / 7) as u8]
+            })
+            .collect();
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 95).encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb).unwrap();
+        let small = decode_for_edge(&jpeg, 200).unwrap();
+        assert_eq!((small.width(), small.height()), (512, 384));
+        let whole =
+            decode_bounded(&jpeg).unwrap().resize_exact(512, 384, image::imageops::FilterType::Triangle).into_rgb8();
+        let apart = small.into_rgb8().iter().zip(whole.iter()).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>()
+            / whole.len() as f64;
+        assert!(apart < 1.5, "{apart:.2} levels from the whole JPEG");
+
+        let _ = decode_for_edge(&jpeg[..jpeg.len() / 2], 200);
+        let _ = decode_for_edge(&jpeg[..200], 200);
+        let mut png = Vec::new();
+        image::RgbImage::from_raw(8, 8, vec![7; 192])
+            .unwrap()
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(decode_for_edge(&png, 4).unwrap().width(), 8);
+    }
+
     const PIXEL_BOMB: [u8; 47] = [
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0xea, 0x60, 0x00, 0x00, 0xea, 0x60, 0x01, 0x00, 0x00, 0x00, 0x00, 0xa8, 0xa9, 0x48, 0xef, 0x00, 0x00, 0x00, 0x02, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x62, 0xa4, 0x91, 0x2b,
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+        0xea, 0x60, 0x00, 0x00, 0xea, 0x60, 0x01, 0x00, 0x00, 0x00, 0x00, 0xa8, 0xa9, 0x48, 0xef, 0x00, 0x00, 0x00,
+        0x02, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x62, 0xa4, 0x91, 0x2b,
     ];
 
     #[test]
     fn a_large_black_pattern_of_one_level_is_read() {
         let frame = |levels: [u32; 36]| {
             let camera = rawler::decoders::Camera::new();
-            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(rawler::rawimage::CFAConfig::new_from_camera(&camera));
+            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(
+                rawler::rawimage::CFAConfig::new_from_camera(&camera),
+            );
             rawler::RawImage::new(
                 camera,
                 rawler::pixarray::PixU16::new_with(vec![2000; 12 * 12], 12, 12),
@@ -471,7 +542,9 @@ mod tests {
         let frame = |opcodes: Option<OpcodeList>| {
             let mut camera = rawler::decoders::Camera::new();
             camera.cfa = rawler::CFA::new("RGGB");
-            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(rawler::rawimage::CFAConfig::new_from_camera(&camera));
+            let photometric = rawler::rawimage::RawPhotometricInterpretation::Cfa(
+                rawler::rawimage::CFAConfig::new_from_camera(&camera),
+            );
             let mut raw = rawler::RawImage::new(
                 camera,
                 rawler::pixarray::PixU16::new_with(vec![1000; 8 * 8], 8, 8),
@@ -504,7 +577,10 @@ mod tests {
 
         let plain = frame(None);
         let mapped = frame(Some(gain_map));
-        assert!(mosaic_levels(&plain).is_some() && mosaic_levels(&mapped).is_none(), "the card and the proxy leave it to the processor");
+        assert!(
+            mosaic_levels(&plain).is_some() && mosaic_levels(&mapped).is_none(),
+            "the card and the proxy leave it to the processor"
+        );
         assert_eq!(covered(rawler::decoders::FormatHint::DNG, &mapped), Covered { vignetting: true, geometry: false });
 
         let develop = |raw| flat(bayer_develop(raw, Demosaic::Draft, [1.0; 3]).unwrap().ok().unwrap());
@@ -569,7 +645,8 @@ mod tests {
     }
 
     pub(crate) fn cc0_raws() -> std::path::PathBuf {
-        std::env::var_os("NUMA_CC0_RAWS").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../raws-cc0"), std::path::PathBuf::from)
+        std::env::var_os("NUMA_CC0_RAWS")
+            .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../raws-cc0"), std::path::PathBuf::from)
     }
 
     #[test]
@@ -586,7 +663,10 @@ mod tests {
             }
             let image = decode_linear_best(&path).unwrap();
             assert!(image.width.max(image.height) > 6000, "{file}: {}x{}", image.width, image.height);
-            assert!(image.data.chunks_exact(3).all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2]), "{file}: not grey");
+            assert!(
+                image.data.as_chunks::<3>().0.iter().all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2]),
+                "{file}: not grey"
+            );
             let mean = image.data.iter().sum::<f32>() / image.data.len() as f32;
             assert!(mean.is_finite() && mean > 0.01, "{file}: mean {mean}");
 
@@ -614,11 +694,13 @@ mod tests {
 
     #[test]
     fn the_dr_percentage_is_read_where_the_setting_says() {
-        let note = |setting: u16| move |tag: u16| match tag {
-            0x1402 => Some(setting),
-            0x1403 => Some(200),
-            0x140b => Some(400),
-            _ => None,
+        let note = |setting: u16| {
+            move |tag: u16| match tag {
+                0x1402 => Some(setting),
+                0x1403 => Some(200),
+                0x140b => Some(400),
+                _ => None,
+            }
         };
         assert_eq!(dr_percent(note(0x001)), Some(200));
         assert_eq!(dr_percent(note(0x000)), Some(400));
@@ -663,7 +745,7 @@ mod tests {
         let raw = decoder.raw_image(&source, &RawDecodeParams::default(), false).unwrap();
 
         let rawlers = rawler_develop(&raw).unwrap();
-        let ours = bayer_develop(raw, Demosaic::Draft, [1.0; 3]).unwrap().ok().expect("a Bayer frame is ours to develop");
+        let ours = bayer_develop(raw, Demosaic::Draft, [1.0; 3]).unwrap().expect("a Bayer frame is ours to develop");
 
         assert_eq!(ours.dim(), rawlers.dim());
         assert!(flat(ours) == rawlers.into_flatten(), "the floats differ");
@@ -690,11 +772,7 @@ mod tests {
             }
             let mut sorted = window;
             sorted.sort_by(f32::total_cmp);
-            assert_eq!(
-                median_of_nine(window),
-                sorted[4],
-                "network disagrees on {window:?}"
-            );
+            assert_eq!(median_of_nine(window), sorted[4], "network disagrees on {window:?}");
         }
     }
 
@@ -707,9 +785,8 @@ mod tests {
         let (width, height) = (40usize, 20usize);
         let edge = 20usize;
 
-        let mut data: Vec<[f32; 3]> = (0..width * height)
-            .map(|i| if i % width < edge { LEFT } else { RIGHT })
-            .collect();
+        let mut data: Vec<[f32; 3]> =
+            (0..width * height).map(|i| if i % width < edge { LEFT } else { RIGHT }).collect();
 
         let spikes = [(5usize, 5usize), (9, 12), (14, 7), (30, 14)];
         for (x, y) in spikes {
@@ -731,9 +808,7 @@ mod tests {
             assert_eq!(fixed[1], 0.4, "the median must not move green");
         }
 
-        let same = |got: [f32; 3], want: [f32; 3]| {
-            got.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-5)
-        };
+        let same = |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(got, want)| (got - want).abs() < 1e-5);
         for y in 1..height - 1 {
             let (before, after) = (rgb.data[y * width + edge - 1], rgb.data[y * width + edge]);
             assert!(same(before, LEFT), "the edge bled left at row {y}: {before:?}");
@@ -767,8 +842,10 @@ mod tests {
 
     #[test]
     fn everything_the_decoder_reads_is_something_the_library_looks_at() {
-        for name in ["a.RAF", "b.cr2", "c.CR3", "d.nef", "e.arw", "f.rwl", "g.3fr", "h.iiq",
-                     "i.x3f", "j.srw", "k.mrw", "l.dng", "m.orf", "n.pef", "o.mef", "p.nrw"] {
+        for name in [
+            "a.RAF", "b.cr2", "c.CR3", "d.nef", "e.arw", "f.rwl", "g.3fr", "h.iiq", "i.x3f", "j.srw", "k.mrw", "l.dng",
+            "m.orf", "n.pef", "o.mef", "p.nrw",
+        ] {
             assert!(is_raw(Path::new(name)), "{name} is not recognised as raw");
             assert!(is_supported(Path::new(name)));
         }
@@ -840,17 +917,10 @@ mod tests {
 
         let corrected = correct_geometry(&image, &flat_profile(-10.0, 0.0, 0.0));
         let brightest = (0..width)
-            .max_by(|a, b| {
-                corrected.data[(100 * width + a) * 3]
-                    .total_cmp(&corrected.data[(100 * width + b) * 3])
-            })
+            .max_by(|a, b| corrected.data[(100 * width + a) * 3].total_cmp(&corrected.data[(100 * width + b) * 3]))
             .unwrap();
         let moved = brightest as f32 - 100.5;
-        assert!(
-            (moved - 67.0 / 0.9).abs() < 1.5,
-            "the mark went to {moved:.1} px out, not {:.1}",
-            67.0 / 0.9
-        );
+        assert!((moved - 67.0 / 0.9).abs() < 1.5, "the mark went to {moved:.1} px out, not {:.1}", 67.0 / 0.9);
 
         let pinched = correct_geometry(&image, &flat_profile(5.0, 0.0, 0.0));
         let corner: f32 = (0..3).map(|c| pinched.data[c]).sum();
@@ -919,9 +989,7 @@ mod tests {
     #[test]
     fn load_scaled_downscales_and_keeps_rgb_layout() {
         let path = std::env::temp_dir().join(format!("numa-test-scaled-{}.png", std::process::id()));
-        image::RgbImage::from_fn(400, 200, |x, _| image::Rgb([x as u8, 1, 2]))
-            .save(&path)
-            .unwrap();
+        image::RgbImage::from_fn(400, 200, |x, _| image::Rgb([x as u8, 1, 2])).save(&path).unwrap();
 
         let small = load_scaled(&path, 100).unwrap();
         assert_eq!(small.width(), 100, "long edge must hit the cap");
@@ -957,7 +1025,9 @@ mod tests {
         let profile = decode_linear(&double).unwrap().profile.expect("a matrix");
         assert_eq!(profile.as_shot, [1.0, 1.0, 1.0]);
 
-        for single in ["Canon/EOS 5DS R/2974-Canon - EOS 5DS R - RAW (3:2).CR2", "Canon/EOS R5/4692-Canon - EOS R5 - 3:2.CR3"] {
+        for single in
+            ["Canon/EOS 5DS R/2974-Canon - EOS 5DS R - RAW (3:2).CR2", "Canon/EOS R5/4692-Canon - EOS R5 - 3:2.CR3"]
+        {
             let single = cc0_raws().join(single);
             if single.exists() {
                 assert_eq!(canon_multi_exposure(&single), Some(false), "{}", single.display());
@@ -967,10 +1037,7 @@ mod tests {
 
     #[test]
     fn classifies_extensions() {
-        assert!(
-            !is_supported(&PathBuf::from("/photos/._DSCF0001.RAF")),
-            "an AppleDouble sidecar is not a photograph"
-        );
+        assert!(!is_supported(&PathBuf::from("/photos/._DSCF0001.RAF")), "an AppleDouble sidecar is not a photograph");
         assert!(!is_raw(&PathBuf::from("/photos/._DSCF0001.RAF")));
 
         let raf = PathBuf::from("/photos/DSCF0001.RAF");
@@ -1242,18 +1309,19 @@ fn decode_beside(
         let flips = metadata
             .as_ref()
             .and_then(|meta| meta.exif.orientation)
-            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal)
+            .and_then(rawler::Orientation::from_u16)
+            .unwrap_or(rawler::Orientation::Normal)
             .to_flips();
 
         let film_mode = film_mode(path).map(str::to_string);
-        let exposure = metadata
-            .as_ref()
-            .and_then(|meta| relative_exposure(&meta.exif));
+        let exposure = metadata.as_ref().and_then(|meta| relative_exposure(&meta.exif));
         laps.lap("metadata");
 
         #[cfg(feature = "gpu")]
         if card {
-            if let Some((image, full)) = gpu::develop(&raw, path, demosaic, flips, profile.as_ref(), &mut wanted, lift, &mut laps, false) {
+            if let Some((image, full)) =
+                gpu::develop(&raw, path, demosaic, flips, profile.as_ref(), &mut wanted, lift, &mut laps, false)
+            {
                 laps.report("decode", path);
                 return Ok((dressed(image, profile, rendering, film_mode), exposure, full));
             }
@@ -1267,7 +1335,8 @@ fn decode_beside(
                 if matches!(demosaic, Demosaic::Proxy(_)) {
                     WHOLE_PROXIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                let (developed, markesteijn_ran) = demosaic_on_processor(raw, path, demosaic, balance(profile.as_ref()))?;
+                let (developed, markesteijn_ran) =
+                    demosaic_on_processor(raw, path, demosaic, balance(profile.as_ref()))?;
                 laps.lap("demosaic");
                 (developed, markesteijn_ran, None)
             }
@@ -1292,12 +1361,12 @@ fn decode_beside(
     };
     stopped()?;
 
-    let full = small.as_ref().map_or((image.width, image.height), |((width, height), _)| (*width as u32, *height as u32));
+    let full =
+        small.as_ref().map_or((image.width, image.height), |((width, height), _)| (*width as u32, *height as u32));
 
     let (read, stride) = small.as_ref().map_or((&image.data[..], EXPOSURE_STRIDE), |(_, samples)| (&samples[..], 1));
-    let factor = wanted()
-        .and_then(|wanted| match_camera_exposure(wanted, read, stride, profile.as_ref()))
-        .unwrap_or(lift);
+    let factor =
+        wanted().and_then(|wanted| match_camera_exposure(wanted, read, stride, profile.as_ref())).unwrap_or(lift);
     if factor != 1.0 {
         image.data.par_iter_mut().for_each(|value| *value *= factor);
     }
@@ -1310,7 +1379,12 @@ fn decode_beside(
     Ok((dressed(image, profile, rendering, film_mode), exposure, full))
 }
 
-fn dressed(image: LinearImage, profile: Option<CameraProfile>, rendering: Option<Arc<DngProfile>>, film_mode: Option<String>) -> LinearImage {
+fn dressed(
+    image: LinearImage,
+    profile: Option<CameraProfile>,
+    rendering: Option<Arc<DngProfile>>,
+    film_mode: Option<String>,
+) -> LinearImage {
     let image = image.with_rendering(rendering).with_film_mode(film_mode);
     match profile {
         Some(profile) => image.with_profile(profile),
@@ -1369,9 +1443,17 @@ fn rawler_develop(raw: &rawler::RawImage) -> Result<rawler::pixarray::Color2D<f3
     let image = render(raw.clone(), &options).map_err(|e| e.to_string())?;
     let (width, height) = (image.width, image.height);
     match image.channels {
-        3 => Ok(rawler::pixarray::Color2D::new_with(image.data.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect(), width, height)),
+        3 => Ok(rawler::pixarray::Color2D::new_with(
+            image.data.as_chunks::<3>().0.iter().map(|p| [p[0], p[1], p[2]]).collect(),
+            width,
+            height,
+        )),
 
-        1 => Ok(rawler::pixarray::Color2D::new_with(image.data.into_iter().map(|value| [value; 3]).collect(), width, height)),
+        1 => Ok(rawler::pixarray::Color2D::new_with(
+            image.data.into_iter().map(|value| [value; 3]).collect(),
+            width,
+            height,
+        )),
         _ => Err("unsupported sensor colour layout".to_string()),
     }
 }
@@ -1398,10 +1480,16 @@ pub(crate) fn covered(format: rawler::decoders::FormatHint, raw: &rawler::RawIma
         return Covered { vignetting: true, geometry: true };
     }
     let mut covered = Covered::default();
-    for opcode in [&raw.dng_opcodes_1, &raw.dng_opcodes_2, &raw.dng_opcodes_3].into_iter().flatten().flat_map(|list| list.opcodes()) {
+    for opcode in [&raw.dng_opcodes_1, &raw.dng_opcodes_2, &raw.dng_opcodes_3]
+        .into_iter()
+        .flatten()
+        .flat_map(|list| list.opcodes())
+    {
         match opcode {
             Opcode::GainMap(_) | Opcode::FixVignetteRadial(_) => covered.vignetting = true,
-            Opcode::WarpRectilinear(_) | Opcode::WarpRectilinear2(_) | Opcode::WarpFisheye(_) => covered.geometry = true,
+            Opcode::WarpRectilinear(_) | Opcode::WarpRectilinear2(_) | Opcode::WarpFisheye(_) => {
+                covered.geometry = true
+            }
             _ => {}
         }
     }
@@ -1462,7 +1550,11 @@ pub(crate) fn dng_baseline(format: rawler::decoders::FormatHint, raw: &rawler::R
         return 1.0;
     };
     let ev = ev.as_f32() + raw.baseline_exposure_offset().unwrap_or(0.0);
-    if ev.is_finite() { ev.clamp(-8.0, 8.0).exp2() } else { 1.0 }
+    if ev.is_finite() {
+        ev.clamp(-8.0, 8.0).exp2()
+    } else {
+        1.0
+    }
 }
 
 pub(crate) fn mosaic_levels(raw: &rawler::RawImage) -> Option<([f32; 4], [f32; 4])> {
@@ -1470,10 +1562,17 @@ pub(crate) fn mosaic_levels(raw: &rawler::RawImage) -> Option<([f32; 4], [f32; 4
 
     let one_level = black.levels.windows(2).all(|pair| pair[0].as_f32() == pair[1].as_f32());
 
-    if raw.linearization_table.is_some() || has_opcodes(raw) || !black.delta_h.is_empty() || !black.delta_v.is_empty() || ((black.width > 2 || black.height > 2) && !one_level) || black.cpp != 1 {
+    if raw.linearization_table.is_some()
+        || has_opcodes(raw)
+        || !black.delta_h.is_empty()
+        || !black.delta_v.is_empty()
+        || ((black.width > 2 || black.height > 2) && !one_level)
+        || black.cpp != 1
+    {
         return None;
     }
-    let whole = rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
+    let whole =
+        rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height));
     let active = raw.active_area.unwrap_or(whole);
     let range = *raw.whitelevel.0.first()? as f32 - black.max_level(0, active);
     if !range.is_finite() || range <= 0.0 {
@@ -1507,7 +1606,11 @@ fn bayer_develop(
     let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else {
         return Ok(Err(raw));
     };
-    if config.sensor != SensorType::Bayer || !config.cfa.is_rgb() || config.layout != rawler::cfa::CFALayout::Rectangular || raw.cpp != 1 {
+    if config.sensor != SensorType::Bayer
+        || !config.cfa.is_rgb()
+        || config.layout != rawler::cfa::CFALayout::Rectangular
+        || raw.cpp != 1
+    {
         return Ok(Err(raw));
     }
     let config = config.clone();
@@ -1524,7 +1627,9 @@ fn bayer_develop(
     let pixels = PixF32::new_with(floats, width, height);
     let roi = active_area.unwrap_or_else(|| pixels.rect());
     let rgb = match demosaic {
-        Demosaic::Draft => PPGDemosaic::new().demosaic(pixels.region(roi), &config.cfa, &config.colors).map_err(|err| err.to_string())?,
+        Demosaic::Draft => PPGDemosaic::new()
+            .demosaic(pixels.region(roi), &config.cfa, &config.colors)
+            .map_err(|err| err.to_string())?,
         Demosaic::Best | Demosaic::Proxy(_) => rcd::develop(pixels.pixels(), width, &config.cfa, roi, balance),
     };
     drop(pixels);
@@ -1537,13 +1642,8 @@ fn bayer_develop(
     }))
 }
 
-fn markesteijn_demosaic(
-    raw: &rawler::RawImage,
-    path: &Path,
-) -> Option<rawler::pixarray::Color2D<f32, 3>> {
-    let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        markesteijn_develop(raw)
-    }));
+fn markesteijn_demosaic(raw: &rawler::RawImage, path: &Path) -> Option<rawler::pixarray::Color2D<f32, 3>> {
+    let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| markesteijn_develop(raw)));
 
     match attempt {
         Ok(Ok(pixels)) => pixels,
@@ -1562,9 +1662,7 @@ fn markesteijn_demosaic(
     }
 }
 
-fn markesteijn_develop(
-    raw: &rawler::RawImage,
-) -> Result<Option<rawler::pixarray::Color2D<f32, 3>>, String> {
+fn markesteijn_develop(raw: &rawler::RawImage) -> Result<Option<rawler::pixarray::Color2D<f32, 3>>, String> {
     use rawler::imgop::sensor::xtrans::markesteijn::XTransMarkesteijnDemosaic;
     use rawler::imgop::sensor::{Demosaic as _, SensorType};
     use rawler::pixarray::PixF32;
@@ -1596,7 +1694,9 @@ fn markesteijn_develop(
 
     let active = active_area.unwrap_or_else(|| pixels.rect());
 
-    let rgb = XTransMarkesteijnDemosaic::new(1).demosaic(pixels.region(active), &config.cfa, &config.colors).map_err(|err| err.to_string())?;
+    let rgb = XTransMarkesteijnDemosaic::new(1)
+        .demosaic(pixels.region(active), &config.cfa, &config.colors)
+        .map_err(|err| err.to_string())?;
     drop(pixels);
 
     let (rgb, crop) = list3.apply(rgb, crop_area.map(|crop| crop.adapt(&active)));
@@ -1666,9 +1766,15 @@ fn suppress_false_colour(data: &mut [f32], width: usize, height: usize, black: f
             for x in 0..width {
                 let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
                 let window = [
-                    above[left], above[x], above[right],
-                    here[left], here[x], here[right],
-                    below[left], below[x], below[right],
+                    above[left],
+                    above[x],
+                    above[right],
+                    here[left],
+                    here[x],
+                    here[right],
+                    below[left],
+                    below[x],
+                    below[right],
                 ];
                 if row[x * 3 + 1] > black {
                     row[x * 3 + channel] = row[x * 3 + 1] * median_of_nine(window);
@@ -1686,12 +1792,24 @@ fn median_of_nine(mut w: [f32; 9]) -> f32 {
             w[$b] = high;
         }};
     }
-    sort2!(1, 2); sort2!(4, 5); sort2!(7, 8);
-    sort2!(0, 1); sort2!(3, 4); sort2!(6, 7);
-    sort2!(1, 2); sort2!(4, 5); sort2!(7, 8);
-    sort2!(0, 3); sort2!(5, 8); sort2!(4, 7);
-    sort2!(3, 6); sort2!(1, 4); sort2!(2, 5);
-    sort2!(4, 7); sort2!(4, 2); sort2!(6, 4);
+    sort2!(1, 2);
+    sort2!(4, 5);
+    sort2!(7, 8);
+    sort2!(0, 1);
+    sort2!(3, 4);
+    sort2!(6, 7);
+    sort2!(1, 2);
+    sort2!(4, 5);
+    sort2!(7, 8);
+    sort2!(0, 3);
+    sort2!(5, 8);
+    sort2!(4, 7);
+    sort2!(3, 6);
+    sort2!(1, 4);
+    sort2!(2, 5);
+    sort2!(4, 7);
+    sort2!(4, 2);
+    sort2!(6, 4);
     sort2!(4, 2);
     w[4]
 }
@@ -1762,24 +1880,19 @@ fn camera_profile(raw: &rawler::RawImage) -> Option<CameraProfile> {
         return None;
     }
     let mut xyz_to_cam = [[0.0f32; 3]; 3];
-    for row in 0..3 {
-        xyz_to_cam[row] = xyz_to_cam_4[row];
-    }
+    xyz_to_cam.copy_from_slice(&xyz_to_cam_4[..3]);
 
     let blue = if raw.wb_coeffs[3].is_finite() { 3 } else { 2 };
-    let coefficients = if raw.wb_coeffs[0].is_nan()
-        || raw.wb_coeffs[1].is_nan()
-        || raw.wb_coeffs[blue].is_nan()
-    {
+    let coefficients = if raw.wb_coeffs[0].is_nan() || raw.wb_coeffs[1].is_nan() || raw.wb_coeffs[blue].is_nan() {
         [1.0, 1.0, 1.0]
     } else {
         [raw.wb_coeffs[0], raw.wb_coeffs[1], raw.wb_coeffs[blue]]
     };
 
-    let second = first
-        .filter(|_| coefficients != [1.0; 3])
-        .and_then(|(illuminant, _)| second_calibration(&slots, illuminant));
-    let calibration = first_slot.and_then(|slot| calibration::of(raw.analog_balance.as_deref(), slot, second.map(|(_, other)| other)));
+    let second =
+        first.filter(|_| coefficients != [1.0; 3]).and_then(|(illuminant, _)| second_calibration(&slots, illuminant));
+    let calibration = first_slot
+        .and_then(|slot| calibration::of(raw.analog_balance.as_deref(), slot, second.map(|(_, other)| other)));
 
     if let Some(calibration) = calibration {
         let folded = numa_core::profile::multiply_matrix(&calibration.camera[0], &xyz_to_cam);
@@ -1791,10 +1904,19 @@ fn camera_profile(raw: &rawler::RawImage) -> Option<CameraProfile> {
         cam_to_srgb[row].copy_from_slice(&cam_to_rgb[row][..3]);
     }
 
-    Some(CameraProfile { as_shot: coefficients, xyz_to_cam, cam_to_srgb, second: second.map(|(second, _)| second), calibration })
+    Some(CameraProfile {
+        as_shot: coefficients,
+        xyz_to_cam,
+        cam_to_srgb,
+        second: second.map(|(second, _)| second),
+        calibration,
+    })
 }
 
-fn second_calibration<'a, 'b>(slots: &'a [rawler::camera_profile::CalibrationSlot<'b>], first: rawler::imgop::xyz::Illuminant) -> Option<(numa_core::color::SecondCalibration, &'a rawler::camera_profile::CalibrationSlot<'b>)> {
+fn second_calibration<'a, 'b>(
+    slots: &'a [rawler::camera_profile::CalibrationSlot<'b>],
+    first: rawler::imgop::xyz::Illuminant,
+) -> Option<(numa_core::color::SecondCalibration, &'a rawler::camera_profile::CalibrationSlot<'b>)> {
     use numa_core::profile::illuminant_temperature;
     let kelvin = illuminant_temperature(first as u16);
     let mut others: Vec<(f32, u16, &rawler::camera_profile::CalibrationSlot<'b>)> = slots
@@ -1804,13 +1926,18 @@ fn second_calibration<'a, 'b>(slots: &'a [rawler::camera_profile::CalibrationSlo
         .collect();
     others.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal));
     let distance = |other: f32| (1.0 / other - 1.0 / kelvin).abs();
-    let (other, _, slot) = others.into_iter().reduce(|best, next| if distance(next.0) > distance(best.0) { next } else { best })?;
+    let (other, _, slot) =
+        others.into_iter().reduce(|best, next| if distance(next.0) > distance(best.0) { next } else { best })?;
     let flat = slot.color_matrix;
     let mut xyz_to_cam = [[0.0f32; 3]; 3];
     for row in 0..3 {
         xyz_to_cam[row].copy_from_slice(&flat[row * 3..row * 3 + 3]);
     }
-    xyz_to_cam.iter().flatten().any(|value| *value != 0.0).then_some((numa_core::color::SecondCalibration { xyz_to_cam, kelvin: [kelvin, other] }, slot))
+    xyz_to_cam
+        .iter()
+        .flatten()
+        .any(|value| *value != 0.0)
+        .then_some((numa_core::color::SecondCalibration { xyz_to_cam, kelvin: [kelvin, other] }, slot))
 }
 
 fn canon_multi_exposure(path: &Path) -> Option<bool> {
@@ -1846,9 +1973,7 @@ fn tiff_entry(tiff: &[u8], ifd: usize, tag: u16) -> Option<usize> {
         let raw: [u8; 2] = tiff.get(at..at + 2)?.try_into().ok()?;
         Some(if tiff.starts_with(b"MM") { u16::from_be_bytes(raw) } else { u16::from_le_bytes(raw) })
     };
-    (0..u16_at(ifd)? as usize)
-        .map(|index| ifd + 2 + index * 12)
-        .find(|&entry| u16_at(entry) == Some(tag))
+    (0..u16_at(ifd)? as usize).map(|index| ifd + 2 + index * 12).find(|&entry| u16_at(entry) == Some(tag))
 }
 
 pub fn decode_linear_any(path: &Path) -> Result<LinearImage, String> {
@@ -1892,9 +2017,7 @@ fn find_rendering(raw: &rawler::RawImage) -> Option<Arc<DngProfile>> {
 }
 
 fn relative_exposure(exif: &rawler::exif::Exif) -> Option<f32> {
-    let ratio = |value: &rawler::formats::tiff::Rational| {
-        (value.d != 0).then(|| value.n as f32 / value.d as f32)
-    };
+    let ratio = |value: &rawler::formats::tiff::Rational| (value.d != 0).then(|| value.n as f32 / value.d as f32);
 
     let shutter = exif.exposure_time.as_ref().and_then(ratio)?;
     let aperture = exif.fnumber.as_ref().and_then(ratio)?;
@@ -1938,19 +2061,13 @@ pub fn film_mode(path: &Path) -> Option<&'static str> {
 pub(crate) fn makernote_tag(bytes: &[u8], wanted: u16) -> Option<Vec<f32>> {
     const MARKER: &[u8] = b"FUJIFILM";
 
-    let u16_at = |at: usize| -> Option<u16> {
-        Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-    };
-    let u32_at = |at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
+    let u16_at = |at: usize| -> Option<u16> { Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?)) };
+    let u32_at = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
 
     let mut from = MARKER.len();
 
-    while let Some(offset) = bytes.get(from..)?
-        .windows(MARKER.len())
-        .position(|window| window == MARKER)
-        .map(|found| from + found)
+    while let Some(offset) =
+        bytes.get(from..)?.windows(MARKER.len()).position(|window| window == MARKER).map(|found| from + found)
     {
         from = offset + 1;
 
@@ -1979,11 +2096,7 @@ pub(crate) fn makernote_tag(bytes: &[u8], wanted: u16) -> Option<Vec<f32>> {
                 _ => 4,
             };
 
-            let data = if values * width <= 4 {
-                entry + 8
-            } else {
-                offset + u32_at(entry + 8)? as usize
-            };
+            let data = if values * width <= 4 { entry + 8 } else { offset + u32_at(entry + 8)? as usize };
 
             if data.checked_add(values.checked_mul(width)?)? > bytes.len() {
                 return None;
@@ -1999,12 +2112,20 @@ pub(crate) fn makernote_tag(bytes: &[u8], wanted: u16) -> Option<Vec<f32>> {
                     9 => u32_at(at)? as i32 as f32,
                     5 => {
                         let (n, d) = (u32_at(at)?, u32_at(at + 4)?);
-                        if d == 0 { 0.0 } else { n as f32 / d as f32 }
+                        if d == 0 {
+                            0.0
+                        } else {
+                            n as f32 / d as f32
+                        }
                     }
                     10 => {
                         let n = i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?);
                         let d = i32::from_le_bytes(bytes.get(at + 4..at + 8)?.try_into().ok()?);
-                        if d == 0 { 0.0 } else { n as f32 / d as f32 }
+                        if d == 0 {
+                            0.0
+                        } else {
+                            n as f32 / d as f32
+                        }
                     }
                     _ => u32_at(at)? as f32,
                 });
@@ -2309,7 +2430,9 @@ fn match_camera_exposure(wanted: f32, pixels: &[f32], stride: usize, profile: Op
     let to_srgb = profile.map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |p| p.transform(None));
     let luma = [0, 1, 2].map(|c| 0.2126 * to_srgb[0][c] + 0.7152 * to_srgb[1][c] + 0.0722 * to_srgb[2][c]);
     let mut scene: Vec<f32> = pixels
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .step_by(stride)
         .map(|p| luma[0] * p[0] + luma[1] * p[1] + luma[2] * p[2])
         .collect();
@@ -2345,9 +2468,7 @@ fn camera_midtone(path: &Path) -> Option<f32> {
     let mut rendered: Vec<f32> = preview
         .pixels()
         .step_by(37)
-        .map(|p| {
-            (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0
-        })
+        .map(|p| (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0)
         .collect();
     if rendered.is_empty() {
         return None;
@@ -2383,11 +2504,7 @@ impl Summary {
 
     pub fn shutter_text(&self) -> Option<String> {
         let seconds = self.shutter?;
-        Some(if seconds >= 1.0 {
-            format!("{seconds:.1} s")
-        } else {
-            format!("1/{:.0} s", 1.0 / seconds.max(1e-6))
-        })
+        Some(if seconds >= 1.0 { format!("{seconds:.1} s") } else { format!("1/{:.0} s", 1.0 / seconds.max(1e-6)) })
     }
 
     pub fn megapixels(&self) -> f32 {
@@ -2399,7 +2516,10 @@ pub fn readable(path: &Path) -> Result<(), String> {
     let decode = || -> Result<(), String> {
         let source = rawler::rawsource::RawSource::new(path).map_err(|err| err.to_string())?;
         let decoder = rawler::get_decoder(&source).map_err(|err| err.to_string())?;
-        decoder.raw_image(&source, &RawDecodeParams::default(), false).map(drop).map_err(|err| high_efficiency::explained(path, err))
+        decoder
+            .raw_image(&source, &RawDecodeParams::default(), false)
+            .map(drop)
+            .map_err(|err| high_efficiency::explained(path, err))
     };
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
         .unwrap_or_else(|_| Err("the decoder stopped part-way through it".to_string()))
@@ -2422,7 +2542,9 @@ fn read_container_summary(path: &Path) -> Option<Summary> {
         .and_then(|file| ::exif::Reader::new().read_from_container(&mut std::io::BufReader::new(file)).ok());
     let field = |tag| exif.as_ref()?.get_field(tag, In::PRIMARY);
     let text = |tag| match &field(tag)?.value {
-        Value::Ascii(parts) => Some(String::from_utf8_lossy(parts.first()?).trim().to_string()).filter(|t| !t.is_empty()),
+        Value::Ascii(parts) => {
+            Some(String::from_utf8_lossy(parts.first()?).trim().to_string()).filter(|t| !t.is_empty())
+        }
         _ => None,
     };
     let ratio = |tag| match &field(tag)?.value {
@@ -2475,11 +2597,8 @@ fn read_summary(path: &Path) -> Option<Summary> {
     };
 
     let raw = decoder.raw_image(&source, &params, true).ok()?;
-    let sensor = raw
-        .crop_area
-        .map_or((raw.width as u32, raw.height as u32), |crop| {
-            (crop.width() as u32, crop.height() as u32)
-        });
+    let sensor =
+        raw.crop_area.map_or((raw.width as u32, raw.height as u32), |crop| (crop.width() as u32, crop.height() as u32));
 
     Some(Summary {
         lens: metadata
@@ -2530,15 +2649,8 @@ fn lens_model(path: &Path) -> Option<String> {
     reader.seek(SeekFrom::Start(MAIN_TIFF_POINTER)).ok()?;
     let offset = reader.read_u32::<BigEndian>().ok()?;
 
-    let ifd = IFD::new_root_with_correction(
-        &mut reader,
-        0,
-        offset + TIFF_HEADER_SKIP,
-        0,
-        10,
-        &[EXIF_IFD],
-    )
-    .ok()?;
+    let ifd = IFD::new_root_with_correction(&mut reader, 0, offset.checked_add(TIFF_HEADER_SKIP)?, 0, 10, &[EXIF_IFD])
+        .ok()?;
 
     ifd.get_entry_recursive(LENS_MODEL)
         .and_then(|entry| entry.value.as_string().cloned())

@@ -46,8 +46,50 @@ fn address(store: &Store) -> Option<String> {
     store.setting("reach:address").filter(|text| !text.is_empty())
 }
 
-pub fn base(store: &Store) -> Option<String> {
-    address(store).filter(|_| mode(store) != Mode::Off)
+pub fn link_base(store: &Store, peer: SocketAddr, headers: &HeaderMap) -> Value {
+
+    let forwarded = auth::is_named(&peer.ip().to_canonical().to_string());
+    let first = |name: &str| {
+        authority(headers, name)
+            .and_then(|text| text.split(',').next().map(|text| text.trim().to_string()))
+            .filter(|text| plain_authority(text))
+    };
+    let asked = forwarded.then(|| first("x-forwarded-host")).flatten().or_else(|| first("host"));
+    let (base, outside) = start(address(store), mode(store) != Mode::Off, auth::client(peer, headers).1, asked);
+    json!({ "base": base, "outside": outside })
+}
+
+pub fn with_base(mut answer: Value, store: &Store, peer: SocketAddr, headers: &HeaderMap) -> Value {
+    if let (Some(answer), Value::Object(base)) = (answer.as_object_mut(), link_base(store, peer, headers)) {
+        answer.extend(base);
+    }
+    answer
+}
+
+fn start(saved: Option<String>, open: bool, https: bool, asked: Option<String>) -> (Option<String>, bool) {
+    if let Some(saved) = saved {
+        return (Some(saved), open);
+    }
+    let scheme = if https { "https" } else { "http" };
+    (asked.filter(|asked| plain_authority(asked)).map(|asked| format!("{scheme}://{asked}")), false)
+}
+
+fn plain_authority(text: &str) -> bool {
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let Some((inner, after)) = rest.split_once(']') else { return false };
+            match (inner.parse::<std::net::Ipv6Addr>().is_ok(), after.strip_prefix(':')) {
+                (true, Some(port)) => ("v6", Some(port)),
+                (true, None) if after.is_empty() => ("v6", None),
+                _ => return false,
+            }
+        }
+        None => text.split_once(':').map_or((text, None), |(host, port)| (host, Some(port))),
+    };
+    let named = !host.is_empty()
+        && host.len() <= 253
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    named && port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
 }
 
 const PING: &str = "/api/v1/reach/ping";
@@ -62,8 +104,21 @@ fn link_path(path: &str) -> bool {
         || path.starts_with("/map/fonts/")
         || matches!(
             path,
-            PING | "/proof.js" | "/proof.css" | "/share.js" | "/collect.js" | "/collect.css" | "/trip.js" | "/trip.css" | "/mapstyle.js" | "/strings.js" | "/tokens.css" | "/icon.svg" | "/robots.txt"
-                | "/map/6.13.0/maplibre-gl.mjs" | "/map/6.13.0/maplibre-gl-worker.mjs" | "/map/6.13.0/maplibre-gl.css"
+            PING | "/proof.js"
+                | "/proof.css"
+                | "/share.js"
+                | "/collect.js"
+                | "/collect.css"
+                | "/trip.js"
+                | "/trip.css"
+                | "/mapstyle.js"
+                | "/strings.js"
+                | "/tokens.css"
+                | "/icon.svg"
+                | "/robots.txt"
+                | "/map/6.13.0/maplibre-gl.mjs"
+                | "/map/6.13.0/maplibre-gl-worker.mjs"
+                | "/map/6.13.0/maplibre-gl.css"
         )
 }
 
@@ -118,8 +173,21 @@ pub fn clean_address(text: &str) -> Result<String, &'static str> {
     let (host, port) = authority.split_once(':').map_or((authority, None), |(host, port)| (host, Some(port)));
     let name = !host.is_empty()
         && host.len() <= 253
-        && host.split('.').all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
-    if !name || port.is_some_and(|port| port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u32>().map_or(true, |n| n == 0 || n > 65535)) {
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    if !name
+        || port.is_some_and(|port| {
+            port.is_empty()
+                || port.len() > 5
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u32>().map_or(true, |n| n == 0 || n > 65535)
+        })
+    {
         return Err(WRONG);
     }
     if host.parse::<IpAddr>().is_ok_and(auth::local) || !host.contains('.') {
@@ -132,7 +200,11 @@ fn authority(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_ascii_lowercase)
 }
 
-pub async fn ping(State(server): State<Arc<Server>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Json<Value> {
+pub async fn ping(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
     let outside = !auth::in_house(peer, &headers);
     let https = auth::client(peer, &headers).1;
     if outside && https {
@@ -143,10 +215,39 @@ pub async fn ping(State(server): State<Arc<Server>>, ConnectInfo(peer): ConnectI
             let _ = server.store.set_setting("reach:seen", &now().to_string());
         }
     }
-    Json(json!({ "outside": outside, "https": https }))
+
+    let open = [("access-control-allow-origin", "*"), ("cross-origin-resource-policy", "cross-origin")];
+    let browser = headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"));
+    if browser {
+        let page = format!("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Numa Home</title><p>{}</p>", said(outside, https));
+        return (open, axum::response::Html(page)).into_response();
+    }
+
+    let tailnet = tailnet(auth::client(peer, &headers).0);
+    (open, Json(json!({ "outside": outside, "https": https, "tailnet": tailnet }))).into_response()
 }
 
-pub async fn show(State(server): State<Arc<Server>>, Signed(me): Signed, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Result<Json<Value>, Fail> {
+fn tailnet(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(v4) if v4.octets()[0] == 100 && v4.octets()[1] & 0xC0 == 64)
+}
+
+fn said(outside: bool, https: bool) -> &'static str {
+    match (outside, https) {
+        (true, true) => "Numa Home answers from outside, over https.",
+        (true, false) => "Numa Home answers from outside, but not over https. Share links need https: check the proxy.",
+        (false, _) => "Numa Home sees this as a request from inside the house. With Wi-Fi off, that means the proxy hides who asks: fix it before you open anything.",
+    }
+}
+
+pub async fn show(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
     admin(&me)?;
     Ok(Json(json!({
         "address": address(&server.store),
@@ -179,7 +280,11 @@ pub struct Change {
     confirm: bool,
 }
 
-pub async fn change(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new): Json<Change>) -> Result<StatusCode, Fail> {
+pub async fn change(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(new): Json<Change>,
+) -> Result<StatusCode, Fail> {
     apply(&server.store, &me, new)
 }
 
@@ -218,16 +323,53 @@ mod tests {
     use super::*;
 
     const EVERY: [&str; 22] = [
-        "/", "/app.js", "/api/v1/me", "/api/v1/login", "/api/v1/photos/1/original", "/api/v1/send/Sam", "/api/v1/shares", "/api/v1/reach", "/s", "/api/v1/status",
-        "/sx/abc", "/api/v1/setup",
+        "/",
+        "/app.js",
+        "/api/v1/me",
+        "/api/v1/login",
+        "/api/v1/photos/1/original",
+        "/api/v1/send/Sam",
+        "/api/v1/shares",
+        "/api/v1/reach",
+        "/s",
+        "/api/v1/status",
+        "/sx/abc",
+        "/api/v1/setup",
 
-        "/api/v1/map/3/1/2", "/api/v1/albums/x/links", "/api/v1/albums/x/page", "/api/v1/chapters/x", "/map/", "/map/6.13.0/other.js", "/map/fonts", "/map.js", "/t", "/api/v1/t",
+        "/api/v1/map/3/1/2",
+        "/api/v1/albums/x/links",
+        "/api/v1/albums/x/page",
+        "/api/v1/chapters/x",
+        "/map/",
+        "/map/6.13.0/other.js",
+        "/map/fonts",
+        "/map.js",
+        "/t",
+        "/api/v1/t",
     ];
     const LINKS: [&str; 22] = [
-        "/s/abc", "/api/v1/s/abc/3", "/api/v1/s/abc/3/pick", "/proof.js", "/api/v1/reach/ping", "/c/abc", "/api/v1/c/abc", "/api/v1/c/abc/files/a.jpg", "/collect.js",
+        "/s/abc",
+        "/api/v1/s/abc/3",
+        "/api/v1/s/abc/3/pick",
+        "/proof.js",
+        "/api/v1/reach/ping",
+        "/c/abc",
+        "/api/v1/c/abc",
+        "/api/v1/c/abc/files/a.jpg",
+        "/collect.js",
         "/collect.css",
-        "/t/abc", "/api/v1/t/abc", "/api/v1/t/abc/3", "/api/v1/t/abc/map/3/1/2", "/trip.js", "/trip.css", "/mapstyle.js", "/map/6.13.0/maplibre-gl.mjs",
-        "/map/6.13.0/maplibre-gl-worker.mjs", "/map/6.13.0/maplibre-gl.css", "/map/fonts/Noto%20Sans/0-255.pbf", "/map/fonts/x/y",
+        "/t/abc",
+        "/api/v1/t/abc",
+        "/api/v1/t/abc/3",
+        "/api/v1/t/abc/map/3/1/2",
+        "/trip.js",
+        "/trip.css",
+        "/mapstyle.js",
+        "/map/6.13.0/maplibre-gl.mjs",
+        "/map/6.13.0/maplibre-gl-worker.mjs",
+        "/map/6.13.0/maplibre-gl.css",
+        "/map/fonts/Noto%20Sans/0-255.pbf",
+        "/map/fonts/x/y",
     ];
 
     #[test]
@@ -242,7 +384,11 @@ mod tests {
     fn share_links_only_over_https() {
         for path in LINKS {
             assert_eq!(verdict(Mode::Links, true, true, true, path), Verdict::Allow, "{path}");
-            assert_eq!(verdict(Mode::Links, true, false, true, path), Verdict::NeedHttps, "plain http is refused: {path}");
+            assert_eq!(
+                verdict(Mode::Links, true, false, true, path),
+                Verdict::NeedHttps,
+                "plain http is refused: {path}"
+            );
         }
         for path in EVERY {
             assert_eq!(verdict(Mode::Links, true, true, true, path), Verdict::Closed, "{path}");
@@ -257,7 +403,13 @@ mod tests {
         assert_eq!(verdict(Mode::Links, true, false, true, up), Verdict::NeedHttps);
         assert_eq!(verdict(Mode::Off, true, true, true, up), Verdict::Closed);
         assert_eq!(verdict(Mode::Off, true, false, true, up), Verdict::Closed);
-        for owner in ["/api/v1/collects", "/api/v1/collects/3/files", "/api/v1/collects/3/accept", "/api/v1/collects/3/reject", "/api/v1/albums/x/people"] {
+        for owner in [
+            "/api/v1/collects",
+            "/api/v1/collects/3/files",
+            "/api/v1/collects/3/accept",
+            "/api/v1/collects/3/reject",
+            "/api/v1/albums/x/people",
+        ] {
             assert_eq!(verdict(Mode::Links, true, true, true, owner), Verdict::Closed, "{owner}");
             assert_eq!(verdict(Mode::All, true, true, true, owner), Verdict::Allow, "{owner}");
         }
@@ -267,7 +419,11 @@ mod tests {
     fn all_of_home_over_https_but_not_the_setup() {
         for path in EVERY.iter().chain(&LINKS).filter(|path| **path != "/api/v1/setup") {
             assert_eq!(verdict(Mode::All, true, true, true, path), Verdict::Allow, "{path}");
-            assert_eq!(verdict(Mode::All, true, false, true, path), Verdict::NeedHttps, "plain http is refused: {path}");
+            assert_eq!(
+                verdict(Mode::All, true, false, true, path),
+                Verdict::NeedHttps,
+                "plain http is refused: {path}"
+            );
         }
         assert_eq!(verdict(Mode::All, true, true, true, "/api/v1/setup"), Verdict::Closed, "setting up stays inside");
         assert_eq!(verdict(Mode::All, true, false, true, "/api/v1/setup"), Verdict::Closed);
@@ -294,13 +450,25 @@ mod tests {
         let none = headers(&[]);
         let unnamed = headers(&[("x-forwarded-for", "93.184.216.34"), ("x-forwarded-proto", "https")]);
         for mode in [Mode::Off, Mode::Links, Mode::All] {
-            assert_eq!(judge(mode, at("192.168.1.5:5000"), &none, true, "/api/v1/me"), Verdict::Allow, "the house, {mode:?}");
+            assert_eq!(
+                judge(mode, at("192.168.1.5:5000"), &none, true, "/api/v1/me"),
+                Verdict::Allow,
+                "the house, {mode:?}"
+            );
             assert_eq!(judge(mode, at("[::1]:5000"), &none, true, "/api/v1/me"), Verdict::Allow);
 
             assert_ne!(judge(mode, at("93.184.216.34:5000"), &none, true, "/api/v1/me"), Verdict::Allow, "{mode:?}");
-            assert_ne!(judge(mode, at("172.18.0.2:5000"), &unnamed, true, "/api/v1/me"), Verdict::Allow, "unnamed proxy, {mode:?}");
+            assert_ne!(
+                judge(mode, at("172.18.0.2:5000"), &unnamed, true, "/api/v1/me"),
+                Verdict::Allow,
+                "unnamed proxy, {mode:?}"
+            );
         }
-        assert_eq!(judge(Mode::All, at("172.18.0.2:5000"), &unnamed, true, "/api/v1/me"), Verdict::NeedHttps, "an unnamed proxy's https is not believed");
+        assert_eq!(
+            judge(Mode::All, at("172.18.0.2:5000"), &unnamed, true, "/api/v1/me"),
+            Verdict::NeedHttps,
+            "an unnamed proxy's https is not believed"
+        );
         assert_eq!(judge(Mode::Off, at("172.18.0.2:5000"), &unnamed, true, "/api/v1/me"), Verdict::Closed);
     }
 
@@ -320,10 +488,25 @@ mod tests {
         assert_eq!(clean_address(" https://Photos.Example.com/ "), Ok("https://photos.example.com".into()));
         assert_eq!(clean_address("https://photos.example.com:8443"), Ok("https://photos.example.com:8443".into()));
         for bad in [
-            "", "photos.example.com", "http://photos.example.com", "https://", "https://a b.com", "https://user@photos.example.com",
-            "https://photos.example.com/path", "https://photos.example.com?x=1", "https://photos.example.com:0", "https://photos.example.com:99999",
-            "https://photos.example.com:", "https://-a.example.com", "https://a..example.com", "https://192.168.1.20", "https://127.0.0.1", "https://100.64.0.5",
-            "https://nas", "https://[::1]", "javascript://x.com",
+            "",
+            "photos.example.com",
+            "http://photos.example.com",
+            "https://",
+            "https://a b.com",
+            "https://user@photos.example.com",
+            "https://photos.example.com/path",
+            "https://photos.example.com?x=1",
+            "https://photos.example.com:0",
+            "https://photos.example.com:99999",
+            "https://photos.example.com:",
+            "https://-a.example.com",
+            "https://a..example.com",
+            "https://192.168.1.20",
+            "https://127.0.0.1",
+            "https://100.64.0.5",
+            "https://nas",
+            "https://[::1]",
+            "javascript://x.com",
         ] {
             assert!(clean_address(bad).is_err(), "{bad:?}");
         }
@@ -334,7 +517,10 @@ mod tests {
     fn only_an_admin_changes_it_and_links_need_an_address() {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
         let admin = Account { name: "Sam".into(), admin: true, ..Account::default() };
-        let run = |who: &Account, address: Option<&str>, mode: &str| apply(&store, who, Change { address: address.map(str::to_string), mode: mode.into(), confirm: false });
+        let base = |store: &Store| start(address(store), mode(store) != Mode::Off, true, None).0;
+        let run = |who: &Account, address: Option<&str>, mode: &str| {
+            apply(&store, who, Change { address: address.map(str::to_string), mode: mode.into(), confirm: false })
+        };
         assert_eq!(mode(&store), Mode::Off, "off by default");
         assert_eq!(base(&store), None);
         assert!(run(&admin, None, "links").is_err(), "no address, no links");
@@ -359,7 +545,13 @@ mod tests {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
         let admin = Account { name: "Sam".into(), admin: true, ..Account::default() };
         let guest = Account { admin: false, ..admin.clone() };
-        let run = |who: &Account, mode: &str, confirm: bool| apply(&store, who, Change { address: Some("https://photos.example.com".into()), mode: mode.into(), confirm });
+        let run = |who: &Account, mode: &str, confirm: bool| {
+            apply(
+                &store,
+                who,
+                Change { address: Some("https://photos.example.com".into()), mode: mode.into(), confirm },
+            )
+        };
         run(&admin, "links", false).unwrap();
         assert!(run(&admin, "all", true).is_err(), "no request has come from outside over https yet");
         store.set_setting("reach:seen", "123").unwrap();
@@ -367,10 +559,17 @@ mod tests {
         assert_eq!(mode(&store), Mode::Links);
         assert!(run(&guest, "all", true).is_err(), "not a guest");
         assert_eq!(mode(&store), Mode::Links);
-        assert!(apply(&store, &admin, Change { address: None, mode: "all".into(), confirm: true }).is_err(), "not without an address");
+        assert!(
+            apply(&store, &admin, Change { address: None, mode: "all".into(), confirm: true }).is_err(),
+            "not without an address"
+        );
         run(&admin, "all", true).unwrap();
         assert_eq!(mode(&store), Mode::All);
-        assert_eq!(base(&store).as_deref(), Some("https://photos.example.com"), "links start with the address in all, too");
+        assert_eq!(
+            start(address(&store), mode(&store) != Mode::Off, true, None).0.as_deref(),
+            Some("https://photos.example.com"),
+            "links start with the address in all, too"
+        );
         run(&admin, "all", false).unwrap();
         let moved = Change { address: Some("https://other.example.com".into()), mode: "all".into(), confirm: true };
         assert!(apply(&store, &admin, moved).is_err(), "a new address is checked again");
@@ -379,5 +578,61 @@ mod tests {
         run(&admin, "off", false).unwrap();
         assert_eq!(mode(&store), Mode::Off, "one step back");
         assert_eq!(word(Mode::All), "all");
+    }
+
+    #[test]
+    fn a_link_starts_at_the_saved_address_or_where_it_was_asked() {
+        let saved = Some("https://photos.example.com".to_string());
+        assert_eq!(
+            start(saved.clone(), true, false, Some("nas.local:8283".into())),
+            (saved.clone(), true),
+            "links mode"
+        );
+        assert_eq!(
+            start(saved.clone(), false, false, Some("nas.local:8283".into())),
+            (saved, false),
+            "saved, not yet open: still the checked name"
+        );
+        let port = Some("https://photos.example.com:8443".to_string());
+        assert_eq!(start(port.clone(), true, true, None), (port, true));
+        assert_eq!(
+            start(None, false, true, Some("photos.example.com".into())),
+            (Some("https://photos.example.com".into()), false),
+            "through a named https proxy"
+        );
+        assert_eq!(
+            start(None, false, false, Some("photos.example.com:8283".into())),
+            (Some("http://photos.example.com:8283".into()), false),
+            "straight in on Home's port"
+        );
+        assert_eq!(
+            start(None, false, false, Some("[fd00::5]:8283".into())),
+            (Some("http://[fd00::5]:8283".into()), false)
+        );
+        for garbage in ["", "a b", "evil.com/x", "evil.com@x", "x:0", "x:99999", "x:", "[::1", "[nope]:1", "a:1:2"] {
+            assert_eq!(start(None, false, false, Some(garbage.into())), (None, false), "{garbage:?}");
+        }
+        assert_eq!(start(None, false, false, None), (None, false));
+    }
+
+    #[test]
+    fn the_ping_in_a_sentence() {
+        assert_eq!(said(true, true), "Numa Home answers from outside, over https.");
+        assert!(said(true, false).contains("not over https"));
+        assert!(said(false, true).contains("inside the house"));
+    }
+
+    #[test]
+    fn a_strangers_forwarded_host_is_not_the_link() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "nas.local:8283".parse().unwrap());
+        headers.insert("x-forwarded-host", "evil.example.com".parse().unwrap());
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        let answer = link_base(&store, "203.0.113.7:5000".parse().unwrap(), &headers);
+        assert_eq!(answer, json!({ "base": "http://nas.local:8283", "outside": false }));
+        let answer = with_base(json!({ "link": "/t/x" }), &store, "203.0.113.7:5000".parse().unwrap(), &headers);
+        assert_eq!(answer["link"], "/t/x");
+        assert_eq!(answer["base"], "http://nas.local:8283");
     }
 }

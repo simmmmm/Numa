@@ -36,3 +36,9 @@ zip.workspace = true
 flate2 = "1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 jpeg-encoder = "0.6"
+
+[dev-dependencies]
+numa-io = { path = "../numa-io", features = ["gpu", "fixture"] }
+
+[lints]
+workspace = true

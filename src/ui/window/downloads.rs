@@ -20,7 +20,11 @@ const GPU_GUARD: &str = "gpu-attempt";
 const DECODE_GUARD: &str = "gpu-decode-attempt";
 
 fn download_dir(file: &str) -> PathBuf {
-    if file.ends_with(".tar.gz") { numa::core::paths::data_dir() } else { numa::core::paths::models_dir() }
+    if file.ends_with(".tar.gz") {
+        numa::core::paths::data_dir()
+    } else {
+        numa::core::paths::models_dir()
+    }
 }
 
 fn model_on_disk(entry @ (file, ..): &ModelFile) -> Option<PathBuf> {
@@ -36,8 +40,7 @@ fn model_on_disk(entry @ (file, ..): &ModelFile) -> Option<PathBuf> {
 
 fn unpack_wheel(wheel: &Path, dir: &Path) -> Result<(), String> {
     let file = std::fs::File::open(wheel).map_err(|err| err.to_string())?;
-    let mut archive =
-        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|err| err.to_string())?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|err| err.to_string())?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|err| err.to_string())?;
 
@@ -45,9 +48,7 @@ fn unpack_wheel(wheel: &Path, dir: &Path) -> Result<(), String> {
         let keep = match name.as_deref().and_then(|name| name.to_str()) {
             Some(name) if name == numa::infer::GPU_PLUGIN => name.to_string(),
             Some("LICENSE") => "onnxruntime_providers_webgpu.LICENSE.txt".to_string(),
-            Some("ThirdPartyNotices.txt") => {
-                "onnxruntime_providers_webgpu.ThirdPartyNotices.txt".to_string()
-            }
+            Some("ThirdPartyNotices.txt") => "onnxruntime_providers_webgpu.ThirdPartyNotices.txt".to_string(),
             _ => continue,
         };
         let mut out = std::fs::File::create(dir.join(keep)).map_err(|err| err.to_string())?;
@@ -89,7 +90,8 @@ pub(super) fn offer_additional_files(state: &App) {
     banner.set_title("Some tools need extra files: Select, Faces, AI Denoise");
     banner.set_button_label(Some("Download…"));
     banner.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |banner| {
             banner.set_revealed(false);
             if let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() {
@@ -98,6 +100,21 @@ pub(super) fn offer_additional_files(state: &App) {
         }
     ));
     banner.set_revealed(true);
+}
+
+pub(super) fn get_models_button(state: &App) -> gtk::Button {
+    let button = gtk::Button::with_label("Get Models…");
+    button.set_halign(gtk::Align::Start);
+    button.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |button| {
+            if let Some(window) = button.root().and_downcast::<adw::ApplicationWindow>() {
+                additional_files_dialog(&state, &window);
+            }
+        }
+    ));
+    button
 }
 
 fn additional_files_dialog(state: &App, window: &adw::ApplicationWindow) {
@@ -127,24 +144,75 @@ fn additional_files_dialog(state: &App, window: &adw::ApplicationWindow) {
          Everything else in Numa works without them.",
     ));
     intro.set_wrap(true);
+    intro.add_css_class("body");
     intro.set_justify(gtk::Justification::Center);
     column.append(&intro);
 
     let features = adw::PreferencesGroup::new();
     let mut rows = vec![
-        ("weather-few-clouds-symbolic", "Masks that find things for you", "The sky, greenery, buildings, water, people", files_of(&["EfficientViT-Seg B2"])),
-        ("input-mouse-symbolic", "Select anything with a click", "Including things no preset has a name for", files_of(&["SlimSAM"])),
-        ("edit-cut-symbolic", "Clean edges", "Hair, fur and feathers in a subject mask", files_of(&["BiRefNet", "ViTMatte-S"])),
-        ("system-users-symbolic", "Faces and people", "Face retouching, browsing by person, and closed eyes in culling", files_of(&["YuNet", "SFace", "Open-closed eye"])),
-        ("emoji-nature-symbolic", "Animals by name", "A subject mask that says Bird or Dog", files_of(&["PP-ResNet50"])),
-        ("image-x-generic-symbolic", "AI denoise", "Clean high-ISO photographs, kept once worked out", files_of(&["SCUNet"])),
-        ("edit-clear-symbolic", "Remove", "Take out a sign, a wire or a stranger, filled from around it", files_of(&["LaMa", "YOLOX-s"])),
-        ("image-x-generic-symbolic", "AI sharpen", "Undo the blur of a hand that moved, kept once worked out", files_of(&["Restormer"])),
-        ("zoom-in-symbolic", "Super Resolution", "Export at twice the size, with detail rather than blur", files_of(&["RealPLKSR"])),
+        (
+            "weather-few-clouds-symbolic",
+            "Masks that find things for you",
+            "The sky, greenery, buildings, water, people",
+            files_of(&["EfficientViT-Seg B2"]),
+        ),
+        (
+            "input-mouse-symbolic",
+            "Select anything with a click",
+            "Including things no preset has a name for",
+            files_of(&["SlimSAM"]),
+        ),
+        (
+            "edit-cut-symbolic",
+            "Clean edges",
+            "Hair, fur and feathers in a subject mask",
+            files_of(&["BiRefNet", "ViTMatte-S"]),
+        ),
+        (
+            "system-users-symbolic",
+            "Faces and people",
+            "Face retouching, browsing by person, and closed eyes in culling",
+            files_of(&["YuNet", "SFace", "Open-closed eye"]),
+        ),
+        (
+            "emoji-nature-symbolic",
+            "Animals by name",
+            "A subject mask that says Bird or Dog",
+            files_of(&["PP-ResNet50"]),
+        ),
+        (
+            "image-x-generic-symbolic",
+            "AI denoise",
+            "Clean high-ISO photographs, kept once worked out",
+            files_of(&["SCUNet"]),
+        ),
+        (
+            "edit-clear-symbolic",
+            "Remove",
+            "Take out a sign, a wire or a stranger, filled from around it",
+            files_of(&["LaMa", "YOLOX-s"]),
+        ),
+        (
+            "image-x-generic-symbolic",
+            "AI sharpen",
+            "Undo the blur of a hand that moved, kept once worked out",
+            files_of(&["Restormer"]),
+        ),
+        (
+            "zoom-in-symbolic",
+            "Super Resolution",
+            "Export at twice the size, with detail rather than blur",
+            files_of(&["RealPLKSR"]),
+        ),
     ];
 
     if missing.contains(&PROFILES_ARCHIVE) {
-        rows.push(("camera-photo-symbolic", "Colour for your camera", "Camera profiles for 161 cameras, from RawTherapee", vec![PROFILES_ARCHIVE]));
+        rows.push((
+            "camera-photo-symbolic",
+            "Colour for your camera",
+            "Camera profiles for 161 cameras, from RawTherapee",
+            vec![PROFILES_ARCHIVE],
+        ));
     }
     for (icon, title, subtitle, files) in rows {
         let row = adw::ActionRow::new();
@@ -194,16 +262,20 @@ fn additional_files_dialog(state: &App, window: &adw::ApplicationWindow) {
     dialog.set_child(Some(&view));
 
     later.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
         move |_| {
             state.catalog.remember(OFFERED_MODELS, &true);
             dialog.close();
         }
     ));
     download.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
         move |_| {
             state.catalog.remember(OFFERED_MODELS, &true);
             dialog.close();
@@ -212,7 +284,8 @@ fn additional_files_dialog(state: &App, window: &adw::ApplicationWindow) {
     ));
 
     glib::idle_add_local_once(glib::clone!(
-        #[weak] window,
+        #[weak]
+        window,
         move || dialog.present(Some(&window))
     ));
 }
@@ -250,29 +323,35 @@ pub(super) fn ask_for(state: &App, model: &str, heading: &str, body: &str, then:
     alert.add_response("download", &format!("Download {} MB", megabytes(&files)));
 
     alert.set_close_response("later");
-    alert.connect_response(Some("download"), glib::clone!(
-        #[strong] state,
-        move |_, _| {
-            let cancel = Cancel::default();
-            let (toast, text, bar) = progress_toast(&state, &cancel);
-            let progress = move |got: u64, total: u64| {
-                text.set_text(&format!("Downloading — {} of {} MB", got / 1_000_000, total / 1_000_000));
-                bar.set_fraction(got as f64 / total.max(1) as f64);
-            };
-            let (state, files, then) = (state.clone(), files.clone(), then.clone());
-            download_model(files, progress, cancel, move |result| {
-                toast.dismiss();
-                match result {
-                    Ok(()) => then(&state),
-                    Err(err) if err == "stopped" => state.toast("Download stopped — continue any time from Preferences"),
-                    Err(err) => {
-                        log::warn!("downloading: {err}");
-                        state.toast("The download did not finish — Preferences shows what is missing")
+    alert.connect_response(
+        Some("download"),
+        glib::clone!(
+            #[strong]
+            state,
+            move |_, _| {
+                let cancel = Cancel::default();
+                let (toast, text, bar) = progress_toast(&state, &cancel);
+                let progress = move |got: u64, total: u64| {
+                    text.set_text(&format!("Downloading — {} of {} MB", got / 1_000_000, total / 1_000_000));
+                    bar.set_fraction(got as f64 / total.max(1) as f64);
+                };
+                let (state, files, then) = (state.clone(), files.clone(), then.clone());
+                download_model(files, progress, cancel, move |result| {
+                    toast.dismiss();
+                    match result {
+                        Ok(()) => then(&state),
+                        Err(err) if err == "stopped" => {
+                            state.toast("Download stopped — continue any time from Preferences")
+                        }
+                        Err(err) => {
+                            log::warn!("downloading: {err}");
+                            state.toast("The download did not finish — Preferences shows what is missing")
+                        }
                     }
-                }
-            });
-        }
-    ));
+                });
+            }
+        ),
+    );
     alert.present(state.stack.root().as_ref());
 }
 
@@ -299,7 +378,9 @@ fn download_model(
                     if model_on_disk(entry).is_some() {
                         return bytes;
                     }
-                    let part = |name: &str| std::fs::metadata(download_dir(file).join(format!("{name}.part"))).map_or(0, |meta| meta.len());
+                    let part = |name: &str| {
+                        std::fs::metadata(download_dir(file).join(format!("{name}.part"))).map_or(0, |meta| meta.len())
+                    };
                     (packed(file).map_or(0, |zst| part(zst.1)) + part(file)).min(bytes)
                 })
                 .sum();
@@ -382,7 +463,11 @@ fn download_model(
                     continue;
                 }
                 if file.ends_with(".tar.gz") {
-                    let unpacked = run(&running, &["tar".as_ref(), "-xzf".as_ref(), part.as_os_str(), "-C".as_ref(), dir.as_os_str()]).await;
+                    let unpacked = run(
+                        &running,
+                        &["tar".as_ref(), "-xzf".as_ref(), part.as_os_str(), "-C".as_ref(), dir.as_os_str()],
+                    )
+                    .await;
                     let _ = std::fs::remove_file(&part);
                     if let Err(err) = unpacked {
                         failed.push(format!("{file}: {err}"));
@@ -398,7 +483,11 @@ fn download_model(
                     std::fs::rename(&part, dir.join(file)).map_err(|err| err.to_string())?;
                 }
             }
-            if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
+            if failed.is_empty() {
+                Ok(())
+            } else {
+                Err(failed.join("; "))
+            }
         }
         .await;
         ticker.remove();
@@ -409,8 +498,18 @@ fn download_model(
 async fn fetch(running: &Rc<RefCell<Option<gio::Subprocess>>>, part: &Path, url: &str) -> Result<(), String> {
     run(
         running,
-        &["curl".as_ref(), "--fail".as_ref(), "--location".as_ref(), "--retry".as_ref(), "3".as_ref(),
-          "--continue-at".as_ref(), "-".as_ref(), "--output".as_ref(), part.as_os_str(), url.as_ref()],
+        &[
+            "curl".as_ref(),
+            "--fail".as_ref(),
+            "--location".as_ref(),
+            "--retry".as_ref(),
+            "3".as_ref(),
+            "--continue-at".as_ref(),
+            "-".as_ref(),
+            "--output".as_ref(),
+            part.as_os_str(),
+            url.as_ref(),
+        ],
     )
     .await
 }
@@ -448,7 +547,7 @@ fn missing_model_files() -> Vec<ModelFile> {
 }
 
 fn download_row(
-    dialog: &adw::PreferencesDialog,
+    dialog: &adw::ToastOverlay,
     name: &'static str,
     what: &'static str,
     files: &'static [ModelFile],
@@ -472,10 +571,14 @@ fn download_row(
     state.set_visible_child_name(if present { "installed" } else { "get" });
 
     get.connect_clicked(glib::clone!(
-        #[weak] dialog,
-        #[weak] state,
-        #[weak] bar,
-        #[weak] row,
+        #[weak]
+        dialog,
+        #[weak]
+        state,
+        #[weak]
+        bar,
+        #[weak]
+        row,
         move |_| {
             state.set_visible_child_name("busy");
             let bar = bar.clone();
@@ -511,7 +614,7 @@ fn download_row(
 }
 
 pub(super) fn models_group(
-    dialog: &adw::PreferencesDialog,
+    dialog: &adw::ToastOverlay,
     folder_row: &dyn Fn(&str, PathBuf) -> adw::ActionRow,
 ) -> adw::PreferencesGroup {
     let models_dir = numa::core::paths::models_dir();
@@ -520,11 +623,8 @@ pub(super) fn models_group(
 
     let total: u64 = MODELS.iter().flat_map(|(_, _, files)| files.iter()).map(|file| file.2).sum();
     models.set_description(Some(&format!(
-        "Masks, faces, subject edges and the AI tools use machine-learning models that run \
-         on this computer. They are not part of the download: together they are {}, \
-         each comes from its own project under its own licence, and not everyone \
-         wants every feature. Download them here, or fetch the files yourself and put \
-         them in the models folder. Everything else works without them.",
+        "Models for masks, faces and the AI tools, {} in all. They run on this computer; \
+         everything else works without them.",
         glib::format_size(total)
     )));
     let everything = gtk::Button::with_label("Download All");
@@ -533,7 +633,7 @@ pub(super) fn models_group(
     models.add(&folder_row("Models folder", models_dir));
     let mut downloads: Vec<gtk::Button> = Vec::new();
     for (name, what, files) in MODELS {
-        let (row, get) = download_row(&dialog, name, what, files);
+        let (row, get) = download_row(dialog, name, what, files);
         downloads.extend(get);
         models.add(&row);
     }
@@ -548,7 +648,7 @@ pub(super) fn models_group(
     models
 }
 
-pub(super) fn gpu_group(state: &App, dialog: &adw::PreferencesDialog) -> adw::PreferencesGroup {
+pub(super) fn gpu_group(state: &App, dialog: &adw::ToastOverlay) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Acceleration");
     for row in gpu_rows(state, dialog) {
@@ -557,7 +657,7 @@ pub(super) fn gpu_group(state: &App, dialog: &adw::PreferencesDialog) -> adw::Pr
     group
 }
 
-fn gpu_rows(state: &App, dialog: &adw::PreferencesDialog) -> Vec<gtk::Widget> {
+fn gpu_rows(state: &App, dialog: &adw::ToastOverlay) -> Vec<gtk::Widget> {
     let (row, _) = download_row(
         dialog,
         "GPU acceleration",
@@ -573,11 +673,10 @@ fn gpu_rows(state: &App, dialog: &adw::PreferencesDialog) -> Vec<gtk::Widget> {
     );
     switch.set_active(state.catalog.setting(GPU_ENABLED).as_deref() != Some("no"));
     switch.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |switch| {
-            let _ = state
-                .catalog
-                .set_setting(GPU_ENABLED, if switch.is_active() { "yes" } else { "no" });
+            let _ = state.catalog.set_setting(GPU_ENABLED, if switch.is_active() { "yes" } else { "no" });
         }
     ));
     vec![row.upcast(), switch.upcast()]
@@ -615,24 +714,22 @@ pub(super) fn start_gpu(catalog: &Catalog) {
     numa::io::raw::warm_up_gpu(Some(decode_guard));
     if numa::infer::gpu_plugin(&models).is_some() {
         numa::infer::enable_gpu(&models, &guard);
+        numa::infer::keep_graphs(&numa::core::paths::cache_dir().join("graphs"));
     }
 }
 
 pub(super) fn profiles_group(
-    dialog: &adw::PreferencesDialog,
+    dialog: &adw::ToastOverlay,
     folder_row: &dyn Fn(&str, PathBuf) -> adw::ActionRow,
 ) -> adw::PreferencesGroup {
     let profiles = adw::PreferencesGroup::new();
     profiles.set_title("Camera Profiles");
     profiles.set_description(Some(
-        "A camera profile (.dcp) refines the colour of one camera model. Without one, \
-         colour comes from the matrix inside the raw file, which is what every raw \
-         developer falls back to. RawTherapee's profiles may be shipped and are included \
-         where the package allows; others you add here yourself. Numa matches a profile \
-         on the camera model written inside it, so the file name does not matter.",
+        "A camera profile (.dcp) refines one camera's colour. Numa finds it by the camera \
+         model inside the file.",
     ));
     let (download, _) = download_row(
-        &dialog,
+        dialog,
         "RawTherapee camera profiles",
         "161 cameras from Canon, Fujifilm, Nikon, Sony and more · GPL-3.0 · 67 MB",
         std::slice::from_ref(&PROFILES_ARCHIVE),

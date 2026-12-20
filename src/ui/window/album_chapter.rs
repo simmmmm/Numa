@@ -6,7 +6,15 @@ const PRINT: i32 = 36;
 const PRINT_HIGH: i32 = 112;
 const PRINT_WIDE: i32 = 168;
 
-pub(super) fn block(state: &App, page: &AlbumPage, chapter: &AlbumChapter, laid: &ChapterLayout, photos: &HashMap<i64, &Photo>, ahead: bool, here: bool) -> gtk::Box {
+pub(super) fn block(
+    state: &App,
+    page: &AlbumPage,
+    chapter: &AlbumChapter,
+    laid: &ChapterLayout,
+    photos: &HashMap<i64, &Photo>,
+    ahead: bool,
+    here: bool,
+) -> gtk::Box {
     let block = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let mut line = album_words::chapter_line(chapter, laid);
     if here {
@@ -30,15 +38,34 @@ pub(super) fn block(state: &App, page: &AlbumPage, chapter: &AlbumChapter, laid:
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     head.append(&name);
 
-    if laid.by_day.is_empty() {
-        head.append(&add_photos::button(state, add_photos::Into { album: page.key.clone(), album_name: page.name.clone(), chapter: Some(chapter.clone()), day: None }));
+    let single = match laid.by_day.as_slice() {
+        [day] if chapter.days.is_none_or(|(first, last)| first == last) => Some(day),
+        _ => None,
+    };
+    if laid.by_day.is_empty() || single.is_some() {
+        head.append(&add_photos::button(
+            state,
+            add_photos::Into {
+                album: page.key.clone(),
+                album_name: page.name.clone(),
+                chapter: Some(chapter.clone()),
+                day: single.map(|day| day.day),
+                why: None,
+            },
+        ));
     }
     let at = page.chapters.iter().position(|have| have.key == chapter.key).unwrap_or_default();
-    head.append(&chapter_menu(chapter, at, page.chapters.len()));
+    let add_day = single.map(|day| format!("{}|{}|{}", page.key, chapter.key, day.day));
+
+    let days = laid.by_day.len() > 1;
+    let asked = state.libraries.album.focus_words.borrow().as_deref() == Some(chapter.key.as_str());
+    head.append(&chapter_menu(chapter, at, page.chapters.len(), add_day, days));
     album_dates::drag_chapter(&chapter.key, &head);
     block.append(&head);
-    if let Some(range) = album_dates::range_button(state, page, chapter) {
-        block.append(&range);
+    match (album_dates::range_button(state, page, chapter), single) {
+        (Some(range), _) => block.append(&range),
+        (None, Some(day)) => block.append(&album_dates::day_name(state, &page.key, Some(&chapter.key), day)),
+        (None, None) => {}
     }
 
     let prompt = match (chapter.place.is_some(), laid.count) {
@@ -46,7 +73,23 @@ pub(super) fn block(state: &App, page: &AlbumPage, chapter: &AlbumChapter, laid:
         (false, 0) => "Write what you want of it",
         (false, _) => "Write about it",
     };
-    block.append(&words_field(state, chapter, prompt));
+
+    let day_words = single.filter(|day| !day.report.is_empty());
+    match (chapter.words.is_empty(), day_words) {
+        (true, Some(day)) => block.append(&album_days::report(state, page, Some(&chapter.key), day)),
+        (true, None) if days && !asked => {}
+        (_, day) => {
+            let field = words_field(state, chapter, prompt);
+
+            if asked {
+                field.connect_map(text_field::write);
+            }
+            block.append(&field);
+            if let Some(day) = day {
+                block.append(&album_days::report(state, page, Some(&chapter.key), day));
+            }
+        }
+    }
 
     if laid.count == 0 && laid.by_day.is_empty() {
         let hint = gtk::Label::new(Some("Drag photos here, or use Add Photos…"));
@@ -55,7 +98,14 @@ pub(super) fn block(state: &App, page: &AlbumPage, chapter: &AlbumChapter, laid:
         hint.set_xalign(0.0);
         block.append(&hint);
     }
-    block.append(&album_days::days(state, page, Some(chapter), &laid.by_day, photos, true));
+    match single {
+        Some(day) => {
+            if let Some(shots) = album_days::shots(state, page, Some(&chapter.key), day, photos) {
+                block.append(&shots);
+            }
+        }
+        None => block.append(&album_days::days(state, page, Some(chapter), &laid.by_day, photos, true)),
+    }
     for offer in &laid.offers {
         block.append(&offer_row(state, page, chapter, laid.count > 0, offer));
     }
@@ -64,7 +114,7 @@ pub(super) fn block(state: &App, page: &AlbumPage, chapter: &AlbumChapter, laid:
     block
 }
 
-fn chapter_menu(chapter: &AlbumChapter, at: usize, of: usize) -> gtk::MenuButton {
+fn chapter_menu(chapter: &AlbumChapter, at: usize, of: usize, add_day: Option<String>, days: bool) -> gtk::MenuButton {
     let menu = gio::Menu::new();
     let items = [
         ("Rename…", "album.rename-chapter", true),
@@ -78,6 +128,17 @@ fn chapter_menu(chapter: &AlbumChapter, at: usize, of: usize) -> gtk::MenuButton
         item.set_action_and_target_value(Some(action), Some(&chapter.key.to_variant()));
         menu.append_item(&item);
     }
+    if let Some(target) = add_day {
+        let item = gio::MenuItem::new(Some("Add a Day…"), None);
+        item.set_action_and_target_value(Some("album.add-day"), Some(&target.to_variant()));
+        menu.insert_item(2, &item);
+    }
+    if days {
+        let label = if chapter.words.is_empty() { "Add a Few Lines…" } else { "Edit the Few Lines…" };
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("album.chapter-words"), Some(&chapter.key.to_variant()));
+        menu.insert_item(1, &item);
+    }
     let button = gtk::MenuButton::new();
     button.set_icon_name("view-more-symbolic");
     button.add_css_class("flat");
@@ -90,19 +151,37 @@ fn chapter_menu(chapter: &AlbumChapter, at: usize, of: usize) -> gtk::MenuButton
 fn words_field(state: &App, chapter: &AlbumChapter, prompt: &str) -> gtk::Box {
     let key = chapter.key.clone();
     let keep = Box::new(move |state: &App, words: &str| state.catalog.set_chapter_words(&key, words));
-    let left = Box::new(|state: &App, _: &str, changed: bool| {
+    let left = Box::new(|state: &App, words: &str, changed: bool| {
+
+        let asked = state.libraries.album.focus_words.replace(None).is_some();
         if changed {
             album_round::after_a_round(state);
         }
+        if asked && words.trim().is_empty() {
+            changed_later(state);
+        }
     });
-    text_field::field(state, &chapter.words, prompt, &format!("Words for {}", chapter.name), text_field::Kept { keep, left })
+    text_field::field(
+        state,
+        &chapter.words,
+        prompt,
+        &format!("Words for {}", chapter.name),
+        text_field::Kept { keep, left },
+    )
+}
+
+fn changed_later(state: &App) {
+    let state = state.clone();
+    glib::idle_add_local_once(move || album_page::refill(&state));
 }
 
 fn offer_row(state: &App, page: &AlbumPage, chapter: &AlbumChapter, has_photos: bool, offer: &Offer) -> gtk::Box {
+    let some = offer.best.len() < offer.ids.len();
+    let adds = if some { &offer.best } else { &offer.ids };
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("album-offer");
     let prints = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for (at, id) in offer.ids.iter().take(3).enumerate() {
+    for (at, id) in adds.iter().take(3).enumerate() {
         let picture = gtk::Picture::new();
         picture.set_content_fit(gtk::ContentFit::Cover);
         picture.set_can_shrink(true);
@@ -116,7 +195,15 @@ fn offer_row(state: &App, page: &AlbumPage, chapter: &AlbumChapter, has_photos: 
 
         if let Some((path, mtime)) = state.catalog.file_of(*id) {
             let (wanted, shown) = (picture.downgrade(), picture.clone());
-            thumbnail::load_thumbnail_while(&path, mtime, GRID_THUMB_EDGE, state.catalog.edits_json(*id).ok().flatten(), None, move || wanted.upgrade().is_some(), move |texture| shown.set_paintable(Some(&texture)));
+            thumbnail::load_thumbnail_while(
+                &path,
+                mtime,
+                GRID_THUMB_EDGE,
+                state.catalog.edits_json(*id).ok().flatten(),
+                None,
+                move || wanted.upgrade().is_some(),
+                move |texture| shown.set_paintable(Some(&texture)),
+            );
         }
 
         let look = gtk::Button::new();
@@ -126,7 +213,7 @@ fn offer_row(state: &App, page: &AlbumPage, chapter: &AlbumChapter, has_photos: 
         look.set_tooltip_text(Some("Look at what is offered"));
         let dragged = *id;
         look.add_controller(add_photos::drag_source(move || Some(dragged)));
-        let (state, ids) = (state.clone(), offer.ids.clone());
+        let (state, ids) = (state.clone(), adds.clone());
         look.connect_clicked(move |_| today::open_these(&state, &ids, at));
         prints.append(&look);
     }
@@ -148,26 +235,50 @@ fn offer_row(state: &App, page: &AlbumPage, chapter: &AlbumChapter, has_photos: 
     row.append(&words);
     let chips = kit::chip_row();
     chips.set_valign(gtk::Align::Center);
-    let add = gtk::Button::with_label(&format!("Add {}", places::grouped(offer.ids.len() as i64)));
-    let (state, key, name, ids) = (state.clone(), chapter.key.clone(), chapter.name.clone(), offer.ids.clone());
-    add.connect_clicked(move |_| take(&state, &key, &name, &ids));
+    if some {
+        let more = gtk::Button::with_label(&format!("Show All {}", places::grouped(offer.ids.len() as i64)));
+        more.set_tooltip_text(Some("Choose from every one, not only the best"));
+        let into = add_photos::Into {
+            album: page.key.clone(),
+            album_name: page.name.clone(),
+            chapter: Some(chapter.clone()),
+            day: None,
+            why: Some(why.clone()),
+        };
+        let (state, ids) = (state.clone(), offer.ids.clone());
+        more.connect_clicked(move |_| add_photos::ask_these(&state, &into, ids.clone()));
+        chips.append(&more);
+    }
+    let add = gtk::Button::with_label(&format!("Add {}", places::grouped(adds.len() as i64)));
+    let (state, key, name, ids) = (state.clone(), chapter.key.clone(), chapter.name.clone(), adds.clone());
+    add.connect_clicked(move |_| take(&state, &key, &name, &ids, None));
     chips.append(&add);
     row.append(&chips);
     if has_photos {
-        return row;
+        row
+    } else {
+        wide(row, prints)
     }
+}
+
+fn wide(row: gtk::Box, prints: gtk::Box) -> gtk::Box {
 
     row.remove(&prints);
     let above = gtk::Box::new(gtk::Orientation::Vertical, 8);
     above.add_css_class("album-offer");
-    prints.set_halign(gtk::Align::Start);
-    above.append(&prints);
+
+    let strip = gtk::ScrolledWindow::new();
+    strip.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
+    strip.set_propagate_natural_width(true);
+    strip.set_halign(gtk::Align::Start);
+    strip.set_child(Some(&prints));
+    above.append(&strip);
     row.remove_css_class("album-offer");
     above.append(&row);
     above
 }
 
-pub(super) fn take(state: &App, chapter: &str, name: &str, ids: &[i64]) {
+pub(super) fn take(state: &App, chapter: &str, name: &str, ids: &[i64], day: Option<i64>) {
     let album = state.libraries.album.key.borrow().clone();
     let before = album.as_deref().and_then(|album| state.catalog.chapter_of(album).ok()).unwrap_or_default();
     let ids: Vec<i64> = ids.iter().copied().filter(|id| before.get(id).map(String::as_str) != Some(chapter)).collect();
@@ -179,6 +290,13 @@ pub(super) fn take(state: &App, chapter: &str, name: &str, ids: &[i64]) {
         Ok(new) => new,
         Err(err) => return state.toast(&err),
     };
+    let placed = match (&album, day) {
+        (Some(album), Some(day)) => match state.catalog.place_on_day(album, ids, Some(day)) {
+            Ok(was) => was,
+            Err(err) => return state.toast(&err),
+        },
+        _ => Vec::new(),
+    };
     let mut came_from: HashMap<String, Vec<i64>> = HashMap::new();
     for id in ids {
         if let Some(from) = before.get(id) {
@@ -186,21 +304,49 @@ pub(super) fn take(state: &App, chapter: &str, name: &str, ids: &[i64]) {
         }
     }
     changed(state, ids);
-    let toast = adw::Toast::new(&glib::markup_escape_text(&format!("{} added to {name}", places::grouped(ids.len() as i64))));
+    let toast =
+        adw::Toast::new(&glib::markup_escape_text(&format!("{} added to {name}", places::grouped(ids.len() as i64))));
     toast.set_button_label(Some("Undo"));
     let (undoing, chapter, ids) = (state.clone(), chapter.to_string(), ids.to_vec());
     toast.connect_button_clicked(move |_| {
-        let undone = undoing.catalog.take_from_chapter(&chapter, &ids).and_then(|()| match &album {
-            Some(album) if !new.is_empty() => undoing.catalog.set_in_album(album, &new, false),
+        let undone = match &album {
+            Some(album) if !placed.is_empty() => undoing.catalog.put_back_placed(album, &placed),
             _ => Ok(()),
-        });
+        };
+        let undone =
+            undone.and_then(|()| undoing.catalog.take_from_chapter(&chapter, &ids)).and_then(|()| match &album {
+                Some(album) if !new.is_empty() => undoing.catalog.set_in_album(album, &new, false),
+                _ => Ok(()),
+            });
         let undone = undone.and_then(|()| match &album {
-            Some(album) => came_from.iter().try_for_each(|(from, ids)| undoing.catalog.put_in_chapter(album, Some(from), ids)),
+            Some(album) => {
+                came_from.iter().try_for_each(|(from, ids)| undoing.catalog.put_in_chapter(album, Some(from), ids))
+            }
             None => Ok(()),
         });
         if let Err(err) = undone {
             undoing.toast(&err);
         }
+        changed(&undoing, &ids);
+    });
+    state.toasts.add_toast(toast);
+}
+
+fn move_photos(state: &App, album: &str, chapter: Option<&str>, name: &str, ids: &[i64]) {
+    let was = match state.catalog.move_to_chapter(album, chapter, ids) {
+        Ok(was) => was,
+        Err(err) => return state.toast(&err),
+    };
+    changed(state, ids);
+    let toast =
+        adw::Toast::new(&glib::markup_escape_text(&format!("{} moved to {name}", places::grouped(ids.len() as i64))));
+    toast.set_button_label(Some("Undo"));
+    let (undoing, album) = (state.clone(), album.to_string());
+    toast.connect_button_clicked(move |_| {
+        if let Err(err) = undoing.catalog.put_back_chapters(&album, &was) {
+            undoing.toast(&err);
+        }
+        let ids: Vec<i64> = was.iter().map(|(id, _)| *id).collect();
         changed(&undoing, &ids);
     });
     state.toasts.add_toast(toast);
@@ -212,7 +358,13 @@ pub(super) fn changed(state: &App, ids: &[i64]) {
     match key {
         Some(key) if showing_grid_of(state, &key) && album_page::has_page(state, &key) => album_page::show(state, &key),
 
-        Some(key) if state.stack.visible_child_name().as_deref() == Some("album") && !album_page::has_page(state, &key) => picker::show_place(state, Place::Album(key)),
+        Some(key) if showing_grid_of(state, &key) => reload_grid(state),
+
+        Some(key)
+            if state.stack.visible_child_name().as_deref() == Some("album") && !album_page::has_page(state, &key) =>
+        {
+            picker::show_place(state, Place::Album(key))
+        }
         _ => album_page::refill(state),
     }
 
@@ -227,7 +379,9 @@ pub(super) fn changed(state: &App, ids: &[i64]) {
 
 fn showing_grid_of(state: &App, key: &str) -> bool {
     let filter = state.libraries.filter.borrow();
-    state.stack.visible_child_name().as_deref() == Some("library") && filter.album.as_deref() == Some(key) && filter.chapter.is_none()
+    state.stack.visible_child_name().as_deref() == Some("library")
+        && filter.album.as_deref() == Some(key)
+        && filter.chapter.is_none()
 }
 
 pub(super) fn add_field(state: &App, page: &AlbumPage) -> gtk::Entry {
@@ -252,22 +406,33 @@ pub(super) fn add_field(state: &App, page: &AlbumPage) -> gtk::Entry {
 
 pub(super) fn start(page: &AlbumPage) -> adw::Clamp {
     let block = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let empty = adw::StatusPage::new();
-    empty.add_css_class("compact");
-    empty.add_css_class("album-empty");
-    empty.set_icon_name(Some("image-x-generic-symbolic"));
-    empty.set_title("No Photographs Yet");
-
-    empty.set_description(Some(&glib::markup_escape_text(&format!("Select photographs in Photos or a library, right-click them and choose Add to Album, then {}.", page.name))));
-    block.append(&empty);
+    if page.kind == AlbumKind::Trip {
+        block.append(&no_days());
+    } else {
+        let empty = super::kit::empty_page(numa::io::pages::Page::Album, |_| {});
+        empty.set_vexpand(false);
+        empty.add_css_class("compact");
+        empty.add_css_class("album-empty");
+        block.append(&empty);
+    }
 
     let mut ways = Vec::new();
     if page.kind == AlbumKind::Album {
         ways.push(("numa-route-symbolic", "A Trip", "Places, a map and the route between them.", "album.make-trip"));
-        ways.push(("numa-heart-symbolic", "A Wedding", "Six chapters to begin with, from Getting Ready to the Party.", "album.make-wedding"));
+        ways.push((
+            "numa-heart-symbolic",
+            "A Wedding",
+            "Six chapters to begin with, from Getting Ready to the Party.",
+            "album.make-wedding",
+        ));
     }
     if page.kind != AlbumKind::Trip {
-        ways.push(("view-list-symbolic", "Chapters of Your Own", "Name the parts, and write a line under each.", "album.add-chapter"));
+        ways.push((
+            "view-list-symbolic",
+            "Chapters of Your Own",
+            "Name the parts, and write a line under each.",
+            "album.add-chapter",
+        ));
     }
     if !ways.is_empty() {
         block.append(&kit::section_header("Begin with"));
@@ -294,6 +459,27 @@ pub(super) fn start(page: &AlbumPage) -> adw::Clamp {
     column.set_maximum_size(880);
     column.set_child(Some(&block));
     column
+}
+
+pub(super) fn no_days() -> adw::StatusPage {
+    let shown: std::rc::Rc<glib::WeakRef<adw::StatusPage>> = Default::default();
+    let empty = kit::empty_page(
+        numa::io::pages::Page::TripNoDays,
+        glib::clone!(
+            #[strong]
+            shown,
+            move |_| {
+                if let Some(empty) = shown.upgrade() {
+                    let _ = empty.activate_action("album.add-days", None);
+                }
+            }
+        ),
+    );
+    shown.set(Some(&empty));
+    empty.set_vexpand(false);
+    empty.add_css_class("compact");
+    empty.add_css_class("album-empty");
+    empty
 }
 
 pub(super) fn fill_side(state: &App, page: &AlbumPage) {
@@ -379,9 +565,17 @@ pub(super) fn header_end(state: &App) -> gtk::MenuButton {
     let menu = gio::Menu::new();
     button.set_menu_model(Some(&menu));
     button.set_create_popup_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
-            let kind = state.libraries.album.key.borrow().as_ref().and_then(|key| state.catalog.album_kind(key).ok()).unwrap_or(AlbumKind::Album);
+            let kind = state
+                .libraries
+                .album
+                .key
+                .borrow()
+                .as_ref()
+                .and_then(|key| state.catalog.album_kind_shown(key).ok())
+                .unwrap_or(AlbumKind::Album);
             fill_menu(&menu, kind, state.libraries.album.contents.get(), None);
         }
     ));
@@ -403,11 +597,19 @@ pub(super) fn fill_menu(menu: &gio::Menu, kind: AlbumKind, (photos, chapters): (
         if kind != AlbumKind::Trip {
             add(&first, "Add a Chapter…", "add-chapter");
         }
-        if kind == AlbumKind::Trip {
-            add(&first, "Share…", "share");
+
+        if kind == AlbumKind::Trip && chapters > 0 {
+            add(&first, "Add Days…", "add-days");
+        }
+        add(&first, "Share…", "share");
+
+        if kind == AlbumKind::Trip && photos > 0 {
+            add(&first, "Share as Card…", "share-card");
         }
         if kind == AlbumKind::Album {
-            add(&first, "Make a Trip", "make-trip");
+            if numa::io::pages::trips_shown() {
+                add(&first, "Make a Trip", "make-trip");
+            }
             add(&first, "Make a Wedding", "make-wedding");
         } else {
             add(&first, "Make an Album", "make-album");
@@ -417,7 +619,18 @@ pub(super) fn fill_menu(menu: &gio::Menu, kind: AlbumKind, (photos, chapters): (
     if photos > 0 {
         let out = gio::Menu::new();
         add(&out, "Export…", "export");
+
+        if numa::io::pages::proofs_shown() {
+            add(&out, "Client's Picks…", "client-picks");
+        }
         menu.append_section(None, &out);
+
+        if kind == AlbumKind::Trip {
+            let trip = gio::Menu::new();
+            add(&trip, "Add a Track…", "track");
+            add(&trip, "Camera Clocks…", "clocks");
+            menu.append_section(None, &trip);
+        }
     }
     let second = gio::Menu::new();
     add(&second, "Rename…", "rename");
@@ -432,8 +645,10 @@ pub(super) fn install_actions(state: &App, window: &adw::ApplicationWindow) {
     let plain = |name: &str, run: fn(&App, &adw::ApplicationWindow, &str)| {
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(glib::clone!(
-            #[strong] state,
-            #[weak] window,
+            #[strong]
+            state,
+            #[weak]
+            window,
             move |_, _| {
                 let key = state.libraries.album.key.borrow().clone();
                 if let Some(key) = key {
@@ -444,8 +659,10 @@ pub(super) fn install_actions(state: &App, window: &adw::ApplicationWindow) {
         group.add_action(&action);
         let of = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         of.connect_activate(glib::clone!(
-            #[strong] state,
-            #[weak] window,
+            #[strong]
+            state,
+            #[weak]
+            window,
             move |_, key| {
                 let Some(key) = key.and_then(|key| key.get::<String>()) else { return };
 
@@ -458,23 +675,40 @@ pub(super) fn install_actions(state: &App, window: &adw::ApplicationWindow) {
         ));
         keyed.add_action(&of);
     };
-    plain("add-chapter", |state, window, album| ask_name(state, window, "Add a Chapter", "", "Add", CHAPTER_NAME_LIMIT, name_chapter(album.to_string())));
+    plain("add-chapter", |state, window, album| {
+        ask_name(state, window, "Add a Chapter", "", "Add", CHAPTER_NAME_LIMIT, name_chapter(album.to_string()))
+    });
     plain("make-trip", |state, _, album| make(state, album, AlbumKind::Trip));
     plain("make-wedding", |state, _, album| make(state, album, AlbumKind::Wedding));
     plain("make-album", |state, _, album| make(state, album, AlbumKind::Album));
     plain("rename", |state, window, album| {
         let name = album_name(state, album);
         let album = album.to_string();
-        ask_name(state, window, "Rename Album", &name, "Rename", CHAPTER_NAME_LIMIT, Box::new(move |state, name| state.catalog.rename_album(&album, name).map_err(String::from)));
+        ask_name(
+            state,
+            window,
+            "Rename Album",
+            &name,
+            "Rename",
+            CHAPTER_NAME_LIMIT,
+            Box::new(move |state, name| state.catalog.rename_album(&album, name).map_err(String::from)),
+        );
     });
     plain("delete", delete_album);
-    plain("share", album_share::ask);
+    plain("share", album_share::sheet);
+    plain("share-card", album_card::of_trip);
     plain("export", export_album::ask);
+    plain("add-days", album_add_days::ask);
+    plain("client-picks", client_picks::of_album);
+    plain("track", tracks::of_album);
+    plain("clocks", clocks::of_album);
     let chapter = |name: &str, run: fn(&App, &adw::ApplicationWindow, &str)| {
         let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         action.connect_activate(glib::clone!(
-            #[strong] state,
-            #[weak] window,
+            #[strong]
+            state,
+            #[weak]
+            window,
             move |_, key| {
                 if let Some(key) = key.and_then(|key| key.get::<String>()) {
                     run(&state, &window, &key);
@@ -486,21 +720,68 @@ pub(super) fn install_actions(state: &App, window: &adw::ApplicationWindow) {
     chapter("rename-chapter", |state, window, key| {
         let name = state.catalog.chapter(key).ok().flatten().map(|chapter| chapter.name).unwrap_or_default();
         let key = key.to_string();
-        ask_name(state, window, "Rename Chapter", &name, "Rename", CHAPTER_NAME_LIMIT, Box::new(move |state, name| state.catalog.rename_chapter(&key, name)));
+        ask_name(
+            state,
+            window,
+            "Rename Chapter",
+            &name,
+            "Rename",
+            CHAPTER_NAME_LIMIT,
+            Box::new(move |state, name| state.catalog.rename_chapter(&key, name)),
+        );
     });
     chapter("remove-chapter", remove_chapter);
+
+    chapter("move-to-chapter", |state, window, target| {
+        let Some(album) = state.libraries.album.key.borrow().clone() else { return };
+        let ids = selected_ids(state);
+        if ids.is_empty() {
+            return state.toast("Select a photo first");
+        }
+        if target == "new" {
+            let run: Named = Box::new(move |state, name| {
+                let chapter = state.catalog.add_chapter(&album, name, None, None)?;
+                move_photos(state, &album, Some(&chapter.key), &chapter.name, &ids);
+                Ok(())
+            });
+            return ask_name(state, window, "New Chapter", "", "Add", CHAPTER_NAME_LIMIT, run);
+        }
+        let chapter = (target != numa::io::catalog::NO_CHAPTER).then_some(target);
+        let name = chapter
+            .and_then(|key| state.catalog.chapter(key).ok().flatten())
+            .map_or_else(|| "In No Chapter".to_string(), |chapter| chapter.name);
+        move_photos(state, &album, chapter, &name, &ids);
+    });
+
+    chapter("share-day-card", album_card::of_day);
+    chapter("chapter-words", |state, _, key| {
+        state.libraries.album.focus_words.replace(Some(key.to_string()));
+        changed(state, &[]);
+    });
     chapter("set-dates", |state, _, key| {
-        let wedding = state.catalog.chapter(key).ok().flatten().is_some_and(|chapter| state.catalog.album_kind(&chapter.album).ok() == Some(AlbumKind::Wedding));
+        let wedding = state
+            .catalog
+            .chapter(key)
+            .ok()
+            .flatten()
+            .is_some_and(|chapter| state.catalog.album_kind(&chapter.album).ok() == Some(AlbumKind::Wedding));
         album_dates::ask_range(state, key, wedding);
     });
     for (name, by) in [("move-chapter-up", -1), ("move-chapter-down", 1)] {
         let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, key| {
                 let Some(key) = key.and_then(|key| key.get::<String>()) else { return };
                 let Some(chapter) = state.catalog.chapter(&key).ok().flatten() else { return };
-                let at = state.catalog.chapters(&chapter.album).unwrap_or_default().iter().position(|have| have.key == key).unwrap_or_default();
+                let at = state
+                    .catalog
+                    .chapters(&chapter.album)
+                    .unwrap_or_default()
+                    .iter()
+                    .position(|have| have.key == key)
+                    .unwrap_or_default();
                 album_dates::move_to(&state, &key, at.saturating_add_signed(by));
             }
         ));
@@ -512,7 +793,13 @@ pub(super) fn install_actions(state: &App, window: &adw::ApplicationWindow) {
 }
 
 fn album_name(state: &App, album: &str) -> String {
-    state.catalog.albums().ok().and_then(|albums| albums.into_iter().find(|(key, _)| key == album)).map(|(_, name)| name).unwrap_or_default()
+    state
+        .catalog
+        .albums()
+        .ok()
+        .and_then(|albums| albums.into_iter().find(|(key, _)| key == album))
+        .map(|(_, name)| name)
+        .unwrap_or_default()
 }
 
 type Named = Box<dyn Fn(&App, &str) -> Result<(), String>>;
@@ -521,11 +808,23 @@ fn name_chapter(album: String) -> Named {
     Box::new(move |state, name| state.catalog.add_chapter(&album, name, None, None).map(|_| ()))
 }
 
-fn ask_name(state: &App, window: &adw::ApplicationWindow, heading: &str, name: &str, done: &str, limit: usize, run: Named) {
+fn ask_name(
+    state: &App,
+    window: &adw::ApplicationWindow,
+    heading: &str,
+    name: &str,
+    done: &str,
+    limit: usize,
+    run: Named,
+) {
     let entry = gtk::Entry::new();
     entry.set_text(name);
 
-    entry.set_placeholder_text(Some(if heading.ends_with("Album") { "Name of the album" } else { "Name of the chapter" }));
+    entry.set_placeholder_text(Some(if heading.ends_with("Album") {
+        "Name of the album"
+    } else {
+        "Name of the chapter"
+    }));
     entry.set_max_length(limit as i32);
     entry.set_activates_default(true);
     let ask = adw::AlertDialog::new(Some(heading), None);
@@ -536,7 +835,8 @@ fn ask_name(state: &App, window: &adw::ApplicationWindow, heading: &str, name: &
     ask.set_close_response("cancel");
     ask.set_response_enabled("done", !name.trim().is_empty());
     entry.connect_changed(glib::clone!(
-        #[weak] ask,
+        #[weak]
+        ask,
         move |entry| ask.set_response_enabled("done", !entry.text().trim().is_empty())
     ));
     let (state, typed) = (state.clone(), entry.clone());
@@ -563,7 +863,10 @@ fn make(state: &App, album: &str, kind: AlbumKind) {
 
 fn remove_chapter(state: &App, window: &adw::ApplicationWindow, key: &str) {
     let name = state.catalog.chapter(key).ok().flatten().map(|chapter| chapter.name).unwrap_or_default();
-    let ask = adw::AlertDialog::new(Some(&format!("Remove the chapter {name}?")), Some("Its photographs stay in the album, in no chapter."));
+    let ask = adw::AlertDialog::new(
+        Some(&format!("Remove the chapter {name}?")),
+        Some("Its photographs stay in the album, in no chapter."),
+    );
     ask.add_response("cancel", "Cancel");
     ask.add_response("remove", "Remove Chapter");
     ask.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
@@ -586,32 +889,57 @@ fn remove_chapter(state: &App, window: &adw::ApplicationWindow, key: &str) {
 
 fn delete_album(state: &App, window: &adw::ApplicationWindow, album: &str) {
     let name = album_name(state, album);
-    let ask = adw::AlertDialog::new(Some(&format!("Delete the album {name}?")), Some("Its photographs stay in their libraries."));
+    let losses = state.catalog.album_losses(album).unwrap_or_default();
+
+    let ask = adw::AlertDialog::new(Some(&format!("Delete {name}?")), Some("The photos stay on your disk."));
     ask.add_response("cancel", "Cancel");
     ask.add_response("delete", "Delete Album");
     ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     ask.set_close_response("cancel");
+
+    if losses.asks_word() {
+        super::kit::ask_for_word(&ask, "delete");
+    }
     let (state, album) = (state.clone(), album.to_string());
     ask.connect_response(None, move |_, response| {
         if response != "delete" {
             return;
         }
-        match state.catalog.delete_album(&album) {
-
-            Ok(()) if state.libraries.album.key.borrow().as_deref() == Some(album.as_str()) => {
-                state.libraries.album.key.replace(None);
-                refresh_places(&state);
-                show_albums(&state);
-                state.stack.set_visible_child_name("albums");
+        album_round::hold(&state, true);
+        let kept = match state.catalog.delete_album_kept(&album) {
+            Ok(kept) => kept,
+            Err(err) => {
+                album_round::hold(&state, false);
+                return state.toast(&err);
             }
+        };
+
+        if state.libraries.album.key.borrow().as_deref() == Some(album.as_str()) {
+            state.libraries.album.key.replace(None);
+            refresh_places(&state);
+            show_albums(&state);
+            state.stack.set_visible_child_name("albums");
+        } else {
+            refresh_places(&state);
+            if state.stack.visible_child_name().as_deref() == Some("albums") {
+                show_albums(&state);
+            }
+        }
+        let toast = adw::Toast::new(&glib::markup_escape_text(&format!("{name} deleted")));
+        toast.set_button_label(Some("Undo"));
+        let undoing = state.clone();
+        toast.connect_button_clicked(move |_| match undoing.catalog.restore_album(&kept) {
             Ok(()) => {
-                refresh_places(&state);
-                if state.stack.visible_child_name().as_deref() == Some("albums") {
-                    show_albums(&state);
+                refresh_places(&undoing);
+                if undoing.stack.visible_child_name().as_deref() == Some("albums") {
+                    show_albums(&undoing);
                 }
             }
-            Err(err) => state.toast(&err),
-        }
+            Err(err) => undoing.toast(&err),
+        });
+        let letting_go = state.clone();
+        toast.connect_dismissed(move |_| album_round::hold(&letting_go, false));
+        state.toasts.add_toast(toast);
     });
     ask.present(Some(window));
 }

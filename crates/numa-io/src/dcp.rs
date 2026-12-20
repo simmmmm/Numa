@@ -88,18 +88,11 @@ pub fn read(path: &Path) -> Result<DngProfile, String> {
     }
 
     let little_endian = &bytes[0..2] == b"II";
-    let magic = if little_endian {
-        u16::from_le_bytes([bytes[2], bytes[3]])
-    } else {
-        u16::from_be_bytes([bytes[2], bytes[3]])
-    };
+    let magic =
+        if little_endian { u16::from_le_bytes([bytes[2], bytes[3]]) } else { u16::from_be_bytes([bytes[2], bytes[3]]) };
 
     if magic == DCP_MAGIC {
-        let patched = if little_endian {
-            TIFF_MAGIC.to_le_bytes()
-        } else {
-            TIFF_MAGIC.to_be_bytes()
-        };
+        let patched = if little_endian { TIFF_MAGIC.to_le_bytes() } else { TIFF_MAGIC.to_be_bytes() };
         bytes[2..4].copy_from_slice(&patched);
     }
 
@@ -111,12 +104,7 @@ pub fn read(path: &Path) -> Result<DngProfile, String> {
 
     let tone_curve = get(DngTag::ProfileToneCurve).map(|entry| {
         (0..entry.count() as usize / 2)
-            .map(|index| {
-                (
-                    entry.value.force_f32(index * 2),
-                    entry.value.force_f32(index * 2 + 1),
-                )
-            })
+            .map(|index| (entry.value.force_f32(index * 2), entry.value.force_f32(index * 2 + 1)))
             .collect::<Vec<_>>()
     });
 
@@ -129,20 +117,11 @@ pub fn read(path: &Path) -> Result<DngProfile, String> {
 
     let profile = DngProfile {
         camera: get(DngTag::UniqueCameraModel).and_then(|entry| entry.value.as_string().cloned()),
-        name: get(DngTag::ProfileName)
-            .and_then(|entry| entry.value.as_string().cloned())
-            .unwrap_or_else(|| {
-                path.file_stem()
-                    .map_or_else(|| "profile".into(), |stem| stem.to_string_lossy().to_string())
-            }),
-        color_matrix: [
-            matrix(get(DngTag::ColorMatrix1)),
-            matrix(get(DngTag::ColorMatrix2)),
-        ],
-        forward_matrix: [
-            matrix(get(DngTag::ForwardMatrix1)),
-            matrix(get(DngTag::ForwardMatrix2)),
-        ],
+        name: get(DngTag::ProfileName).and_then(|entry| entry.value.as_string().cloned()).unwrap_or_else(|| {
+            path.file_stem().map_or_else(|| "profile".into(), |stem| stem.to_string_lossy().to_string())
+        }),
+        color_matrix: [matrix(get(DngTag::ColorMatrix1)), matrix(get(DngTag::ColorMatrix2))],
+        forward_matrix: [matrix(get(DngTag::ForwardMatrix1)), matrix(get(DngTag::ForwardMatrix2))],
         illuminant: [
             get(DngTag::CalibrationIlluminant1).map(|entry| entry.force_u16(0)),
             get(DngTag::CalibrationIlluminant2).map(|entry| entry.force_u16(0)),
@@ -294,10 +273,7 @@ pub fn search_paths() -> Vec<PathBuf> {
 }
 
 fn normalise(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 pub fn find(make: &str, model: &str) -> Option<DngProfile> {
@@ -442,11 +418,7 @@ fn scan(make: &str, model: &str) -> Vec<(Option<u8>, DngProfile, Source)> {
             .camera
             .as_deref()
             .map(normalise)
-            .unwrap_or_else(|| {
-                path.file_stem()
-                    .map(|stem| normalise(&stem.to_string_lossy()))
-                    .unwrap_or_default()
-            });
+            .unwrap_or_else(|| path.file_stem().map(|stem| normalise(&stem.to_string_lossy())).unwrap_or_default());
 
         if found.iter().any(|(_, have, _): &(Option<u8>, DngProfile, Source)| have.name == profile.name) {
             continue;
@@ -517,8 +489,19 @@ pub fn numa_profiles_dir() -> Option<PathBuf> {
 
 pub fn is_film_simulation(name: &str) -> bool {
     const FILMS: &[&str] = &[
-        "provia", "velvia", "astia", "classicchrome", "classicneg", "eterna", "acros", "proneg",
-        "nostalgicneg", "realaace", "bleachbypass", "cameramonochrome", "camerasepia",
+        "provia",
+        "velvia",
+        "astia",
+        "classicchrome",
+        "classicneg",
+        "eterna",
+        "acros",
+        "proneg",
+        "nostalgicneg",
+        "realaace",
+        "bleachbypass",
+        "cameramonochrome",
+        "camerasepia",
     ];
     let name = normalise(name);
     FILMS.iter().any(|film| name.contains(film))
@@ -548,7 +531,11 @@ fn header_tags(path: &Path) -> Option<(String, String)> {
     let u16_of = |b: &[u8]| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) };
     let u32_of = |b: &[u8]| {
         let b = [b[0], b[1], b[2], b[3]];
-        if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) }
+        if little {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        }
     };
     file.seek(SeekFrom::Start(u32_of(&head[4..]) as u64)).ok()?;
     let mut count = [0u8; 2];
@@ -557,7 +544,7 @@ fn header_tags(path: &Path) -> Option<(String, String)> {
     file.read_exact(&mut entries).ok()?;
 
     let (mut camera, mut name) = (String::new(), String::new());
-    for entry in entries.chunks_exact(12) {
+    for entry in entries.as_chunks::<12>().0 {
         let text = match u16_of(entry) {
             50708 => &mut camera,
             50936 => &mut name,
@@ -623,9 +610,16 @@ mod tests {
 
     #[test]
     fn film_simulations_are_not_camera_profiles() {
-        for name in ["Camera CLASSIC CHROME", "Camera PROVIA/Standard", "Camera Velvia/Vivid", "Camera PRO Neg. Hi",
-            "Numa X-T5 Eterna", "Numa X-T5 Classic Chrome", "Camera ACROS+R FILTER", "Camera MONOCHROME"]
-        {
+        for name in [
+            "Camera CLASSIC CHROME",
+            "Camera PROVIA/Standard",
+            "Camera Velvia/Vivid",
+            "Camera PRO Neg. Hi",
+            "Numa X-T5 Eterna",
+            "Numa X-T5 Classic Chrome",
+            "Camera ACROS+R FILTER",
+            "Camera MONOCHROME",
+        ] {
             assert!(is_film_simulation(name), "{name}");
         }
         for name in ["Adobe Standard", "FUJIFILM X-T4", "Numa X-T4", "X-Mod", "Camera Standard", "Adobe Monochrome"] {
@@ -681,17 +675,10 @@ mod tests {
 
         assert!(profile.color_matrix[0].is_some() && profile.color_matrix[1].is_some());
         assert!(profile.forward_matrix[0].is_some() && profile.forward_matrix[1].is_some());
-        assert_eq!(
-            profile.illuminant,
-            [Some(17), Some(23)],
-            "Standard Light A and D50"
-        );
+        assert_eq!(profile.illuminant, [Some(17), Some(23)], "Standard Light A and D50");
 
         let map = profile.hue_sat_map.expect("the profile carries a hue/sat map");
-        assert_eq!(
-            (map.hue_divisions, map.sat_divisions, map.val_divisions),
-            (90, 30, 1)
-        );
+        assert_eq!((map.hue_divisions, map.sat_divisions, map.val_divisions), (90, 30, 1));
         assert_eq!(map.entries.len(), 90 * 30);
         assert_eq!(map.second.as_ref().map(Vec::len), Some(90 * 30));
 
@@ -787,7 +774,11 @@ mod tests {
         }
 
         let exact = find("FUJIFILM", "X-T4").expect("X-T4 ships with RawTherapee");
-        assert!(exact.camera.as_deref().is_some_and(|camera| camera.eq_ignore_ascii_case("FUJIFILM X-T4")), "{:?}", exact.camera);
+        assert!(
+            exact.camera.as_deref().is_some_and(|camera| camera.eq_ignore_ascii_case("FUJIFILM X-T4")),
+            "{:?}",
+            exact.camera
+        );
 
         for (make, model) in [("FUJIFILM", "X-T50"), ("FUJIFILM", "X-T400")] {
             if let Some(found) = find(make, model) {
@@ -805,12 +796,16 @@ mod tests {
 
     #[test]
     fn a_written_profile_reads_back() {
-        let entries: Vec<[f32; 3]> = (0..4 * 3 * 2).map(|i| [i as f32 * 0.5 - 3.0, 1.0 + i as f32 * 0.01, 0.9]).collect();
+        let entries: Vec<[f32; 3]> =
+            (0..4 * 3 * 2).map(|i| [i as f32 * 0.5 - 3.0, 1.0 + i as f32 * 0.01, 0.9]).collect();
         let profile = DngProfile {
             name: "Numa X-T5 Test".into(),
             camera: Some("Fujifilm X-T5".into()),
             color_matrix: [Some([[0.5, -0.25, 0.1], [0.0, 1.0, 0.0], [-0.1, 0.2, 0.7]]), None],
-            forward_matrix: [Some([[0.4361, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7142]]), None],
+            forward_matrix: [
+                Some([[0.4361, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7142]]),
+                None,
+            ],
             illuminant: [Some(21), None],
             hue_sat_map: Some(HsvTable {
                 value_encoding: ValueEncoding::Srgb,
@@ -835,10 +830,14 @@ mod tests {
         assert_eq!(back.camera, profile.camera);
         assert_eq!(back.illuminant, [Some(21), None]);
         assert_eq!(back.forward_matrix[1], None);
-        for (a, b) in back.color_matrix[0].unwrap().iter().flatten().zip(profile.color_matrix[0].unwrap().iter().flatten()) {
+        for (a, b) in
+            back.color_matrix[0].unwrap().iter().flatten().zip(profile.color_matrix[0].unwrap().iter().flatten())
+        {
             assert!((a - b).abs() < 1e-4, "{a} vs {b}");
         }
-        for (a, b) in back.forward_matrix[0].unwrap().iter().flatten().zip(profile.forward_matrix[0].unwrap().iter().flatten()) {
+        for (a, b) in
+            back.forward_matrix[0].unwrap().iter().flatten().zip(profile.forward_matrix[0].unwrap().iter().flatten())
+        {
             assert!((a - b).abs() < 1e-4, "{a} vs {b}");
         }
         let map = back.hue_sat_map.unwrap();
@@ -861,7 +860,13 @@ mod tests {
     #[ignore]
     fn cold_lookup() {
         println!("{} profiles installed", installed().len());
-        for (make, model) in [("Fujifilm", "X-T30"), ("Sony", "ILCE-7M4"), ("Canon", "EOS R6"), ("Nikon", "Z 6_2"), ("Panasonic", "DC-G9")] {
+        for (make, model) in [
+            ("Fujifilm", "X-T30"),
+            ("Sony", "ILCE-7M4"),
+            ("Canon", "EOS R6"),
+            ("Nikon", "Z 6_2"),
+            ("Panasonic", "DC-G9"),
+        ] {
             let start = std::time::Instant::now();
             let found = for_camera(make, model).len();
             println!("{make} {model}: {found} profiles in {:.1} ms", start.elapsed().as_secs_f64() * 1e3);

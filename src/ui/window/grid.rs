@@ -90,33 +90,32 @@ pub(super) fn reload_grid(state: &App) {
 
     words::keep_reading(state);
     words::narrow(state, &mut photos);
-    state.grid.empty.set_text(words::empty_text(state).unwrap_or("No photographs answer these filters."));
+    let nothing = if words::still_reading(state) {
+        numa::io::pages::Page::StillReading
+    } else {
+        numa::io::pages::Page::NoMatches
+    };
+    super::kit::fill_empty(&state.grid.empty, nothing, |_| {});
     state.grid.empty.set_visible(photos.is_empty());
 
+    let dividers = album_dividers(state, &filter, &mut photos);
+
+    fill_albums_menu(state, &state.catalog.albums().unwrap_or_default());
     *state.grid.order.borrow_mut() = photos.iter().map(|photo| photo.id).collect();
 
     let edge = grid_edge(state);
     let aspects = aspects_of(state, &photos, edge);
     let aspects_at = timed.elapsed();
 
-    let with_bursts: std::collections::HashSet<i64> =
-        photos.iter().filter(|photo| photo.best_of_burst).map(|photo| numa::io::catalog::library_of(photo.id)).collect();
-    *state.grid.bursts.borrow_mut() = with_bursts
-        .into_iter()
-        .flat_map(|library| {
-            let sizes = state.catalog.burst_sizes(library).unwrap_or_default();
-            sizes.into_iter().map(move |(burst, size)| ((library, burst), size))
-        })
-        .collect();
-
     *state.grid.lazy.borrow_mut() = photos
         .iter()
         .map(|photo| LazyThumb::new(photo.id, photo.path.clone(), photo.mtime, photo.edited, edge))
         .collect();
-
-    let libraries: std::collections::HashSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
-    *state.grid.at_home.borrow_mut() = libraries.into_iter().flat_map(|library| state.catalog.at_home(library).unwrap_or_default()).collect();
-    let (sections, months) = sections_of(state, &photos, filter.sort);
+    marks_of(state, &photos);
+    let (sections, months) = match dividers.is_empty() {
+        true => sections_of(state, &photos, filter.sort),
+        false => (dividers, Vec::new()),
+    };
     *state.grid.cards.borrow_mut() = photos.into_iter().map(|photo| (photo.id, photo)).collect();
     state.grid.wall.fill(aspects, sections);
     choose_again(state, choice);
@@ -134,6 +133,27 @@ pub(super) fn reload_grid(state: &App) {
     }
 
     sweep_thumbnails(state);
+}
+
+fn marks_of(state: &App, photos: &[numa::io::catalog::Photo]) {
+
+    let with_bursts: std::collections::HashSet<i64> = photos
+        .iter()
+        .filter(|photo| photo.best_of_burst)
+        .map(|photo| numa::io::catalog::library_of(photo.id))
+        .collect();
+    *state.grid.bursts.borrow_mut() = with_bursts
+        .into_iter()
+        .flat_map(|library| {
+            let sizes = state.catalog.burst_sizes(library).unwrap_or_default();
+            sizes.into_iter().map(move |(burst, size)| ((library, burst), size))
+        })
+        .collect();
+
+    let libraries: std::collections::HashSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    *state.grid.at_home.borrow_mut() =
+        libraries.into_iter().flat_map(|library| state.catalog.at_home(library).unwrap_or_default()).collect();
 }
 
 fn choice_to_keep(state: &App) -> Option<(Vec<Photo>, bool)> {
@@ -172,14 +192,59 @@ fn split_choice(order: &[i64], chosen: &[i64], exists: impl Fn(i64) -> bool) -> 
     (indices, held)
 }
 
+fn photos_said(count: usize) -> String {
+    format!("{} {}", places::grouped(count as i64), if count == 1 { "photo" } else { "photos" })
+}
+
+fn album_dividers(state: &App, filter: &Filter, photos: &mut Vec<Photo>) -> Vec<justified::Section> {
+    let (Some(album), None, Sort::Captured) = (filter.album.as_deref(), filter.chapter.as_deref(), filter.sort) else {
+        return Vec::new();
+    };
+    if photos.is_empty() || words::ranked(state) {
+        return Vec::new();
+    }
+    let ids: Vec<i64> = photos.iter().map(|photo| photo.id).collect();
+    let sections = state.catalog.grid_sections(album, &ids).unwrap_or_default();
+    if sections.is_empty() {
+        return Vec::new();
+    }
+    let mut by_id: HashMap<i64, Photo> = photos.drain(..).map(|photo| (photo.id, photo)).collect();
+    let mut dividers = Vec::new();
+    for section in sections {
+        let start = photos.len();
+        photos.extend(section.ids.iter().filter_map(|id| by_id.remove(id)));
+        let title = if section.chapter.is_some() { section.name } else { "In No Chapter".to_string() };
+        let menu = section.chapter.map(|key| {
+            let menu = gio::Menu::new();
+            for (label, action) in [("Rename…", "album.rename-chapter"), ("Remove Chapter…", "album.remove-chapter")]
+            {
+                let item = gio::MenuItem::new(Some(label), None);
+                item.set_action_and_target_value(Some(action), Some(&key.to_variant()));
+                menu.append_item(&item);
+            }
+            menu.upcast()
+        });
+        dividers.push(justified::Section {
+            start,
+            title,
+            caption: photos_said(photos.len() - start),
+            menu,
+            chapter: true,
+        });
+    }
+    dividers
+}
+
 fn sections_of(state: &App, photos: &[Photo], sort: Sort) -> (Vec<justified::Section>, Vec<scrubber::Month>) {
     if photos.is_empty() || words::ranked(state) {
         return (Vec::new(), Vec::new());
     }
     let section = |start: usize, title: &str, count: usize| justified::Section {
         start,
-        title: title.to_uppercase(),
-        caption: format!("{} {}", places::grouped(count as i64), if count == 1 { "photo" } else { "photos" }),
+        title: title.to_string(),
+        caption: photos_said(count),
+        menu: None,
+        chapter: false,
     };
     if sort != Sort::Captured {
         return (vec![section(0, sort_name(sort), photos.len())], Vec::new());
@@ -218,8 +283,20 @@ fn sections_of(state: &App, photos: &[Photo], sort: Sort) -> (Vec<justified::Sec
     (sections, months)
 }
 
-pub(super) const MONTH_NAMES: [&str; 12] =
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(super) const MONTH_NAMES: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 fn month_name(when: i64) -> String {
     let day = numa::io::import::day(when, 0);
@@ -243,8 +320,12 @@ fn aspects_of(state: &App, photos: &[Photo], edge: u32) -> Vec<f32> {
             })
             .collect()
     };
-    let learnt: Vec<(i64, f32)> =
-        photos.iter().zip(&found).filter(|(_, (_, read))| *read).map(|(photo, (aspect, _))| (photo.id, *aspect)).collect();
+    let learnt: Vec<(i64, f32)> = photos
+        .iter()
+        .zip(&found)
+        .filter(|(_, (_, read))| *read)
+        .map(|(photo, (aspect, _))| (photo.id, *aspect))
+        .collect();
     if !learnt.is_empty() {
         if let Err(err) = state.catalog.set_aspects(&learnt) {
             log::warn!("could not keep {} photographs' shapes: {err}", learnt.len());
@@ -272,7 +353,7 @@ pub(super) fn grid_shown(first: usize, last: usize, count: usize) {
 pub(super) struct State {
 
     pub(super) wall: Justified,
-    pub(super) empty: gtk::Label,
+    pub(super) empty: adw::StatusPage,
 
     pub(super) welcome: adw::StatusPage,
 
@@ -312,11 +393,12 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn new(empty: gtk::Label) -> Self {
+    pub(super) fn new(empty: adw::StatusPage) -> Self {
         Self {
             wall: Justified::default(),
-            empty: empty,
-            welcome: adw::StatusPage::new(),
+            empty,
+
+            welcome: super::kit::empty_page(numa::io::pages::Page::NoFolders, |_| {}),
             cards: Rc::new(RefCell::new(HashMap::new())),
             order: Rc::new(RefCell::new(Vec::new())),
             lazy: Rc::new(RefCell::new(Vec::new())),

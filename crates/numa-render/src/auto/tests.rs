@@ -1,8 +1,8 @@
 use super::*;
-use numa_core::document::Perspective;
-use numa_core::plane::Plane;
 use numa_core::curve::Curve;
+use numa_core::document::Perspective;
 use numa_core::mask::AUTO_SUBJECT;
+use numa_core::plane::Plane;
 
 fn fresh() -> Document {
     Document::new("frame".to_string())
@@ -60,7 +60,9 @@ fn what_auto_now_does() {
         .ok()
         .map(|list| std::fs::read_to_string(&list).unwrap_or_else(|error| panic!("FRAMES_LIST {list}: {error}")));
     let paths = match (listed, std::env::var("FRAME")) {
-        (Some(list), _) => list.lines().map(str::trim).filter(|line| !line.is_empty()).map(std::path::PathBuf::from).collect(),
+        (Some(list), _) => {
+            list.lines().map(str::trim).filter(|line| !line.is_empty()).map(std::path::PathBuf::from).collect()
+        }
         (None, Ok(one)) => vec![std::path::PathBuf::from(one)],
         (None, Err(_)) => {
             let Ok(dir) = std::env::var("RAF_DIR") else {
@@ -74,8 +76,7 @@ fn what_auto_now_does() {
                 .filter(|path| numa_io::raw::is_supported(path))
                 .collect();
             found.sort();
-            let count: usize =
-                std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(8);
+            let count: usize = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(8);
             let step = (found.len() / count.max(1)).max(1);
             found.into_iter().step_by(step).take(count).collect()
         }
@@ -102,10 +103,14 @@ fn what_auto_now_does() {
         println!(
             "    onderwerp {:.0} -> {:.0}   p1 {:.0} -> {:.0}   \
 p50 {:.0} -> {:.0}   p99 {:.0} -> {:.0}",
-            code(was_subject), code(is_subject),
-            code(was_low), code(is_low),
-            code(was_median), code(is_median),
-            code(was_high), code(is_high),
+            code(was_subject),
+            code(is_subject),
+            code(was_low),
+            code(is_low),
+            code(was_median),
+            code(is_median),
+            code(was_high),
+            code(is_high),
         );
 
         if let Ok(csv) = std::env::var("OUT_CSV") {
@@ -177,7 +182,10 @@ fn the_subject_mask_as_a_picture() {
     mask.matte = classes.iter().all(|class| crate::segment::MATTEABLE.contains(class));
     crate::resolve_mask(&mut mask, Some(&found), None, Some(&frame), rw, rh);
     for (name, pixels) in [("unshaped", &mask.unshaped), ("map", &mask.map)] {
-        let Some(alpha) = pixels.0.as_deref() else { println!("{name}: none"); continue };
+        let Some(alpha) = pixels.0.as_deref() else {
+            println!("{name}: none");
+            continue;
+        };
         let share: f64 = alpha.values().map(|v| v as f64).sum::<f64>() / alpha.len() as f64;
         println!("{name}: {:.2}% of the frame, feather {} shift {}", share * 100.0, mask.feather, mask.shift);
         let image = image::GrayImage::from_fn(rw as u32, rh as u32, |x, y| {
@@ -212,13 +220,15 @@ fn run(document: &mut Document, working: &LinearImage) -> (image::RgbImage, Auto
     run_meant(document, working, None)
 }
 
-fn run_meant(document: &mut Document, working: &LinearImage, compensation: Option<f32>) -> (image::RgbImage, Auto, Option<Alpha>) {
+fn run_meant(
+    document: &mut Document,
+    working: &LinearImage,
+    compensation: Option<f32>,
+) -> (image::RgbImage, Auto, Option<Alpha>) {
     let frame = crate::apply_stack(&crate::mask_geometry(document), working, 1.0);
     let (rw, rh) = crate::raster_size(frame.width(), frame.height(), crate::MASK_RASTER);
     let found = crate::segment::of(&frame);
-    let resolve = |mask: &mut Mask| {
-        crate::resolve_mask(mask, found.as_ref(), None, Some(&frame), rw, rh)
-    };
+    let resolve = |mask: &mut Mask| crate::resolve_mask(mask, found.as_ref(), None, Some(&frame), rw, rh);
 
     let subject = found
         .as_ref()
@@ -235,11 +245,7 @@ fn run_meant(document: &mut Document, working: &LinearImage, compensation: Optio
     let lit = subject.and_then(|subject| lit_part(&subject, &faces, animal, focus));
     let lights = found.as_ref().map(|found| found.alpha(&LIGHTS));
     let path = std::path::Path::new(&document.source.path);
-    let intent = Intent::of(
-        compensation,
-        numa_io::raw::dynamic_range_mode(path),
-        numa_io::raw::colour_setting(path),
-    );
+    let intent = Intent::of(compensation, numa_io::raw::dynamic_range_mode(path), numa_io::raw::colour_setting(path));
     let told = Told {
         subject: lit.as_ref().map(|lit| &lit.alpha),
         lights: lights.as_ref(),
@@ -284,18 +290,10 @@ fn report(stem: &str, auto: &Auto) {
     );
 }
 
-fn measure(
-    image: &image::RgbImage,
-    subject: Option<&Alpha>,
-    rw: usize,
-    rh: usize,
-) -> (f32, f32, f32, f32) {
+fn measure(image: &image::RgbImage, subject: Option<&Alpha>, rw: usize, rh: usize) -> (f32, f32, f32, f32) {
     let (mut inside, mut all) = (Vec::new(), Vec::new());
     for (x, y, pixel) in image.enumerate_pixels() {
-        let luma = (0.2126 * pixel[0] as f32
-            + 0.7152 * pixel[1] as f32
-            + 0.0722 * pixel[2] as f32)
-            / 255.0;
+        let luma = (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32) / 255.0;
         all.push(luma);
         if let Some(alpha) = subject {
             let ax = (x as usize * rw / image.width() as usize).min(rw - 1);
@@ -355,8 +353,22 @@ fn level(luma: &Plane) -> Option<f32> {
 #[test]
 fn a_crooked_frame_is_levelled_by_its_horizon_or_its_verticals() {
     let (w, h) = (480usize, 360usize);
-    let horizon = |x: usize, y: usize| -> f32 { if y < h / 2 { 0.8 } else if (x / 7) % 2 == 0 { 0.15 } else { 0.1 } };
-    let building = |x: usize, _: usize| -> f32 { if (x / 40) % 2 == 0 { 0.7 } else { 0.2 } };
+    let horizon = |x: usize, y: usize| -> f32 {
+        if y < h / 2 {
+            0.8
+        } else if (x / 7).is_multiple_of(2) {
+            0.15
+        } else {
+            0.1
+        }
+    };
+    let building = |x: usize, _: usize| -> f32 {
+        if (x / 40).is_multiple_of(2) {
+            0.7
+        } else {
+            0.2
+        }
+    };
     let luma = |image: &LinearImage| {
         Plane::new(
             image.width as usize,
@@ -461,7 +473,11 @@ fn a_subject_in_shadow_is_lit_by_the_exposure_and_no_mask() {
 #[test]
 fn a_person_is_lit_by_their_face_and_a_back_not_at_all() {
     let (w, h) = (100usize, 100usize);
-    let body = Alpha::new(w, h, (0..w * h).map(|i| if (30..70).contains(&(i % w)) && i / w >= 20 { 1.0 } else { 0.0 }).collect());
+    let body = Alpha::new(
+        w,
+        h,
+        (0..w * h).map(|i| if (30..70).contains(&(i % w)) && i / w >= 20 { 1.0 } else { 0.0 }).collect(),
+    );
     let face = [0.4, 0.2, 0.2, 0.2];
     let lit = lit_part(&body, &[face], false, None).expect("a face on the subject");
     assert!(lit.alpha.data[25 * w + 50] > 0.5 && lit.alpha.data[80 * w + 50] == 0.0, "the face, not the coat");
@@ -475,7 +491,10 @@ fn a_person_is_lit_by_their_face_and_a_back_not_at_all() {
     assert!(lit_part(&body, &[face], false, Some([0.1, 0.5])).is_none(), "focused on something else");
     let other = [0.42, 0.75, 0.16, 0.16];
     let chosen = lit_part(&body, &[face, other], false, Some([0.5, 0.82])).expect("the face focused on");
-    assert!(chosen.alpha.data[82 * w + 50] > 0.5 && chosen.alpha.data[30 * w + 50] == 0.0, "the one at the point, not the other");
+    assert!(
+        chosen.alpha.data[82 * w + 50] > 0.5 && chosen.alpha.data[30 * w + 50] == 0.0,
+        "the one at the point, not the other"
+    );
 }
 
 #[test]
@@ -486,10 +505,16 @@ fn a_low_key_frame_keeps_its_dark() {
     assert!(auto.basic.tone.blacks <= 0.0, "{}", auto.basic.tone.blacks);
 
     let (w, h) = (64u32, 64u32);
-    let facade = LinearImage::new(w, h, (0..w * h).flat_map(|i| {
-        let v = if i / w < 16 { 0.0005 } else { tone::scene_value_for(0.5) };
-        [v, v, v]
-    }).collect());
+    let facade = LinearImage::new(
+        w,
+        h,
+        (0..w * h)
+            .flat_map(|i| {
+                let v = if i / w < 16 { 0.0005 } else { tone::scene_value_for(0.5) };
+                [v, v, v]
+            })
+            .collect(),
+    );
     let auto = tone(&facade, None, &fresh());
     assert!(auto.basic.tone.exposure <= 0.0 && auto.basic.tone.blacks <= 0.0, "{:?}", auto.basic.tone);
 }
@@ -522,7 +547,8 @@ fn a_burst_is_held_to_one_light() {
 #[test]
 fn a_frame_shot_a_stop_down_stays_low_key() {
     let (image, alpha) = subject_in_shadow();
-    let with = |intent: Intent| tone_told(&image, &fresh(), &Told { subject: Some(&alpha), intent, ..Default::default() });
+    let with =
+        |intent: Intent| tone_told(&image, &fresh(), &Told { subject: Some(&alpha), intent, ..Default::default() });
     let meant = with(Intent::of(Some(-1.0), None, None));
     assert_eq!(meant.basic.tone.exposure.max(0.0), 0.0, "not brightened");
     assert!(meant.subject.is_none() && meant.held_low == Some(-1.0));
@@ -530,7 +556,11 @@ fn a_frame_shot_a_stop_down_stays_low_key() {
     assert!(habit.subject.is_some() && habit.held_low.is_none());
     let up = with(Intent::of(Some(1.0), None, None));
     assert!(up.subject.is_some() && up.held_low.is_none(), "+1 EV wanted it lighter, and is not held");
-    let dark = tone_told(&ends(0.01, 0.03), &fresh(), &Told { intent: Intent::of(Some(-1.3), None, None), ..Default::default() });
+    let dark = tone_told(
+        &ends(0.01, 0.03),
+        &fresh(),
+        &Told { intent: Intent::of(Some(-1.3), None, None), ..Default::default() },
+    );
     assert!(dark.basic.tone.exposure <= 0.0, "the ends do not bring it up either");
 }
 
@@ -559,31 +589,60 @@ fn a_lamp_is_not_the_top_end() {
 
     let spot = |x: u32, y: u32| (100..103).contains(&y) && x % 8 < 3 && x < 240;
     let room = |lit: &dyn Fn(u32, u32) -> bool| {
-        LinearImage::new(w, h, (0..w * h).flat_map(|i| {
-            let (x, y) = (i % w, i / w);
+        LinearImage::new(
+            w,
+            h,
+            (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = (i % w, i / w);
 
-            let v = if lit(x, y) { tone::scene_value_for(0.9995) } else { tone::scene_value_for(0.25 + 0.6 * (x as f32 / w as f32)) };
-            [v, v, v]
-        }).collect())
+                    let v = if lit(x, y) {
+                        tone::scene_value_for(0.9995)
+                    } else {
+                        tone::scene_value_for(0.25 + 0.6 * (x as f32 / w as f32))
+                    };
+                    [v, v, v]
+                })
+                .collect(),
+        )
     };
-    let named = Alpha::new(w as usize, h as usize, (0..w * h).map(|i| if lamp(i % w, i / w) { 1.0 } else { 0.0 }).collect());
+    let named =
+        Alpha::new(w as usize, h as usize, (0..w * h).map(|i| if lamp(i % w, i / w) { 1.0 } else { 0.0 }).collect());
     let with_lamp = room(&lamp);
     let blind = tone(&with_lamp, None, &fresh()).basic;
     let told = tone_told(&with_lamp, &fresh(), &Told { lights: Some(&named), ..Default::default() }).basic;
     let without = tone(&room(&|_, _| false), None, &fresh()).basic;
-    assert!(blind.tone.whites < 0.0 || blind.tone.highlights < 0.0, "unnamed, the lamp is the top end: {:?}", blind.tone);
-    let same = |a: &Basic, b: &Basic| (a.tone.exposure - b.tone.exposure).abs() < 0.03 && (a.tone.whites - b.tone.whites).abs() <= 2.0 && a.tone.highlights == b.tone.highlights;
+    assert!(
+        blind.tone.whites < 0.0 || blind.tone.highlights < 0.0,
+        "unnamed, the lamp is the top end: {:?}",
+        blind.tone
+    );
+    let same = |a: &Basic, b: &Basic| {
+        (a.tone.exposure - b.tone.exposure).abs() < 0.03
+            && (a.tone.whites - b.tone.whites).abs() <= 2.0
+            && a.tone.highlights == b.tone.highlights
+    };
     assert!(same(&told, &without), "named, it is left out: {:?} against {:?}", told.tone, without.tone);
 
     let with_spots = tone(&room(&spot), None, &fresh()).basic;
     assert!(!same(&with_spots, &without), "by day, points are the top end: {:?}", with_spots.tone);
 
     let night = |lit: &dyn Fn(u32, u32) -> bool| {
-        LinearImage::new(w, h, (0..w * h).flat_map(|i| {
-            let (x, y) = (i % w, i / w);
-            let v = if lit(x, y) { tone::scene_value_for(0.9999) * 4.0 } else { tone::scene_value_for(0.04 + 0.6 * (x as f32 / w as f32).powi(4)) };
-            [v, v, v]
-        }).collect())
+        LinearImage::new(
+            w,
+            h,
+            (0..w * h)
+                .flat_map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let v = if lit(x, y) {
+                        tone::scene_value_for(0.9999) * 4.0
+                    } else {
+                        tone::scene_value_for(0.04 + 0.6 * (x as f32 / w as f32).powi(4))
+                    };
+                    [v, v, v]
+                })
+                .collect(),
+        )
     };
     let (dark, lit) = (tone(&night(&|_, _| false), None, &fresh()).basic, tone(&night(&spot), None, &fresh()).basic);
     assert!(same(&lit, &dark), "a street of points at night: {:?} against {:?}", lit.tone, dark.tone);
@@ -592,10 +651,16 @@ fn a_lamp_is_not_the_top_end() {
 #[test]
 fn fog_keeps_its_flatness() {
     let (w, h) = (64u32, 64u32);
-    let fog = LinearImage::new(w, h, (0..w * h).flat_map(|i| {
-        let v = tone::scene_value_for(0.55 + 0.25 * (i as f32 / (w * h) as f32));
-        [v, v, v]
-    }).collect());
+    let fog = LinearImage::new(
+        w,
+        h,
+        (0..w * h)
+            .flat_map(|i| {
+                let v = tone::scene_value_for(0.55 + 0.25 * (i as f32 / (w * h) as f32));
+                [v, v, v]
+            })
+            .collect(),
+    );
     assert_eq!(tone(&fog, None, &fresh()).basic.tone.blacks, 0.0, "fog");
 }
 
@@ -603,13 +668,19 @@ fn fog_keeps_its_flatness() {
 fn a_silhouette_against_a_sunset_stays_one() {
     let (w, h) = (64u32, 64u32);
     let inside = |i: u32| (16..48).contains(&(i % w)) && (24..64).contains(&(i / w));
-    let frame = |sky: [f32; 3]| LinearImage::new(w, h, (0..w * h).flat_map(|i| if inside(i) { [0.0006; 3] } else { sky }).collect());
+    let frame = |sky: [f32; 3]| {
+        LinearImage::new(w, h, (0..w * h).flat_map(|i| if inside(i) { [0.0006; 3] } else { sky }).collect())
+    };
     let alpha = Alpha::new(w as usize, h as usize, (0..w * h).map(|i| if inside(i) { 1.0 } else { 0.0 }).collect());
     let sunset = tone(&frame([0.9, 0.45, 0.2]), Some(&alpha), &fresh());
     assert!(sunset.silhouette && sunset.subject.is_none(), "kept: {:?}", sunset.subject);
     let noon = tone(&frame([0.4, 0.5, 0.6]), Some(&alpha), &fresh());
     assert!(!noon.silhouette && noon.subject.is_some_and(|stops| stops > 0.0), "backlit at noon is lit");
-    let meant = tone_told(&frame([0.4, 0.5, 0.6]), &fresh(), &Told { subject: Some(&alpha), intent: Intent::of(Some(-1.0), None, None), ..Default::default() });
+    let meant = tone_told(
+        &frame([0.4, 0.5, 0.6]),
+        &fresh(),
+        &Told { subject: Some(&alpha), intent: Intent::of(Some(-1.0), None, None), ..Default::default() },
+    );
     assert!(meant.silhouette, "a stop down dialled in says it was meant");
 }
 
@@ -621,7 +692,13 @@ fn a_subject_is_lit_no_further_than_its_own_white() {
     let bright = tone::scene_value_for(0.9);
     let data = (0..w * h)
         .flat_map(|i| {
-            let v = if breast(i) { tone::scene_value_for(0.5) } else if inside(i) { bright / 32.0 } else { bright };
+            let v = if breast(i) {
+                tone::scene_value_for(0.5)
+            } else if inside(i) {
+                bright / 32.0
+            } else {
+                bright
+            };
             [v, v, v]
         })
         .collect();
@@ -642,21 +719,18 @@ fn a_burnt_out_subject_brings_the_exposure_down() {
             [value, value, value]
         })
         .collect();
-    let alpha = Alpha::new(w as usize, h as usize, (0..w * h).map(|index| if inside(index) { 1.0 } else { 0.0 }).collect());
+    let alpha =
+        Alpha::new(w as usize, h as usize, (0..w * h).map(|index| if inside(index) { 1.0 } else { 0.0 }).collect());
     let auto = tone(&LinearImage::new(w, h, data), Some(&alpha), &fresh());
     let stops = auto.subject.expect("a subject past white comes down");
-    assert!(stops < -0.33 && stops >= -MOST_SUBJECT_DOWN - 1e-4, "{stops}");
+    assert!((-MOST_SUBJECT_DOWN - 1e-4..-0.33).contains(&stops), "{stops}");
 }
 
 #[test]
 fn colour_is_added_to_a_flat_frame_and_not_to_a_colourful_one() {
     let (w, h) = (64u32, 64u32);
     let of = |red: f32, green: f32, blue: f32| {
-        LinearImage::new(
-            w,
-            h,
-            (0..w * h).flat_map(|_| [red, green, blue]).collect::<Vec<_>>(),
-        )
+        LinearImage::new(w, h, (0..w * h).flat_map(|_| [red, green, blue]).collect::<Vec<_>>())
     };
 
     let flat = tone(&of(0.20, 0.21, 0.22), None, &fresh()).basic;
@@ -878,7 +952,10 @@ fn a_lamp_cropped_away_no_longer_sets_the_exposure() {
 
     let whole = tone(&working, None, &document).basic.tone;
     let shown = tone(&framed(&document, &working), None, &document).basic.tone;
-    assert!(whole.whites < 0.0 || whole.highlights < 0.0, "the uncropped frame's top is pulled in by the lamp: {whole:?}");
+    assert!(
+        whole.whites < 0.0 || whole.highlights < 0.0,
+        "the uncropped frame's top is pulled in by the lamp: {whole:?}"
+    );
     assert!(shown.whites >= 0.0 && shown.highlights == 0.0, "the frame as shown has no lamp in it: {shown:?}");
 }
 
@@ -1081,7 +1158,13 @@ fn seascape(left: f32, right: f32, bend: f32, land: bool) -> (Vec<Plane>, Plane)
     let (cells, (gw, gh)) = (64usize, (900usize, 600usize));
     let horizon = |u: f32| left + (right - left) * u + bend * 4.0 * u * (1.0 - u);
     let grid = |f: &dyn Fn(f32, f32) -> f32| {
-        Plane::new(cells, cells, (0..cells * cells).map(|i| f(((i % cells) as f32 + 0.5) / cells as f32, ((i / cells) as f32 + 0.5) / cells as f32)).collect())
+        Plane::new(
+            cells,
+            cells,
+            (0..cells * cells)
+                .map(|i| f(((i % cells) as f32 + 0.5) / cells as f32, ((i / cells) as f32 + 0.5) / cells as f32))
+                .collect(),
+        )
     };
 
     let below = |u: f32, v: f32| ((v - horizon(u)) * cells as f32 + 0.5).clamp(0.0, 1.0);
@@ -1098,7 +1181,11 @@ fn seascape(left: f32, right: f32, bend: f32, land: bool) -> (Vec<Plane>, Plane)
                 let v = y as f32 / gh as f32;
 
                 let wave = if (x / 9 + y / 4) % 7 == 0 { 0.06 } else { 0.0 };
-                if v < horizon(x as f32 / gw as f32) { 0.75 } else { 0.35 - wave }
+                if v < horizon(x as f32 / gw as f32) {
+                    0.75
+                } else {
+                    0.35 - wave
+                }
             })
             .collect(),
     );
@@ -1106,7 +1193,13 @@ fn seascape(left: f32, right: f32, bend: f32, land: bool) -> (Vec<Plane>, Plane)
 }
 
 fn read_sea(planes: &[Plane], guide: &Plane) -> Option<sea::Horizon> {
-    sea::horizon(&sea::Planes { sky: &planes[0], sea: &planes[1], other_water: &planes[2], in_the_way: &planes[3], guide })
+    sea::horizon(&sea::Planes {
+        sky: &planes[0],
+        sea: &planes[1],
+        other_water: &planes[2],
+        in_the_way: &planes[3],
+        guide,
+    })
 }
 
 fn sea_reading(horizon: sea::Horizon) -> Evidence {
@@ -1226,12 +1319,24 @@ fn verticals_need_three_structures() {
     let trunk = |x0: f32| {
         (0..300).map(move |step| {
             let y = 50.0 + step as f32;
-            Vote { x: x0 + (y - 200.0) * tilt.tan(), y, gx: tilt.cos(), gy: -tilt.sin(), weight: 1.0, class: 4, building: 0.0 }
+            Vote {
+                x: x0 + (y - 200.0) * tilt.tan(),
+                y,
+                gx: tilt.cos(),
+                gy: -tilt.sin(),
+                weight: 1.0,
+                class: 4,
+                building: 0.0,
+            }
         })
     };
     let three: Vec<Vote> = [130.0, 300.0, 460.0].into_iter().flat_map(trunk).collect();
     let lean = evidence::verticals(&three, w, h).expect("three trunks");
-    let angle = Evidence { source: Source::Verticals, reading: Reading::Lean(lean.lean), sigma: lean.sigma }.angle(Perspective::default(), w as f32, h as f32);
+    let angle = Evidence { source: Source::Verticals, reading: Reading::Lean(lean.lean), sigma: lean.sigma }.angle(
+        Perspective::default(),
+        w as f32,
+        h as f32,
+    );
     assert!((angle.abs() - 1.5).abs() < 0.1, "{angle}");
     let two: Vec<Vote> = [130.0, 460.0].into_iter().flat_map(trunk).collect();
     assert!(evidence::verticals(&two, w, h).is_none());
@@ -1262,19 +1367,30 @@ fn lean_at(angle: f32, source: Source, sigma: f32) -> Evidence {
 
 #[test]
 fn a_lake_needs_a_second_reading() {
-    let lake = Evidence { source: Source::Water, reading: Reading::Line([0.0, 0.5, 1.0, 0.5 + 900.0 / 600.0 * 1.2f32.to_radians().tan()]), sigma: 0.05 };
+    let lake = Evidence {
+        source: Source::Water,
+        reading: Reading::Line([0.0, 0.5, 1.0, 0.5 + 900.0 / 600.0 * 1.2f32.to_radians().tan()]),
+        sigma: 0.05,
+    };
     assert_eq!(evidence::decide(&[lake], &frame()), Verdict::Refused(Refusal::NothingToGoBy));
     match evidence::decide(&[lake, lean_at(1.1, Source::Verticals, 0.3)], &frame()) {
         Verdict::Level { angle, .. } => assert!((angle - 1.2).abs() < 0.05, "{angle}"),
         other => panic!("{other:?}"),
     }
 
-    assert!(matches!(evidence::decide(&[lean_at(1.1, Source::Verticals, 0.3)], &frame()), Verdict::Offer { by: Source::Verticals, .. }));
+    assert!(matches!(
+        evidence::decide(&[lean_at(1.1, Source::Verticals, 0.3)], &frame()),
+        Verdict::Offer { by: Source::Verticals, .. }
+    ));
 }
 
 #[test]
 fn disagreeing_readings_are_refused_unless_the_sea_is_where_the_pitch_says() {
-    let sea = |row: f32| Evidence { source: Source::Sea, reading: Reading::Line([0.0, row, 1.0, row + 900.0 / 600.0 * 1.0f32.to_radians().tan()]), sigma: 0.05 };
+    let sea = |row: f32| Evidence {
+        source: Source::Sea,
+        reading: Reading::Line([0.0, row, 1.0, row + 900.0 / 600.0 * 1.0f32.to_radians().tan()]),
+        sigma: 0.05,
+    };
     let buildings = lean_at(-2.0, Source::Buildings, 0.2);
     assert_eq!(evidence::decide(&[sea(0.5), buildings], &frame()), Verdict::Refused(Refusal::Disagree));
 
@@ -1294,11 +1410,21 @@ fn a_dutch_angle_is_left_and_a_tilted_sea_is_offered() {
         evidence::decide(&[lean_at(12.0, Source::Buildings, 0.2)], &frame()),
         Verdict::Refused(Refusal::Deliberate(12.0f32.to_radians().tan().atan().to_degrees()))
     );
-    let tilted = Evidence { source: Source::Sea, reading: Reading::Line([0.0, 0.3, 1.0, 0.3 + 900.0 / 600.0 * 10.0f32.to_radians().tan()]), sigma: 0.05 };
+    let tilted = Evidence {
+        source: Source::Sea,
+        reading: Reading::Line([0.0, 0.3, 1.0, 0.3 + 900.0 / 600.0 * 10.0f32.to_radians().tan()]),
+        sigma: 0.05,
+    };
     assert!(matches!(evidence::decide(&[tilted], &frame()), Verdict::Offer { by: Source::Sea, .. }));
     let level_already = Frame { current: 1.1, ..frame() };
-    assert_eq!(evidence::decide(&[lean_at(1.2, Source::Buildings, 0.2)], &level_already), Verdict::Refused(Refusal::AlreadyLevel));
-    assert_eq!(evidence::decide(&[lean_at(1.2, Source::Verticals, 0.7)], &frame()), Verdict::Refused(Refusal::NothingToGoBy));
+    assert_eq!(
+        evidence::decide(&[lean_at(1.2, Source::Buildings, 0.2)], &level_already),
+        Verdict::Refused(Refusal::AlreadyLevel)
+    );
+    assert_eq!(
+        evidence::decide(&[lean_at(1.2, Source::Verticals, 0.7)], &frame()),
+        Verdict::Refused(Refusal::NothingToGoBy)
+    );
 }
 
 fn empty_scene() -> super::scene::Scene {
@@ -1318,13 +1444,18 @@ fn a_level_costs_its_corners_and_no_more_than_five_per_cent() {
 
 #[test]
 fn a_level_keeps_a_face_whole() {
-    use numa_core::image::into_crop;
     use super::corners::{level, Cut};
+    use numa_core::image::into_crop;
     let face = [0.955, 0.40, 0.04, 0.08];
     let scene = super::scene::Scene { faces: vec![face], ..empty_scene() };
     match level(&scene, WHOLE, 0.0, 0.6, Perspective::default()) {
         Ok(kept) => {
-            for corner in [[face[0], face[1]], [face[0] + face[2], face[1] + face[3]], [face[0] + face[2], face[1]], [face[0], face[1] + face[3]]] {
+            for corner in [
+                [face[0], face[1]],
+                [face[0] + face[2], face[1] + face[3]],
+                [face[0] + face[2], face[1]],
+                [face[0], face[1] + face[3]],
+            ] {
                 let [u, v] = into_crop(900.0, 600.0, kept.rect, 0.6, Perspective::default(), corner);
                 assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v), "{kept:?} cuts the face at {u}, {v}");
             }
@@ -1379,7 +1510,8 @@ fn the_level_on_real_frames() {
         .unwrap_or_default();
     let csv = std::env::var("OUT_CSV").ok();
     let mut rows = vec!["file,turn,readings,upright,verdict,angle,error,corners".to_string()];
-    let verdict = |scene: &super::scene::Scene| evidence::decide(&scene.level, &scene.frame(Perspective::default(), 0.0));
+    let verdict =
+        |scene: &super::scene::Scene| evidence::decide(&scene.level, &scene.frame(Perspective::default(), 0.0));
     let angle_of = |v: &Verdict| match v {
         Verdict::Level { angle, .. } | Verdict::Offer { angle, .. } => Some(*angle),
         Verdict::Refused(_) => None,
@@ -1391,22 +1523,43 @@ fn the_level_on_real_frames() {
         let linear = full.downscaled(2400).unwrap_or(full);
         let document = Document::new(path.display().to_string());
         let working = crate::to_working_space(&document, &linear, &Default::default());
-        let camera = super::scene::Camera { focal35: numa_io::raw::shot(&path).map(|(_, focal)| focal), ..Default::default() };
+        let camera =
+            super::scene::Camera { focal35: numa_io::raw::shot(&path).map(|(_, focal)| focal), ..Default::default() };
         let started = std::time::Instant::now();
         let scene = super::scene::read(&document, &working, None, camera.clone());
         let took = started.elapsed().as_millis();
         let first = verdict(&scene);
         let stem = path.file_name().unwrap().to_string_lossy().to_string();
         let readings = |scene: &super::scene::Scene| {
-            scene.level.iter().map(|e| format!("{:?} {:+.2}±{:.2}", e.source, e.angle(Perspective::default(), scene.size[0] as f32, scene.size[1] as f32), e.sigma)).collect::<Vec<_>>().join(" ")
+            scene
+                .level
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{:?} {:+.2}±{:.2}",
+                        e.source,
+                        e.angle(Perspective::default(), scene.size[0] as f32, scene.size[1] as f32),
+                        e.sigma
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         let corners = match first {
-            Verdict::Level { angle, .. } => format!("{:?}", super::corners::level(&scene, [0.0, 0.0, 1.0, 1.0], 0.0, angle, Perspective::default()).map(|k| k.share)),
+            Verdict::Level { angle, .. } => format!(
+                "{:?}",
+                super::corners::level(&scene, [0.0, 0.0, 1.0, 1.0], 0.0, angle, Perspective::default())
+                    .map(|k| k.share)
+            ),
             _ => String::new(),
         };
         let upright = scene.upright.map(|lean| format!("{:+.1}", lean.vertical())).unwrap_or_default();
         println!("{stem}  {took} ms  [{}]  upright {upright}  -> {first:?} {corners}", readings(&scene));
-        rows.push(format!("{stem},0,{},{upright},{first:?},{},,{corners}", readings(&scene), angle_of(&first).map_or(String::new(), |a| format!("{a:.3}"))));
+        rows.push(format!(
+            "{stem},0,{},{upright},{first:?},{},,{corners}",
+            readings(&scene),
+            angle_of(&first).map_or(String::new(), |a| format!("{a:.3}"))
+        ));
 
         for &turn in &turns {
             let (w, h) = (working.width as f32, working.height as f32);
@@ -1420,7 +1573,11 @@ fn the_level_on_real_frames() {
                 _ => String::new(),
             };
             println!("    turned {turn:+}: [{}] -> {now:?} error {error}", readings(&scene));
-            rows.push(format!("{stem},{turn},{},,{now:?},{},{error},", readings(&scene), angle_of(&now).map_or(String::new(), |a| format!("{a:.3}"))));
+            rows.push(format!(
+                "{stem},{turn},{},,{now:?},{},{error},",
+                readings(&scene),
+                angle_of(&now).map_or(String::new(), |a| format!("{a:.3}"))
+            ));
         }
     }
     if let Some(csv) = csv {
@@ -1431,19 +1588,31 @@ fn the_level_on_real_frames() {
 #[test]
 fn autos_level_is_its_own_and_the_photographers_is_left() {
     use super::plan::{self, Leave, Level};
-    let sea = Evidence { source: Source::Sea, reading: Reading::Line([0.0, 0.5, 1.0, 0.5 + 900.0 / 600.0 * 0.6f32.to_radians().tan()]), sigma: 0.05 };
+    let sea = Evidence {
+        source: Source::Sea,
+        reading: Reading::Line([0.0, 0.5, 1.0, 0.5 + 900.0 / 600.0 * 0.6f32.to_radians().tan()]),
+        sigma: 0.05,
+    };
     let scene = super::scene::Scene { level: vec![sea], ..empty_scene() };
     let mut document = fresh();
-    let Level::Apply { rect, angle, by: Source::Sea, keeps } = plan::level(&scene, &document) else { panic!("{:?}", plan::level(&scene, &document)) };
+    let Level::Apply { rect, angle, by: Source::Sea, keeps } = plan::level(&scene, &document) else {
+        panic!("{:?}", plan::level(&scene, &document))
+    };
     assert!((angle - 0.6).abs() < 0.01 && keeps > 0.95);
     assert!(plan::level(&scene, &document).says().starts_with("0.6° by the sea · keeps 9"));
     plan::apply(&mut document, rect, angle);
     assert_eq!(plan::level(&scene, &document), Level::Leave(Leave::Refused(Refusal::AlreadyLevel)));
 
-    let posts = Evidence { source: Source::Verticals, reading: Reading::Lean(-(2.0f32.to_radians().tan())), sigma: 0.3 };
-    let level_camera = super::scene::Scene { level: vec![posts], camera: super::scene::Camera { roll: Some(90.0), ..Default::default() }, ..empty_scene() };
+    let posts =
+        Evidence { source: Source::Verticals, reading: Reading::Lean(-(2.0f32.to_radians().tan())), sigma: 0.3 };
+    let level_camera = super::scene::Scene {
+        level: vec![posts],
+        camera: super::scene::Camera { roll: Some(90.0), ..Default::default() },
+        ..empty_scene()
+    };
     assert_eq!(plan::level(&level_camera, &fresh()), Level::Leave(Leave::Refused(Refusal::Disagree)));
-    let tilted_camera = super::scene::Scene { camera: super::scene::Camera { roll: Some(2.1), ..Default::default() }, ..level_camera };
+    let tilted_camera =
+        super::scene::Scene { camera: super::scene::Camera { roll: Some(2.1), ..Default::default() }, ..level_camera };
     assert!(matches!(plan::level(&tilted_camera, &fresh()), Level::Offer { .. }));
 
     let mut theirs = fresh();
@@ -1464,7 +1633,8 @@ fn auto_blind_renders() {
         let (w, h) = ((image.width() as f32 * scale) as u32, (image.height() as f32 * scale) as u32);
         image::imageops::resize(image, w, h, image::imageops::FilterType::Lanczos3)
     };
-    let mut rows = vec!["file,level,angle,exposure,highlights,whites,blacks,hdr,vibrance,subject,compensation,held".to_string()];
+    let mut rows =
+        vec!["file,level,angle,exposure,highlights,whites,blacks,hdr,vibrance,subject,compensation,held".to_string()];
     for path in std::fs::read_to_string(&list).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
         let path = std::path::PathBuf::from(path);
         let stem = path.file_stem().unwrap().to_string_lossy().to_string();
@@ -1475,7 +1645,8 @@ fn auto_blind_renders() {
 
         let proxy = linear.downscaled(2400).unwrap_or_else(|| linear.clone());
         let proxy = crate::to_working_space(&document, &proxy, &Default::default());
-        let camera = super::scene::Camera { focal35: numa_io::raw::shot(&path).map(|(_, focal)| focal), ..Default::default() };
+        let camera =
+            super::scene::Camera { focal35: numa_io::raw::shot(&path).map(|(_, focal)| focal), ..Default::default() };
         let scene = super::scene::read(&document, &proxy, None, camera);
         let level = super::plan::level(&scene, &document);
         if let super::plan::Level::Apply { rect, angle, .. } = level {
@@ -1490,8 +1661,16 @@ fn auto_blind_renders() {
         rows.push(format!(
             "{stem},\"{}\",{angle:.2},{:.2},{:.0},{:.0},{:.0},{:.0},{:.0},{},{},{}",
 
-            level.says(), b.tone.exposure, b.tone.highlights, b.tone.whites, b.tone.blacks, b.presence.hdr, b.presence.vibrance, lit.is_some(),
-            compensation.unwrap_or(0.0), auto.held_low.is_some()
+            level.says(),
+            b.tone.exposure,
+            b.tone.highlights,
+            b.tone.whites,
+            b.tone.blacks,
+            b.presence.hdr,
+            b.presence.vibrance,
+            lit.is_some(),
+            compensation.unwrap_or(0.0),
+            auto.held_low.is_some()
         ));
     }
     std::fs::write(format!("{out}/auto.csv"), rows.join("\n") + "\n").unwrap();
@@ -1515,9 +1694,15 @@ fn the_cameras_roll_against_the_read() {
         let scene = super::scene::read(&document, &working, None, Default::default());
         let (w, h) = (scene.size[0] as f32, scene.size[1] as f32);
         let stem = path.file_name().unwrap().to_string_lossy().to_string();
-        let sure = scene.level.iter().filter(|e| e.sigma <= 0.3 && matches!(e.source, Source::Sea | Source::Buildings)).min_by(|a, b| a.sigma.total_cmp(&b.sigma));
+        let sure = scene
+            .level
+            .iter()
+            .filter(|e| e.sigma <= 0.3 && matches!(e.source, Source::Sea | Source::Buildings))
+            .min_by(|a, b| a.sigma.total_cmp(&b.sigma));
         let row = match sure {
-            Some(e) => format!("{stem},{roll},{:?},{:.3},{:.3}", e.source, e.angle(Perspective::default(), w, h), e.sigma),
+            Some(e) => {
+                format!("{stem},{roll},{:?},{:.3},{:.3}", e.source, e.angle(Perspective::default(), w, h), e.sigma)
+            }
             None => format!("{stem},{roll},,,"),
         };
         println!("{row}");
@@ -1543,7 +1728,14 @@ fn crops_are_offered_round_the_subject_and_never_through_it() {
     for proposal in &found {
         assert!(proposal.why.contains(" MP") && proposal.megapixels >= 8.0, "{proposal:?}");
         for (x, y) in [(12usize, 12usize), (21, 49)] {
-            let [u, v] = into_crop(900.0, 600.0, proposal.rect, 0.0, Perspective::default(), [(x as f32 + 0.5) / 90.0, (y as f32 + 0.5) / 60.0]);
+            let [u, v] = into_crop(
+                900.0,
+                600.0,
+                proposal.rect,
+                0.0,
+                Perspective::default(),
+                [(x as f32 + 0.5) / 90.0, (y as f32 + 0.5) / 60.0],
+            );
             assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v), "{proposal:?} cuts the heron");
         }
     }
@@ -1654,7 +1846,8 @@ fn a_crop_passes_through_a_person_between_the_joints_only() {
             classes[y * 90 + x] = 12;
         }
     }
-    let bust = super::scene::Scene { classes: (90, 60, classes), faces: vec![[0.43, 0.80, 0.053, 0.12]], ..empty_scene() };
+    let bust =
+        super::scene::Scene { classes: (90, 60, classes), faces: vec![[0.43, 0.80, 0.053, 0.12]], ..empty_scene() };
     assert!(!crop(&bust, 0.98, true), "a trim through the neck");
     assert!(crop(&bust, 0.98, false), "a level may trim it");
 }
@@ -1671,7 +1864,8 @@ fn a_face_looking_aside_gets_room_in_front_and_the_mirror_mirrors_it() {
             }
         }
 
-        let points = [[0.48, 0.37], [0.50, 0.37], [0.498, 0.40], [0.483, 0.43], [0.497, 0.43]].map(|[u, v]| [flip(u, 0.0), v]);
+        let points =
+            [[0.48, 0.37], [0.50, 0.37], [0.498, 0.40], [0.483, 0.43], [0.497, 0.43]].map(|[u, v]| [flip(u, 0.0), v]);
         super::scene::Scene {
             classes: (90, 60, classes),
             faces: vec![[flip(0.47, 0.04), 0.34, 0.04, 0.10]],
@@ -1771,7 +1965,14 @@ fn a_crowd_is_split_into_its_people_and_the_af_point_chooses() {
             let inside = walker
                 .iter()
                 .filter(|&&(x, y, _)| {
-                    let [u, v] = into_crop(900.0, 600.0, p.rect, 0.0, Perspective::default(), [(x as f32 + 0.5) / 90.0, (y as f32 + 0.5) / 60.0]);
+                    let [u, v] = into_crop(
+                        900.0,
+                        600.0,
+                        p.rect,
+                        0.0,
+                        Perspective::default(),
+                        [(x as f32 + 0.5) / 90.0, (y as f32 + 0.5) / 60.0],
+                    );
                     (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)
                 })
                 .count();
@@ -1780,11 +1981,16 @@ fn a_crowd_is_split_into_its_people_and_the_af_point_chooses() {
     }
 
     crowd.subject = chosen;
-    let gate = |rect: [f32; 4]| super::corners::cuts(&street, (WHOLE, 0.0), (rect, 0.0), Perspective::default(), Some(&crowd));
+    let gate =
+        |rect: [f32; 4]| super::corners::cuts(&street, (WHOLE, 0.0), (rect, 0.0), Perspective::default(), Some(&crowd));
     assert_eq!(gate([0.2, 0.2, 0.575, 0.78]), None);
     assert!(gate([0.2, 0.2, 0.7, 0.78]).is_some());
 
-    let unsure = super::scene::Scene { camera: Default::default(), objects: vec![(0, walkers[0]), (0, [0.42, 0.25, 0.20, 0.67]), (0, walkers[1])], ..street };
+    let unsure = super::scene::Scene {
+        camera: Default::default(),
+        objects: vec![(0, walkers[0]), (0, [0.42, 0.25, 0.20, 0.67]), (0, walkers[1])],
+        ..street
+    };
     assert!(choose(&unsure, &people(&unsure)).is_none());
     assert!(proposals(&unsure, WHOLE, 0.0, Perspective::default(), (7728, 5152)).0.is_empty());
 
@@ -1833,10 +2039,22 @@ fn the_crops_against_the_photographers() {
         let crowd = super::corners::people(&scene);
         println!("people {} subject {:?} focus {focus:?}", crowd.parts.len(), super::crop::choose(&scene, &crowd));
         let best = found.iter().map(|p| iou(p.rect, [tx, ty, tw, th])).fold(0.0f32, f32::max);
-        let yaw: Vec<f32> = scene.faces.iter().zip(&scene.landmarks).map(|(f, [r, l, n, ..])| (n[0] - (r[0] + l[0]) / 2.0) / f[2]).collect();
+        let yaw: Vec<f32> = scene
+            .faces
+            .iter()
+            .zip(&scene.landmarks)
+            .map(|(f, [r, l, n, ..])| (n[0] - (r[0] + l[0]) / 2.0) / f[2])
+            .collect();
         println!("{} objects {:?} faces {:?} yaw {yaw:?}", path.display(), scene.objects, scene.faces);
-        let said = found.iter().map(|p| format!("{:?} {}", p.rect.map(|v| (v * 1000.0).round() / 1000.0), p.why)).collect::<Vec<_>>().join(" | ");
-        let row = format!("{},\"{tx},{ty},{tw},{th}\",{beats},{best:.3},\"{said}\"", path.file_name().unwrap().to_string_lossy());
+        let said = found
+            .iter()
+            .map(|p| format!("{:?} {}", p.rect.map(|v| (v * 1000.0).round() / 1000.0), p.why))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let row = format!(
+            "{},\"{tx},{ty},{tw},{th}\",{beats},{best:.3},\"{said}\"",
+            path.file_name().unwrap().to_string_lossy()
+        );
         println!("{row}");
         rows.push(row);
     }
@@ -1853,12 +2071,16 @@ fn animals_in_frames() {
     let mut rows = Vec::new();
     for path in std::fs::read_to_string(&list).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()) {
         let path = std::path::PathBuf::from(path);
-        let Ok(Ok((proxy, _))) = std::panic::catch_unwind(|| numa_io::raw::proxy_from_mosaic(&path, 800)) else { continue };
+        let Ok(Ok((proxy, _))) = std::panic::catch_unwind(|| numa_io::raw::proxy_from_mosaic(&path, 800)) else {
+            continue;
+        };
         let document = Document::new(path.display().to_string());
-        let frame = crate::apply_stack(&document, &crate::to_working_space(&document, &proxy, &Default::default()), 1.0);
+        let frame = crate::apply_stack(&document, crate::to_working_space(&document, &proxy, &Default::default()), 1.0);
         let area = (frame.width() * frame.height()) as f32;
 
-        for (class, [l, t, r, b]) in crate::distractions::objects(&frame).unwrap_or_default().into_iter().filter(|(c, _)| (14..=23).contains(c)) {
+        for (class, [l, t, r, b]) in
+            crate::distractions::objects(&frame).unwrap_or_default().into_iter().filter(|(c, _)| (14..=23).contains(c))
+        {
             rows.push(format!("{}\t{class}\t{:.4}", path.display(), (r - l) * (b - t) / area));
         }
     }

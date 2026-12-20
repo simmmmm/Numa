@@ -202,9 +202,8 @@ impl Report {
                 continue;
             }
             let landed = self.landed.iter().find(|landed| landed.to == problem.to);
-            let second = landed.and_then(|landed| {
-                landed.second.clone().map(Target::Exactly).or_else(|| landed.second_target.clone())
-            });
+            let second = landed
+                .and_then(|landed| landed.second.clone().map(Target::Exactly).or_else(|| landed.second_target.clone()));
             items.push(Item {
                 card: problem.card.clone(),
                 size: landed.map_or(0, |landed| landed.size),
@@ -233,11 +232,7 @@ pub struct Later {
 type Onward = (PathBuf, u128, Target, PathBuf);
 
 pub fn run(items: Vec<Item>, check: bool, stop: Arc<AtomicBool>, step: Step) -> (Report, Later) {
-    let mut report = Report {
-        check,
-        second: items.iter().any(|item| item.second.is_some()),
-        ..Default::default()
-    };
+    let mut report = Report { check, second: items.iter().any(|item| item.second.is_some()), ..Default::default() };
     let (onward, second_rx) = mpsc::channel::<Onward>();
     let (decode, card_rx) = mpsc::channel::<PathBuf>();
     let second_hand = {
@@ -303,7 +298,12 @@ pub fn run(items: Vec<Item>, check: bool, stop: Arc<AtomicBool>, step: Step) -> 
     (report, Later { second: second_hand, card: card_hand })
 }
 
-fn second_copies(onward: mpsc::Receiver<Onward>, check: bool, stop: &AtomicBool, step: &Step) -> Vec<Result<(PathBuf, PathBuf), Problem>> {
+fn second_copies(
+    onward: mpsc::Receiver<Onward>,
+    check: bool,
+    stop: &AtomicBool,
+    step: &Step,
+) -> Vec<Result<(PathBuf, PathBuf), Problem>> {
     let mut out = Vec::new();
     for (from, hash, target, card) in onward {
         if stop.load(Ordering::Relaxed) {
@@ -313,9 +313,9 @@ fn second_copies(onward: mpsc::Receiver<Onward>, check: bool, stop: &AtomicBool,
         let (there, already) = match target {
             Target::Exactly(path) => (path, false),
 
-            Target::Free(folder, _) => {
-                free_name(&folder, from.file_name().unwrap_or_default(), |there| hash_file(there).is_ok_and(|other| other == hash))
-            }
+            Target::Free(folder, _) => free_name(&folder, from.file_name().unwrap_or_default(), |there| {
+                hash_file(there).is_ok_and(|other| other == hash)
+            }),
         };
         let fault = if already {
             None
@@ -358,10 +358,11 @@ fn decode_all(paths: mpsc::Receiver<PathBuf>, stop: &AtomicBool, step: &Step) ->
         step(Stage::Card);
         result
     };
-    let results: Vec<Result<(), (PathBuf, String)>> = match rayon::ThreadPoolBuilder::new().num_threads(DECODERS).build() {
-        Ok(pool) => pool.install(|| paths.into_iter().par_bridge().filter_map(one).collect()),
-        Err(_) => paths.into_iter().filter_map(one).collect(),
-    };
+    let results: Vec<Result<(), (PathBuf, String)>> =
+        match rayon::ThreadPoolBuilder::new().num_threads(DECODERS).build() {
+            Ok(pool) => pool.install(|| paths.into_iter().par_bridge().filter_map(one).collect()),
+            Err(_) => paths.into_iter().filter_map(one).collect(),
+        };
     let decoded = results.iter().filter(|result| result.is_ok()).count();
     (decoded, results.into_iter().filter_map(Result::err).collect())
 }
@@ -381,7 +382,12 @@ impl Older {
     }
 }
 
-pub fn check_older(older: &[(PathBuf, PathBuf)], second_root: Option<&Path>, stop: &AtomicBool, step: impl Fn()) -> Older {
+pub fn check_older(
+    older: &[(PathBuf, PathBuf)],
+    second_root: Option<&Path>,
+    stop: &AtomicBool,
+    step: impl Fn(),
+) -> Older {
     let mut out = Older::default();
     for (card, library) in older {
         if stop.load(Ordering::Relaxed) {
@@ -430,9 +436,15 @@ impl Later {
         report.decoded = decoded;
         for (to, err) in unreadable {
             let card = report.landed.iter().find(|landed| landed.to == to).map(|landed| landed.card.clone());
-            report.problems.push(Problem { card: card.unwrap_or_else(|| to.clone()), to, fault: Fault::Unreadable(err) });
+            report.problems.push(Problem {
+                card: card.unwrap_or_else(|| to.clone()),
+                to,
+                fault: Fault::Unreadable(err),
+            });
         }
-        if report.problems.is_empty() && report.landed.iter().any(|landed| landed.second.is_none() && landed.second_target.is_some()) {
+        if report.problems.is_empty()
+            && report.landed.iter().any(|landed| landed.second.is_none() && landed.second_target.is_some())
+        {
 
             report.stopped = true;
         }
@@ -452,10 +464,23 @@ mod tests {
             return;
         };
         let (card, to) = (PathBuf::from(card), PathBuf::from(to));
-        let files: Vec<PathBuf> = std::fs::read_dir(&card).unwrap().flatten().map(|entry| entry.path()).filter(|path| raw::is_raw(path)).collect();
+        let files: Vec<PathBuf> = std::fs::read_dir(&card)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| raw::is_raw(path))
+            .collect();
         let bytes: u64 = files.iter().map(|path| std::fs::metadata(path).unwrap().len()).sum();
         let cold = || {
-            for path in files.iter().chain(std::fs::read_dir(&to).into_iter().flatten().flatten().map(|entry| entry.path()).collect::<Vec<_>>().iter()) {
+            for path in files.iter().chain(
+                std::fs::read_dir(&to)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .collect::<Vec<_>>()
+                    .iter(),
+            ) {
                 if let Ok(file) = File::open(path) {
                     uncache(&file);
                 }
@@ -474,7 +499,11 @@ mod tests {
         }
         let plain = started.elapsed();
         println!("plain copy               {plain:>8.2?}");
-        for (label, second, check) in [("checked, one place", false, true), ("checked, two places", true, true), ("two places, no read-back", true, false)] {
+        for (label, second, check) in [
+            ("checked, one place", false, true),
+            ("checked, two places", true, true),
+            ("two places, no read-back", true, false),
+        ] {
             fresh();
             let items: Vec<Item> = files
                 .iter()
@@ -560,7 +589,10 @@ mod tests {
         std::fs::write(library.join("DSCF0004.JPG"), b"older").unwrap();
         std::fs::write(card.join("DSCF0005.JPG"), b"older too").unwrap();
         std::fs::write(library.join("DSCF0005.JPG"), b"bit rot!!").unwrap();
-        let older = [(card.join("DSCF0004.JPG"), library.join("DSCF0004.JPG")), (card.join("DSCF0005.JPG"), library.join("DSCF0005.JPG"))];
+        let older = [
+            (card.join("DSCF0004.JPG"), library.join("DSCF0004.JPG")),
+            (card.join("DSCF0005.JPG"), library.join("DSCF0005.JPG")),
+        ];
         let checked = check_older(&older, None, &AtomicBool::new(false), || {});
         assert_eq!(checked.checked.len(), 1);
         assert_eq!(checked.problems.len(), 1);

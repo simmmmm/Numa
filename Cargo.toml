@@ -2,8 +2,24 @@
 members = ["crates/*"]
 exclude = ["vendor"]
 
+[workspace.lints.clippy]
+excessive_precision = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+chunks_exact_to_as_chunks = "allow"
+large_enum_variant = "allow"
+result_large_err = "allow"
+doc_lazy_continuation = "allow"
+empty_line_after_doc_comments = "allow"
+manual_clamp = "allow"
+manual_checked_ops = "allow"
+missing_transmute_annotations = "allow"
+ptr_arg = "allow"
+
 [workspace.package]
-version = "0.55.0"
+version = "0.56.0"
 edition = "2021"
 rust-version = "1.93"
 license = "GPL-3.0-or-later"
@@ -15,6 +31,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+
+[lints]
+workspace = true
 
 [features]
 default = ["gpu"]
@@ -32,28 +51,27 @@ gtk.workspace = true
 adw.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-rusqlite.workspace = true
 rawler.workspace = true
 dirs.workspace = true
 image.workspace = true
 rayon.workspace = true
 log.workspace = true
-byteorder.workspace = true
 env_logger.workspace = true
 libc.workspace = true
 backtrace = "0.3.76"
-ort.workspace = true
-ndarray.workspace = true
-heic-rs.workspace = true
 zip.workspace = true
-kamadak-exif.workspace = true
 pangocairo = "0.22"
 gio = { version = "0.22", features = ["v2_70"] }
 libshumate = { version = "0.8.1", features = ["v1_2"] }
 
+[dev-dependencies]
+numa-io = { path = "crates/numa-io", features = ["fixture"] }
+heic-rs.workspace = true
+ndarray.workspace = true
+
 [workspace.dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.41.1", features = ["bundled"] }

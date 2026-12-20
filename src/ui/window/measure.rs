@@ -6,7 +6,8 @@ pub(super) fn report_panel(state: &App) {
         glib::timeout_add_local_once(
             std::time::Duration::from_millis(2500),
             glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move || {
                     if let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() {
                         import_dialog(&state, &window, Some(PathBuf::from(folder)));
@@ -20,9 +21,17 @@ pub(super) fn report_panel(state: &App) {
         glib::timeout_add_local_once(
             std::time::Duration::from_millis(3000),
             glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move || {
-                    let chosen = state.grid.lazy.borrow().iter().take(count.parse().unwrap_or(2)).map(|thumb| (thumb.id, thumb.path.clone(), thumb.mtime)).collect();
+                    let chosen = state
+                        .grid
+                        .lazy
+                        .borrow()
+                        .iter()
+                        .take(count.parse().unwrap_or(2))
+                        .map(|thumb| (thumb.id, thumb.path.clone(), thumb.mtime))
+                        .collect();
                     compare_these(&state, chosen);
                 }
             ),
@@ -33,7 +42,8 @@ pub(super) fn report_panel(state: &App) {
         glib::timeout_add_local(
             std::time::Duration::from_millis(2500),
             glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move || {
 
                     if std::env::var_os("NUMA_OPEN").is_some() && state.open.borrow().is_none() {
@@ -101,7 +111,8 @@ pub(super) fn report_panel(state: &App) {
                     glib::timeout_add_local_once(
                         std::time::Duration::from_millis(250),
                         glib::clone!(
-                            #[strong] state,
+                            #[strong]
+                            state,
                             move || report_room(&state)
                         ),
                     );
@@ -130,7 +141,11 @@ fn measure_drag(state: &App, ticks: usize) {
     let state = state.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
         let soft = needs_full_resolution(&state, state.zooming.level.get()) && !state.render.rendered_from_full.get();
-        if soft || state.render.loading_full.get() || state.render.coming.borrow().is_some() || state.render.in_flight.get() {
+        if soft
+            || state.render.loading_full.get()
+            || state.render.coming.borrow().is_some()
+            || state.render.in_flight.get()
+        {
             return glib::ControlFlow::Continue;
         }
         drag(&state, ticks);
@@ -145,20 +160,27 @@ fn drag(state: &App, ticks: usize) {
     glib::timeout_add_local(
         std::time::Duration::from_millis(16),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
                 let mut gaps = gaps.borrow_mut();
                 gaps.push(last.replace(std::time::Instant::now()).elapsed().as_secs_f64() * 1000.0);
 
                 match std::env::var("NUMA_DRAG_WHAT").as_deref() {
-                    Ok("temperature") => state.sliders.balance.temperature.set_value(5000.0 + (gaps.len() % 20) as f64 * 50.0),
+                    Ok("temperature") => {
+                        state.sliders.balance.temperature.set_value(5000.0 + (gaps.len() % 20) as f64 * 50.0)
+                    }
                     _ => state.sliders.tone.exposure.set_value((gaps.len() % 20) as f64 * 0.1 - 1.0),
                 }
                 if gaps.len() < ticks {
                     return glib::ControlFlow::Continue;
                 }
                 gaps.sort_by(f64::total_cmp);
-                println!("DRAG {ticks} ticks, 16 ms apart: median {:.1} ms, worst {:.1} ms", gaps[ticks / 2], gaps[ticks - 1]);
+                println!(
+                    "DRAG {ticks} ticks, 16 ms apart: median {:.1} ms, worst {:.1} ms",
+                    gaps[ticks / 2],
+                    gaps[ticks - 1]
+                );
                 cost.report(&state);
                 glib::timeout_add_local_once(std::time::Duration::from_millis(500), || std::process::exit(0));
                 glib::ControlFlow::Break
@@ -178,7 +200,11 @@ fn measure_idle(state: &App, seconds: u64) {
         let (at, spent) = (std::time::Instant::now(), raw::cpu_ms());
         glib::timeout_add_local_once(std::time::Duration::from_secs(seconds), move || {
             let (wall, cpu) = (at.elapsed().as_secs_f64(), (raw::cpu_ms() - spent) as f64 / 1000.0);
-            println!("IDLE {wall:.1} s: {} paints, {cpu:.3} CPU-s ({:.2} % of a core)", paints.get(), cpu / wall * 100.0);
+            println!(
+                "IDLE {wall:.1} s: {} paints, {cpu:.3} CPU-s ({:.2} % of a core)",
+                paints.get(),
+                cpu / wall * 100.0
+            );
             std::process::exit(0);
         });
     });
@@ -203,7 +229,9 @@ impl DragCost {
         }
         Self {
             at: std::time::Instant::now(),
-            epoch: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |at| at.as_secs_f64()),
+            epoch: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |at| at.as_secs_f64()),
             cpu: process_cpu(),
             planned: state.render.planned.get(),
             presented: state.render.presented.get(),
@@ -236,27 +264,24 @@ fn process_cpu() -> f64 {
 }
 
 fn report_room(state: &App) {
-    println!(
-        "ROOM {} (the stack's own height, which is what a page has to fit in)",
-        state.panel.stack.height()
-    );
+    println!("ROOM {} (the stack's own height, which is what a page has to fit in)", state.panel.stack.height());
 
     for (what, widget) in [
         ("panel", state.panel.stack.clone().upcast::<gtk::Widget>()),
-                        ("rail", state.panel.tab_strip.clone().upcast()),
-                        ("editor", state.stack.clone().upcast()),
-                        ("filmstrip", state.filmstrip.scroller.clone().upcast()),
-                        ("canvas", state.canvas.clone().upcast()),
+        ("rail", state.panel.tab_strip.clone().upcast()),
+        ("editor", state.stack.clone().upcast()),
+        ("filmstrip", state.filmstrip.scroller.clone().upcast()),
+        ("canvas", state.canvas.clone().upcast()),
 
-                        (
-                            "bar",
-                            state
-                                .stack
-                                .child_by_name("editor")
-                                .and_then(|page| page.first_child())
-                                .unwrap_or_else(|| state.canvas.clone().upcast()),
-                        ),
-                    ] {
+        (
+            "bar",
+            state
+                .stack
+                .child_by_name("editor")
+                .and_then(|page| page.first_child())
+                .unwrap_or_else(|| state.canvas.clone().upcast()),
+        ),
+    ] {
         let (minimum, natural, _, _) = widget.measure(gtk::Orientation::Horizontal, -1);
         println!("WIDE {what} {minimum} min, {natural} natural");
     }
@@ -274,7 +299,8 @@ pub(super) fn open_requested(state: &App) {
     glib::timeout_add_local(
         std::time::Duration::from_millis(delay),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
                 if !state.grid.cards.borrow().contains_key(&id) {
 

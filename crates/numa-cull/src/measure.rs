@@ -8,13 +8,7 @@ const HASH_WIDTH: u32 = 9;
 const HASH_HEIGHT: u32 = 8;
 
 pub fn of(image: &RgbImage) -> Frame {
-    Frame {
-        sharpness: sharpness(image),
-        blown: blown(image),
-        hash: hash(image),
-        shape: shape(image),
-        ..tone(image)
-    }
+    Frame { sharpness: sharpness(image), blown: blown(image), hash: hash(image), shape: shape(image), ..tone(image) }
 }
 
 pub fn sharpness(image: &RgbImage) -> f32 {
@@ -37,8 +31,7 @@ pub fn sharpness(image: &RgbImage) -> f32 {
     for y in 1..height - 1 {
         for x in 1..width - 1 {
             let at = |x: usize, y: usize| (values[y * width + x] - mean) / deviation;
-            let laplacian = at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1)
-                - 4.0 * at(x, y);
+            let laplacian = at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1) - 4.0 * at(x, y);
             energy += (laplacian * laplacian) as f64;
         }
     }
@@ -53,21 +46,13 @@ pub fn blown(image: &RgbImage) -> f32 {
         return 0.0;
     }
 
-    let clipped = image
-        .pixels()
-        .filter(|pixel| pixel.0.iter().any(|value| *value == 255))
-        .count();
+    let clipped = image.pixels().filter(|pixel| pixel.0.contains(&255)).count();
 
     clipped as f32 / total as f32
 }
 
 pub fn hash(image: &RgbImage) -> u64 {
-    let grey = imageops::resize(
-        &imageops::grayscale(image),
-        HASH_WIDTH,
-        HASH_HEIGHT,
-        imageops::FilterType::Triangle,
-    );
+    let grey = imageops::resize(&imageops::grayscale(image), HASH_WIDTH, HASH_HEIGHT, imageops::FilterType::Triangle);
 
     let mut bits = 0u64;
     for y in 0..HASH_HEIGHT {
@@ -163,21 +148,19 @@ mod tests {
 
     fn checkerboard(size: u32, cell: u32, high: u8, low: u8) -> RgbImage {
         RgbImage::from_fn(size, size, |x, y| {
-            let on = ((x / cell) + (y / cell)) % 2 == 0;
+            let on = ((x / cell) + (y / cell)).is_multiple_of(2);
             image::Rgb([if on { high } else { low }; 3])
         })
     }
 
     fn ramp(size: u32) -> RgbImage {
-        RgbImage::from_fn(size, size, |x, _| {
-            image::Rgb([(x * 255 / size.max(1)) as u8; 3])
-        })
+        RgbImage::from_fn(size, size, |x, _| image::Rgb([(x * 255 / size.max(1)) as u8; 3]))
     }
 
     #[test]
     fn the_shape_hash_follows_the_scene_not_the_exposure() {
         let scene = RgbImage::from_fn(320, 240, |x, y| {
-            let v = ((x / 40 + y / 60) % 3 * 90 + (x % 7) as u32) as u8;
+            let v = ((x / 40 + y / 60) % 3 * 90 + (x % 7)) as u8;
             image::Rgb([v, v, v])
         });
         let brighter = RgbImage::from_fn(320, 240, |x, y| {
@@ -204,10 +187,7 @@ mod tests {
         let strong = sharpness(&checkerboard(256, 2, 255, 0));
         let faint = sharpness(&checkerboard(256, 2, 140, 115));
 
-        assert!(
-            (strong - faint).abs() / strong < 0.05,
-            "contrast leaked into the measure: {strong} against {faint}"
-        );
+        assert!((strong - faint).abs() / strong < 0.05, "contrast leaked into the measure: {strong} against {faint}");
     }
 
     #[test]
@@ -262,9 +242,6 @@ mod tests {
         assert_eq!(hash(&bright), hash(&dark), "a stop of exposure is the same scene");
 
         let other = ramp(128);
-        assert!(
-            crate::distance(hash(&bright), hash(&other)) > 8,
-            "these should not look alike"
-        );
+        assert!(crate::distance(hash(&bright), hash(&other)) > 8, "these should not look alike");
     }
 }

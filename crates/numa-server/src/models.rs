@@ -16,7 +16,12 @@ pub fn fetch(server: &crate::Server) {
 
     *server.activity.downloads() = files
         .iter()
-        .map(|entry @ (file, _, size, _)| Download { name: name_of(file), total: *size, parts: parts(entry), state: "waiting" })
+        .map(|entry @ (file, _, size, _)| Download {
+            name: name_of(file),
+            total: *size,
+            parts: parts(entry),
+            state: "waiting",
+        })
         .collect();
     for (at, entry) in files.iter().enumerate() {
         server.activity.hold();
@@ -93,7 +98,10 @@ fn fetch_one(entry @ (file, _, _, sha256): &ModelFile) -> Result<(), String> {
 }
 
 fn curl(part: &Path, url: &str) -> Result<(), String> {
-    run(Command::new("curl").args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--continue-at", "-", "--output"]).arg(part).arg(url))
+    run(Command::new("curl")
+        .args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--continue-at", "-", "--output"])
+        .arg(part)
+        .arg(url))
 }
 
 fn run(command: &mut Command) -> Result<(), String> {

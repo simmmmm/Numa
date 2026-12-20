@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::Signed;
+use crate::grants::Level;
 use crate::home::when;
 use crate::{Fail, Server};
 
@@ -49,7 +50,9 @@ fn cards_under(root: &FilePath) -> Vec<PathBuf> {
             continue;
         }
         if depth < 2 {
-            let children = std::fs::read_dir(&dir).map(|entries| entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect::<Vec<_>>());
+            let children = std::fs::read_dir(&dir).map(|entries| {
+                entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect::<Vec<_>>()
+            });
             pending.extend(children.unwrap_or_default().into_iter().map(|child| (child, depth + 1)));
         }
     }
@@ -60,9 +63,18 @@ fn cards_under(root: &FilePath) -> Vec<PathBuf> {
 pub fn watch(server: Arc<Server>, root: PathBuf) {
     let _ = std::thread::Builder::new().name("numa-cards".into()).spawn(move || loop {
         let present = cards_under(&root).into_iter().next();
-        let known = server.cards.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|card| card.root.clone());
+        let known = server
+            .cards
+            .card
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|card| card.root.clone());
         let stale = server.cards.stale.load(Ordering::Relaxed);
-        if !server.cards.importing.load(Ordering::Relaxed) && (present != known || (stale && present.is_some())) && server.scanned.load(Ordering::Relaxed) {
+        if !server.cards.importing.load(Ordering::Relaxed)
+            && (present != known || (stale && present.is_some()))
+            && server.scanned.load(Ordering::Relaxed)
+        {
             server.cards.stale.store(false, Ordering::Relaxed);
             let card = present.map(|root| read(&server, root));
             *server.cards.said.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -79,7 +91,8 @@ fn archive(server: &Server) -> Vec<Library> {
 fn read(server: &Server, root: PathBuf) -> Card {
     let found = import::scan(&root);
     let libraries = archive(server);
-    let held: Vec<PathBuf> = libraries.iter().flat_map(|library| server.home.files(library.id)).map(|photo| photo.path).collect();
+    let held: Vec<PathBuf> =
+        libraries.iter().flat_map(|library| server.home.files(library.id)).map(|photo| photo.path).collect();
     let already = import::already(&found, &import::by_name(held));
     let new: Vec<bool> = already.iter().map(Option::is_none).collect();
     let all: Vec<usize> = (0..found.len()).collect();
@@ -94,7 +107,13 @@ fn read(server: &Server, root: PathBuf) -> Card {
 
     let places = shoots.iter().map(|shoot| inside_archive(server, import::suggest(shoot, &spans, 0), shoot)).collect();
     let camera = found.last().and_then(|photo| numa_io::raw::summary(&photo.path)).and_then(|summary| summary.camera);
-    log::info!("card at {}: {} photographs, {} new, {} shoots", root.display(), found.len(), new.iter().filter(|new| **new).count(), shoots.len());
+    log::info!(
+        "card at {}: {} photographs, {} new, {} shoots",
+        root.display(),
+        found.len(),
+        new.iter().filter(|new| **new).count(),
+        shoots.len()
+    );
     Card { root, camera, found, new, shoots, places }
 }
 
@@ -127,8 +146,16 @@ pub async fn status(State(server): State<Arc<Server>>, Signed(me): Signed) -> Js
             json!({ "first": shoot.first, "last": shoot.last, "count": new, "photos": shoot.photos.len(), "library": library, "folder": folder })
         })
         .collect();
-    let importing = cards.importing.load(Ordering::Relaxed).then(|| json!({ "done": cards.done.load(Ordering::Relaxed), "total": cards.total.load(Ordering::Relaxed) }));
-    let said = cards.said.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone().map(|(said, problems)| json!({ "said": said, "problems": problems }));
+    let importing = cards
+        .importing
+        .load(Ordering::Relaxed)
+        .then(|| json!({ "done": cards.done.load(Ordering::Relaxed), "total": cards.total.load(Ordering::Relaxed) }));
+    let said = cards
+        .said
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .map(|(said, problems)| json!({ "said": said, "problems": problems }));
     let new = card.new.iter().filter(|new| **new).count();
     let new_ones = || card.shoots.iter().filter(|shoot| shoot.photos.iter().any(|&at| card.new[at]));
     Json(json!({
@@ -164,9 +191,15 @@ fn household(me: &crate::store::Account) -> Result<(), Fail> {
     }
 }
 
-pub async fn start(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Asked>) -> Result<StatusCode, Fail> {
+pub async fn start(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Asked>,
+) -> Result<StatusCode, Fail> {
     household(&me)?;
-    let libraries = archive(&server);
+
+    let libraries: Vec<Library> =
+        archive(&server).into_iter().filter(|library| me.sight.library(library.id) >= Level::Edit).collect();
     let (items, places, camera) = {
         let card = server.cards.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let card = card.as_ref().ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no card in the NAS.".into()))?;
@@ -176,7 +209,13 @@ pub async fn start(State(server): State<Arc<Server>>, Signed(me): Signed, Json(a
         let mut places = Vec::new();
         for ((destination, shoot), suggested) in asked.shoots.iter().zip(&card.shoots).zip(&card.places) {
             places.push(match destination.library {
-                Some(id) => Place::Library(libraries.iter().find(|library| library.id == id).cloned().ok_or_else(|| Fail::bad("There is no such library."))?),
+                Some(id) => Place::Library(
+                    libraries
+                        .iter()
+                        .find(|library| library.id == id)
+                        .cloned()
+                        .ok_or_else(|| Fail::bad("There is no such folder."))?,
+                ),
                 None => Place::New(new_folder(&server, suggested, shoot, destination.name.as_deref())?),
             });
         }
@@ -210,11 +249,18 @@ pub async fn start(State(server): State<Arc<Server>>, Signed(me): Signed, Json(a
 
             if let Some(camera) = &camera {
                 let landed = total.saturating_sub(said.1.len());
-                let _ = running.store.set_setting(&format!("card:{camera}"), &format!("{} {landed}", crate::store::now()));
+                let _ =
+                    running.store.set_setting(&format!("card:{camera}"), &format!("{} {landed}", crate::store::now()));
             }
             *running.cards.said.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(said);
 
-            let root = running.cards.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|card| card.root.clone());
+            let root = running
+                .cards
+                .card
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .map(|card| card.root.clone());
             let card = root.map(|root| read(&running, root));
             *running.cards.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = card;
             running.cards.importing.store(false, Ordering::SeqCst);
@@ -246,7 +292,11 @@ pub async fn photos(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
     Ok(Json(json!({ "card": card.root.file_name().map(|name| name.to_string_lossy()), "shoots": shoots })))
 }
 
-pub async fn thumb(State(server): State<Arc<Server>>, Signed(me): Signed, axum::extract::Path(at): axum::extract::Path<usize>) -> Result<axum::response::Response, Fail> {
+pub async fn thumb(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    axum::extract::Path(at): axum::extract::Path<usize>,
+) -> Result<axum::response::Response, Fail> {
     household(&me)?;
     let path = {
         let card = server.cards.card.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -268,19 +318,26 @@ pub async fn names(State(server): State<Arc<Server>>, Signed(me): Signed) -> Res
         shoots
             .iter()
             .map(|paths| {
-                let times: Vec<i64> = paths.iter().step_by((paths.len() / 120).max(1)).filter_map(|path| numa_io::exif::taken(path)).collect();
+                let times: Vec<i64> = paths
+                    .iter()
+                    .step_by((paths.len() / 120).max(1))
+                    .filter_map(|path| numa_io::exif::taken(path))
+                    .collect();
                 crate::places::names_for(&server, &me, &crate::places::read(paths), paths, &times)
             })
             .collect()
     })
-        .await
-        .map_err(|err| Fail(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+    .await
+    .map_err(|err| Fail(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
     Ok(Json(answer))
 }
 
 pub fn progress(server: &Server) -> Option<(usize, usize)> {
     let cards = &server.cards;
-    cards.importing.load(Ordering::Relaxed).then(|| (cards.done.load(Ordering::Relaxed), cards.total.load(Ordering::Relaxed)))
+    cards
+        .importing
+        .load(Ordering::Relaxed)
+        .then(|| (cards.done.load(Ordering::Relaxed), cards.total.load(Ordering::Relaxed)))
 }
 
 fn new_folder(server: &Server, suggested: &Place, shoot: &Shoot, name: Option<&str>) -> Result<PathBuf, Fail> {
@@ -307,7 +364,12 @@ fn plan(card: &Card, places: &[Place], ticked: &[Vec<usize>]) -> Vec<Item> {
         };
         for &at in shoot {
             let photo = &card.found[at];
-            items.push(Item { card: photo.path.clone(), size: photo.size, to: Target::Free(folder.clone(), import::named("", photo, 0, 0)), second: None });
+            items.push(Item {
+                card: photo.path.clone(),
+                size: photo.size,
+                to: Target::Free(folder.clone(), import::named("", photo, 0, 0)),
+                second: None,
+            });
         }
     }
     items
@@ -342,7 +404,8 @@ fn import_now(server: &Arc<Server>, items: Vec<Item>, places: &[Place]) -> (Stri
             }
             roots
         });
-    let ratings: Vec<(PathBuf, u8)> = report.landed.iter().filter_map(|landed| Some((landed.to.clone(), landed.rating?))).collect();
+    let ratings: Vec<(PathBuf, u8)> =
+        report.landed.iter().filter_map(|landed| Some((landed.to.clone(), landed.rating?))).collect();
     let home = server.clone();
     let catalogued = server.home.blocking(move |catalog| {
         let done = catalogue(&home.store, catalog, &roots, &ratings);
@@ -356,10 +419,18 @@ fn import_now(server: &Arc<Server>, items: Vec<Item>, places: &[Place]) -> (Stri
         format!("Numa Home import receipt · {stamp}"),
         format!("{} photographs · each copy read back and the same as the card", report.landed.len()),
     ];
-    let files: Vec<numa_io::receipt::Entry> =
-        report.landed.iter().map(|landed| (landed.hash, landed.to.parent().unwrap_or(&landed.to).to_path_buf(), landed.to.clone(), None)).collect();
+    let files: Vec<numa_io::receipt::Entry> = report
+        .landed
+        .iter()
+        .map(|landed| (landed.hash, landed.to.parent().unwrap_or(&landed.to).to_path_buf(), landed.to.clone(), None))
+        .collect();
     numa_io::receipt::write_all(&files, None, &stamp, &header);
-    log::info!("import: {} of {total} photographs in {:.1} s, {} problems", report.landed.len(), started.elapsed().as_secs_f32(), report.problems.len());
+    log::info!(
+        "import: {} of {total} photographs in {:.1} s, {} problems",
+        report.landed.len(),
+        started.elapsed().as_secs_f32(),
+        report.problems.len()
+    );
 
     let problems: Vec<String> = report
         .problems
@@ -378,12 +449,20 @@ fn import_now(server: &Arc<Server>, items: Vec<Item>, places: &[Place]) -> (Stri
     let stars = if rated > 0 { format!(" {rated} kept the camera's stars.") } else { String::new() };
     let said = match problems.is_empty() {
         true => format!("Every photograph is on the NAS and checked; the card can be ejected.{stars}"),
-        false => format!("{} of {total} photographs are on the NAS and checked. Keep the card: the others are not.", report.landed.len()),
+        false => format!(
+            "{} of {total} photographs are on the NAS and checked. Keep the card: the others are not.",
+            report.landed.len()
+        ),
     };
     (format!("{said}{}", read_from_sidecars(&sidecars)), problems)
 }
 
-fn catalogue(store: &crate::store::Store, catalog: &Catalog, roots: &[PathBuf], ratings: &[(PathBuf, u8)]) -> (usize, SidecarReport) {
+fn catalogue(
+    store: &crate::store::Store,
+    catalog: &Catalog,
+    roots: &[PathBuf],
+    ratings: &[(PathBuf, u8)],
+) -> (usize, SidecarReport) {
     let (mut rated, mut sidecars) = (0, SidecarReport::default());
     for root in roots.iter().filter(|root| root.is_dir()) {
         let Ok(library) = catalog.add_library(root) else { continue };
@@ -396,7 +475,8 @@ fn catalogue(store: &crate::store::Store, catalog: &Catalog, roots: &[PathBuf], 
         }
 
         for photo in catalog.photos(library.id, &Default::default()).unwrap_or_default() {
-            if let Some((_, stars)) = ratings.iter().find(|(path, _)| *path == photo.path).filter(|_| photo.rating == 0) {
+            if let Some((_, stars)) = ratings.iter().find(|(path, _)| *path == photo.path).filter(|_| photo.rating == 0)
+            {
                 rated += usize::from(catalog.set_rating(photo.id, *stars).is_ok());
             }
         }
@@ -447,13 +527,24 @@ mod tests {
 
         let store = crate::store::Store::open(FilePath::new(":memory:")).unwrap();
         let catalog = Catalog::open(&dir.join("home.db")).unwrap();
-        let (_, read) = catalogue(&store, &catalog, &[root.clone()], &[]);
+        let (_, read) = catalogue(&store, &catalog, std::slice::from_ref(&root), &[]);
         assert_eq!((read.edits, read.aside, read.stars, read.labels, read.info), (0, 0, 1, 2, 2));
         assert!(read.ignored.is_empty(), "nothing of an edit not taken is said: {:?}", read.ignored);
-        assert_eq!(read_from_sidecars(&read), " Stars read for 1 photo · Labels read for 2 photos · Keywords and info read for 2 photos.");
+        assert_eq!(
+            read_from_sidecars(&read),
+            " Stars read for 1 photo · Labels read for 2 photos · Keywords and info read for 2 photos."
+        );
 
         let library = catalog.libraries().unwrap().into_iter().find(|library| library.path == root).unwrap();
-        let id = |name: &str| catalog.photos(library.id, &Default::default()).unwrap().into_iter().find(|photo| photo.path.ends_with(name)).unwrap().id;
+        let id = |name: &str| {
+            catalog
+                .photos(library.id, &Default::default())
+                .unwrap()
+                .into_iter()
+                .find(|photo| photo.path.ends_with(name))
+                .unwrap()
+                .id
+        };
         let (d, a) = (id("D.RAF"), id("A.RAF"));
         assert_eq!(catalog.label(d).unwrap(), Label::Yellow);
         let info = catalog.info(d).unwrap();

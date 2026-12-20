@@ -26,7 +26,10 @@ pub fn read(paths: &[PathBuf]) -> Vec<(f64, f64)> {
 }
 
 fn positions(server: &Server, photos: &[&Photo]) -> Vec<(f64, f64)> {
-    some(photos).filter_map(|photo| crate::map::spot_of(server, photo)).map(|spot| (f64::from(spot.at.0), f64::from(spot.at.1))).collect()
+    some(photos)
+        .filter_map(|photo| crate::map::spot_of(server, photo))
+        .map(|spot| (f64::from(spot.at.0), f64::from(spot.at.1)))
+        .collect()
 }
 
 pub fn names_for(server: &Server, me: &Account, own: &[(f64, f64)], paths: &[PathBuf], times: &[i64]) -> Value {
@@ -43,7 +46,8 @@ pub fn names_for(server: &Server, me: &Account, own: &[(f64, f64)], paths: &[Pat
     let files: std::collections::HashSet<&PathBuf> = paths.iter().collect();
     let seen: Vec<i64> = server.home.libraries(me).iter().map(|library| library.id).collect();
     let others = server.home.photos(&seen);
-    let beside: Vec<&Photo> = others.iter().filter(|photo| !files.contains(&photo.path) && near(crate::home::when(photo))).collect();
+    let beside: Vec<&Photo> =
+        others.iter().filter(|photo| !files.contains(&photo.path) && near(crate::home::when(photo))).collect();
     let names = from_positions(&positions(server, &beside));
     json!({ "from": if names.is_empty() { None } else { Some("borrowed") }, "names": names })
 }
@@ -52,13 +56,24 @@ const HOUR: i64 = 3600;
 
 pub fn known(server: &Arc<Server>, photos: &[Photo]) -> (HashMap<i64, (&'static str, &'static str)>, bool) {
     let (spots, looking) = crate::map::spots(server, photos);
-    let places = spots.into_iter().filter_map(|(id, spot)| spot?.place.map(|(town, _, country)| (id, (town, country)))).collect();
+    let places = spots
+        .into_iter()
+        .filter_map(|(id, spot)| spot?.place.map(|(town, _, country)| (id, (town, country))))
+        .collect();
     (places, looking)
 }
 
-pub async fn library(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Value>, Fail> {
-    let library = server.home.libraries(&me).into_iter().find(|library| library.id == id)
-        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such library.".into()))?;
+pub async fn library(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, Fail> {
+    let library = server
+        .home
+        .libraries(&me)
+        .into_iter()
+        .find(|library| library.id == id)
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()))?;
     let answer = tokio::task::spawn_blocking(move || {
         let photos = server.home.files(library.id);
         let times: Vec<i64> = photos.iter().map(crate::home::when).collect();
@@ -76,7 +91,12 @@ pub async fn library(State(server): State<Arc<Server>>, Signed(me): Signed, Path
 #[ignore]
 fn on_real_trips() {
     for folder in std::env::var("NUMA_TRIPS").unwrap().split(';') {
-        let mut paths: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_file()).collect();
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .collect();
         paths.sort();
         println!("{folder}: {:?}", from_positions(&read(&paths)));
     }

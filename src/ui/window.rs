@@ -1,13 +1,14 @@
 use adw::prelude::*;
 use gtk::{gio, glib};
-use numa::core::curve::Curve;
-use numa::cull;
-use numa::core::color::{self, WhiteBalance};
-use numa::core::document::{Balance, Basic, Calibration, Detail, Document, EditParts, Effects, Optics, Perspective, Presence, Tone};
-use numa::core::image::LinearImage;
 #[cfg(test)]
 use numa::core::beautify::Beautify;
+use numa::core::color::{self, WhiteBalance};
+use numa::core::curve::Curve;
+use numa::core::document::{
+    Balance, Basic, Calibration, Detail, Document, EditParts, Effects, Optics, Perspective, Presence, Tone,
+};
 use numa::core::grading::{Grading, Range};
+use numa::core::image::LinearImage;
 use numa::core::mask::{Alpha, Mask, Pixels, RegionPoint, Shape, Stroke};
 use numa::core::mixer::{Mixer, BANDS};
 use numa::core::point::PointColour;
@@ -15,7 +16,8 @@ use numa::core::point::PointColour;
 use numa::core::point::PointColours;
 use numa::core::retouch::{Retouch, Spot};
 use numa::core::space::ColourSpace;
-use numa::io::catalog::{Catalog, FileType, Filter, Flag, Info, Label, Library, Photo, Sort};
+use numa::cull;
+use numa::io::catalog::{Catalog, FileType, Filter, Flag, Info, Label, Library, Photo, SetTime, Sort};
 use numa::io::dcp;
 use numa::io::export;
 use numa::io::raw;
@@ -33,209 +35,223 @@ use std::sync::Arc;
 use crate::ui::justified::{self, Justified};
 use crate::ui::thumbnail;
 
-mod ai_denoise;
-mod lut;
-mod camera_look;
-mod downloads;
-mod masks;
-mod colour;
-mod own_profile;
-mod effects;
-mod filter;
-mod filter_menu;
-mod grade;
-mod retouch;
-mod crop;
-mod light;
-mod detail;
-mod slider;
-mod kit;
-mod icons;
-mod measure;
-mod feel;
-mod audit;
-mod presets;
-mod pipeline;
-mod reference;
-mod zoom;
-mod cards;
-mod exporting;
-mod home;
-mod home_sync;
-mod home_pair;
-mod home_leftovers;
-mod same_photos;
-mod home_fetch;
-mod startup;
-mod wizard;
-mod wizard_list;
-mod whats_new;
-mod self_test;
-mod places;
-mod cullbar;
-mod busy;
-mod signals;
-mod header;
-mod libraries_dialog;
-mod people;
-mod desktop;
-mod preferences;
-mod add_library;
-mod folder_rules;
-mod folder_offers;
-mod from_apps;
 mod activity;
-mod updates;
-mod libraries;
-mod library_page;
-mod mask_overlay;
-mod mask_list;
-mod mask_parts;
-mod pipettes;
-mod mask_edits;
-mod retouch_overlay;
-mod panel_values;
-mod copy_paste;
-mod filmstrip;
-mod culling;
-mod picker;
-mod albums;
-mod album_page;
-mod album_words;
+mod add_library;
+mod add_photos;
+mod adjust_time;
+mod ai_denoise;
+mod album_add_days;
+mod album_card;
 mod album_chapter;
-mod album_trip;
+mod album_cover;
+mod album_dates;
+mod album_days;
+mod album_page;
+mod album_people;
 mod album_round;
 mod album_share;
-mod album_days;
-mod album_dates;
-mod trip_make;
-mod add_photos;
-mod text_field;
-mod export_album;
-mod client_picks;
-mod menu_marks;
-mod sidecars;
-mod grid;
-mod scrubber;
-mod merge;
-mod loupe;
-mod loupe_zoom;
-mod loupe_group;
+mod album_trip;
+mod album_words;
+mod albums;
+mod audit;
+mod auto_plan;
+mod badges;
 mod band;
+mod busy;
+mod camera_look;
+mod caption;
+mod card_render;
+mod cards;
 mod choosing;
+mod client_picks;
+mod clocks;
+mod colour;
+mod compare;
+mod copy_paste;
+mod crop;
+mod cullbar;
+mod culling;
+mod day_order;
+mod desktop;
+mod detail;
+mod downloads;
+mod editor_page;
+mod effects;
+mod experiments;
+mod export_album;
+mod export_ui;
+mod exporting;
+mod feel;
+mod filmstrip;
+mod filter;
+mod filter_menu;
+mod folder_card;
+mod folder_offers;
+mod folder_rules;
+mod folders;
+mod from_apps;
+mod geometry;
+mod grade;
+mod grid;
 mod head_strip;
-mod importing;
+mod header;
+mod history;
+mod home;
+mod home_fetch;
+mod home_leftovers;
+mod home_pair;
+mod home_sync;
+mod icons;
 mod import_done;
+mod import_jpegs;
 mod import_look;
 mod import_verdict;
-mod import_jpegs;
-mod tracks;
-mod tethering;
-mod folders;
-mod sidebar;
-mod today;
-mod tidy;
-mod unusable;
-mod spots;
-mod map_view;
-mod places_page;
-mod library_bar;
-mod compare;
-mod badges;
-mod rating;
-mod history;
-mod panel_sliders;
-mod editor_page;
-mod export_ui;
-mod panel;
-mod render_loop;
-mod render_job;
-mod card_render;
-mod zooming;
-mod geometry;
-mod auto_plan;
-mod overlays;
+mod importing;
 mod info;
-mod caption;
 mod info_fields;
+mod kit;
+mod libraries;
+mod libraries_dialog;
+mod library_bar;
+mod library_page;
+mod light;
+mod live_shot;
+mod live_view;
+mod loupe;
+mod loupe_group;
+mod loupe_zoom;
+mod lut;
+mod map_view;
+mod mask_edits;
+mod mask_list;
+mod mask_overlay;
+mod mask_parts;
+mod masks;
+mod measure;
+mod menu_marks;
+mod merge;
+mod move_library;
 mod open;
+mod overlays;
+mod own_profile;
+mod panel;
+mod panel_sliders;
+mod panel_values;
+mod people;
+mod picker;
+mod pipeline;
+mod pipettes;
+mod places;
+mod places_page;
+mod preferences;
 mod prefetch;
-mod clocks;
+mod presets;
+mod rating;
+mod reference;
+mod render_job;
+mod render_loop;
+mod retouch;
+mod retouch_overlay;
+mod same_photos;
+mod scrubber;
+mod self_test;
+mod sidebar;
+mod sidecars;
+mod signals;
+mod slider;
+mod spots;
+mod startup;
+mod tethering;
+mod text_field;
+mod tidy;
+mod today;
+mod today_trip;
+mod tracks;
+mod trip_make;
+mod unusable;
+mod updates;
+mod whats_new;
+mod wizard;
+mod wizard_list;
+mod zoom;
+mod zooming;
 use clocks::*;
-mod words;
-mod tokens;
 mod proof;
-use masks::*;
-use card_render::*;
-use colour::*;
-use effects::*;
-use filter::*;
-use grade::*;
-use retouch::*;
-use crop::*;
-use light::*;
-use detail::*;
-use slider::*;
-use kit::*;
-use icons::*;
-use measure::*;
-use audit::*;
-use presets::*;
-use pipeline::*;
-use reference::*;
-use zoom::*;
-use cards::*;
-use busy::*;
-use header::*;
-use self_test::*;
-use libraries_dialog::*;
-use people::*;
-use desktop::*;
-use preferences::*;
+mod tokens;
+mod words;
 use add_library::*;
-use updates::*;
-use libraries::*;
-use library_page::*;
-use mask_overlay::*;
-use mask_list::*;
-use mask_parts::*;
-use pipettes::*;
-use mask_edits::*;
-use retouch_overlay::*;
-use panel_values::*;
-use copy_paste::*;
-use filmstrip::*;
-use culling::*;
-use picker::*;
 use albums::*;
-use client_picks::*;
-use sidecars::*;
-use grid::*;
-use merge::*;
-use loupe::*;
-use importing::*;
-use tethering::*;
-use folders::*;
-use compare::*;
-use badges::*;
-use rating::*;
-use history::*;
-use panel_sliders::*;
-use editor_page::*;
-use export_ui::*;
-use panel::*;
-use render_loop::*;
-use render_job::*;
-use zooming::*;
-use geometry::*;
+use audit::*;
 use auto_plan::*;
-use overlays::*;
-use info::*;
+use badges::*;
+use busy::*;
 use caption::*;
-use open::*;
-use mask_toolbar::*;
+use card_render::*;
+use cards::*;
+use client_picks::*;
+use colour::*;
+use compare::*;
+use copy_paste::*;
+use crop::*;
+use culling::*;
+use desktop::*;
+use detail::*;
+use editor_page::*;
+use effects::*;
+use export_ui::*;
+use filmstrip::*;
+use filter::*;
+use folders::*;
+use geometry::*;
+use grade::*;
+use grid::*;
 pub use header::show_app_about;
+use header::*;
+use history::*;
+use icons::*;
+use importing::*;
+use info::*;
+use kit::*;
+use libraries::*;
+use libraries_dialog::*;
+use library_page::*;
+use light::*;
+use live_shot::*;
+use live_view::*;
+use loupe::*;
+use mask_edits::*;
+use mask_list::*;
+use mask_overlay::*;
+use mask_parts::*;
+use mask_toolbar::*;
+use masks::*;
+use measure::*;
+use merge::*;
+use open::*;
+use overlays::*;
+use panel::*;
+use panel_sliders::*;
+use panel_values::*;
+use people::*;
+use picker::*;
+use pipeline::*;
+use pipettes::*;
+use preferences::*;
+use presets::*;
+use rating::*;
+use reference::*;
+use render_job::*;
+use render_loop::*;
+use retouch::*;
+use retouch_overlay::*;
+use self_test::*;
 pub use self_test::{request_self_test, self_test_failed};
+use sidecars::*;
+use slider::*;
+use tethering::*;
+use updates::*;
+use zoom::*;
+use zooming::*;
 
 const GRID_THUMB_EDGE: u32 = numa::io::thumbs::LIBRARY_EDGE;
 
@@ -310,24 +326,21 @@ fn load_css() {
     };
     load(&provider, &style);
     style.connect_dark_notify(glib::clone!(
-        #[strong] provider,
+        #[strong]
+        provider,
         move |style| load(&provider, style)
     ));
     style.connect_high_contrast_notify(glib::clone!(
-        #[strong] provider,
+        #[strong]
+        provider,
         move |style| load(&provider, style)
     ));
 
     if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 
         #[cfg(debug_assertions)]
-        gtk::IconTheme::for_display(&display)
-            .add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons"));
+        gtk::IconTheme::for_display(&display).add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons"));
     }
 }
 
@@ -417,9 +430,7 @@ pub fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
     canvas.set_can_shrink(true);
     canvas.set_content_fit(gtk::ContentFit::Contain);
 
-    let empty = gtk::Label::new(Some("Add a folder to start. Your photos stay where they are."));
-    empty.add_css_class("empty-state");
-    empty.set_wrap(true);
+    let empty = kit::empty_page(numa::io::pages::Page::NoMatches, |_| {});
 
     let state = App {
         catalog: Rc::new(catalog),
@@ -495,14 +506,14 @@ fn recall_window_state(state: &App, window: &adw::ApplicationWindow) {
     }
 }
 
-pub(super) const PAGE_FADE: u32 = 150;
-
 fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
+    tethering::recall(state);
+    export_ui::recall_hdr(state);
+    experiments::recall(state);
 
     watch_the_button(state, window);
 
-    state.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-    state.stack.set_transition_duration(PAGE_FADE);
+    state.stack.set_transition_type(gtk::StackTransitionType::None);
     state.stack.add_named(&build_library_page(state, window), Some("library"));
 
     state.stack.add_named(&today::page(state), Some("today"));
@@ -524,7 +535,8 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
     state.stack.set_visible_child_name("library");
 
     state.stack.connect_visible_child_name_notify(glib::clone!(
-        #[strong(rename_to = wall)] state.grid.wall,
+        #[strong(rename_to = wall)]
+        state.grid.wall,
         move |stack| {
             if stack.visible_child_name().as_deref() == Some("library") {
                 let wall = wall.clone();
@@ -536,7 +548,8 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
     ));
 
     glib::idle_add_local_once(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || startup::ensure_editor_page(&state)
     ));
 
@@ -546,7 +559,8 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
     view.set_content(Some(&state.stack));
 
     state.stack.connect_visible_child_name_notify(glib::clone!(
-        #[weak] view,
+        #[weak]
+        view,
         move |stack| {
             let page = stack.visible_child_name();
 
@@ -558,8 +572,8 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
         }
     ));
 
-    state.toasts.set_child(Some(&sidebar::build(state, window, &view)));
-    window.set_content(Some(&state.toasts));
+    state.toasts.set_child(Some(&view));
+    window.set_content(Some(&sidebar::build(state, window, &state.toasts)));
 
     install_rating_shortcuts(state, window);
 
@@ -584,18 +598,22 @@ fn build_window_content(state: &App, window: &adw::ApplicationWindow) {
 fn install_window_lifecycle(state: &App, window: &adw::ApplicationWindow) {
 
     window.connect_is_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |window| {
             if window.is_active() {
                 rescan_in_background(&state, false);
 
                 folder_offers::look(&state);
+
+                today_trip::to_front(&state);
             }
         }
     ));
 
     window.connect_close_request(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |window| {
             save_open_edits(&state);
 
@@ -606,10 +624,7 @@ fn install_window_lifecycle(state: &App, window: &adw::ApplicationWindow) {
             }
 
             let (width, height) = window.default_size();
-            state.catalog.remember(
-                WINDOW_STATE,
-                &WindowState { width, height, maximised: window.is_maximized() },
-            );
+            state.catalog.remember(WINDOW_STATE, &WindowState { width, height, maximised: window.is_maximized() });
             glib::Propagation::Proceed
         }
     ));
@@ -722,7 +737,7 @@ mod crop_aspect;
 #[cfg(test)]
 mod brush_scale;
 
+mod how_made;
+mod hud;
 mod mask_toolbar;
 mod watermark;
-mod hud;
-mod how_made;

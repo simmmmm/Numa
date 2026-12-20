@@ -59,16 +59,16 @@ impl State {
             point_swatches: gtk::Box::new(gtk::Orientation::Horizontal, 6),
             point_selected: Rc::new(Cell::new(0)),
             point_sliders: [(-100.0, 100.0), (-100.0, 100.0), (-100.0, 100.0), (0.0, 100.0)]
-            .into_iter()
-            .map(|(low, high)| gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, 1.0))
-            .collect(),
+                .into_iter()
+                .map(|(low, high)| gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, 1.0))
+                .collect(),
             point_controls: gtk::Box::new(gtk::Orientation::Vertical, 0),
             point_show: gtk::Switch::new(),
             point_none: gtk::Label::new(None),
             profile_note: gtk::Label::new(None),
             mixer_sliders: (0..3)
-            .map(|_| gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0))
-            .collect(),
+                .map(|_| gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0))
+                .collect(),
             mixer_band: Rc::new(Cell::new(0)),
             mixer_header: section_header("Mixer"),
             monochrome: gtk::Switch::new(),
@@ -111,7 +111,8 @@ pub(super) fn build_mixer(state: &App) -> gtk::Box {
             Some(first) => swatch.set_group(Some(first)),
         }
         swatch.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |swatch| {
                 if !swatch.is_active() || state.applying.get() {
                     return;
@@ -138,7 +139,8 @@ pub(super) fn build_mixer(state: &App) -> gtk::Box {
             _ => "track-luminance",
         });
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if !state.applying.get() {
                     read_mixer(&state);
@@ -158,7 +160,8 @@ fn build_monochrome(state: &App) -> gtk::Box {
     switch.update_property(&[gtk::accessible::Property::Label("Black & white")]);
     row.set_tooltip_text(Some("The mixer sets how light each colour's grey is"));
     switch.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |switch| {
             if state.applying.get() {
                 return;
@@ -196,12 +199,14 @@ pub(super) fn build_point_colours(state: &App) -> gtk::Box {
     none.set_label("Pick a colour to change only that colour.");
     none.set_xalign(0.0);
     none.set_wrap(true);
+    none.add_css_class("body");
     none.add_css_class("note");
     column.append(&none);
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     pipette.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if state.applying.get() {
                 return;
@@ -234,7 +239,8 @@ pub(super) fn build_point_colours(state: &App) -> gtk::Box {
             scale.add_css_class("point-hue");
         }
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if !state.applying.get() {
                     read_point_colours(&state);
@@ -247,7 +253,8 @@ pub(super) fn build_point_colours(state: &App) -> gtk::Box {
     let show = state.colour.point_show.clone();
     show.update_property(&[gtk::accessible::Property::Label("Show Affected Area")]);
     show.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| request_render(&state)
     ));
     let shown = named_row("Show Affected Area", &show);
@@ -260,7 +267,8 @@ pub(super) fn build_point_colours(state: &App) -> gtk::Box {
     remove.set_tooltip_text(Some("Delete This Colour"));
     remove.update_property(&[gtk::accessible::Property::Label("Delete This Colour")]);
     remove.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             {
                 let mut open = state.open.borrow_mut();
@@ -381,14 +389,24 @@ thread_local! {
 fn balance_source(state: &App, temperature: &gtk::Scale, tint: &gtk::Scale) -> gtk::MenuButton {
     let action = gio::SimpleAction::new_stateful("source", Some(glib::VariantTy::STRING), &"custom".to_variant());
     action.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] temperature,
-        #[weak] tint,
+        #[strong]
+        state,
+        #[weak]
+        temperature,
+        #[weak]
+        tint,
         move |_, chosen| {
             let Some(chosen) = chosen.and_then(|chosen| chosen.str()) else { return };
             let to = match chosen {
-                "as-shot" => state.open.borrow().as_ref().map(|photo| (photo.as_shot.temperature as f64, -photo.as_shot.tint as f64)),
-                name => LIGHT_SOURCES.iter().find(|(preset, _, _)| *preset == name).map(|(_, kelvin, shift)| (*kelvin as f64, *shift as f64)),
+                "as-shot" => state
+                    .open
+                    .borrow()
+                    .as_ref()
+                    .map(|photo| (photo.as_shot.temperature as f64, -photo.as_shot.tint as f64)),
+                name => LIGHT_SOURCES
+                    .iter()
+                    .find(|(preset, _, _)| *preset == name)
+                    .map(|(_, kelvin, shift)| (*kelvin as f64, *shift as f64)),
             };
             if let Some((kelvin, shift)) = to {
                 temperature.set_value(kelvin);
@@ -409,7 +427,8 @@ fn balance_source(state: &App, temperature: &gtk::Scale, tint: &gtk::Scale) -> g
     menu.set_tooltip_text(Some("Light source"));
     for scale in [&temperature, &tint] {
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| refresh_balance(&state)
         ));
     }
@@ -457,7 +476,8 @@ fn white_pipette(state: &App) -> gtk::ToggleButton {
     white.add_css_class("band-pipette");
     white.set_tooltip_text(Some("Pick a neutral: click something in the photograph that should be grey or white"));
     white.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if state.applying.get() {
                 return;
@@ -476,13 +496,13 @@ pub(super) fn build_profile_picker(state: &App) -> gtk::Box {
     state.colour.profile_picker.set_hexpand(true);
     narrow_dropdown(&state.colour.profile_picker);
     state.colour.profile_picker.connect_selected_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |picker| {
             if state.applying.get() {
                 return;
             }
-            let Some(chosen) = profile_choices(&state).get(picker.selected() as usize).cloned()
-            else {
+            let Some(chosen) = profile_choices(&state).get(picker.selected() as usize).cloned() else {
                 return;
             };
 
@@ -515,6 +535,7 @@ pub(super) fn build_profile_picker(state: &App) -> gtk::Box {
     let note = state.colour.profile_note.clone();
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     profile.append(&note);
     profile
@@ -524,12 +545,15 @@ pub(super) fn build_tone_mapping(state: &App) -> gtk::Box {
     let chips = chip_row();
     let (camera, agx) = (&state.colour.tone_camera, &state.colour.tone_agx);
     camera.set_tooltip_text(Some("The curve the cameras themselves draw, read off their own JPEGs"));
-    agx.set_tooltip_text(Some("AgX: bright colours roll off to white as on film, so lamps, neon and sunsets keep their hue"));
+    agx.set_tooltip_text(Some(
+        "AgX: bright colours roll off to white as on film, so lamps, neon and sunsets keep their hue",
+    ));
     agx.set_group(Some(camera));
     camera.set_active(true);
 
     agx.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |agx| {
             if state.applying.get() {
                 return;
@@ -634,6 +658,7 @@ fn write_profile_note(state: &App, chosen: Option<String>, automatic: Option<Str
 
     let more = dcp::profiles_dir().map(|dir| format!("\nMore: .dcp files in {}", dir.display())).unwrap_or_default();
     state.colour.profile_picker.set_tooltip_text(Some(&format!("{from}{more}")));
-    let short = from.replace("Numa's own profile, fitted from public-domain raws.", "Numa's profile, from public-domain raws.");
+    let short =
+        from.replace("Numa's own profile, fitted from public-domain raws.", "Numa's profile, from public-domain raws.");
     state.colour.profile_note.set_label(&short);
 }

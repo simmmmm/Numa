@@ -41,7 +41,9 @@ pub fn root() -> PathBuf {
 fn there(root: &Path) -> (bool, bool) {
     let exists = root.is_dir();
 
-    let writable = exists && CString::new(root.as_os_str().as_bytes()).is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0);
+    let writable = exists
+        && CString::new(root.as_os_str().as_bytes())
+            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0);
     (exists, writable)
 }
 
@@ -82,12 +84,18 @@ pub fn run(server: &Arc<Server>, databases: bool, stop: &mut dyn FnMut() -> bool
         match back_up(server, &crate::night::local().1) {
             Ok(catalogs) => {
                 let into = server.data.join("backups");
-                said.done.push(format!("The database and {} copied to {}; the newest {KEPT} are kept", plural(catalogs, "catalog", "catalogs"), into.display()));
+                said.done.push(format!(
+                    "The database and {} copied to {}; the newest {KEPT} are kept",
+                    plural(catalogs, "catalog", "catalogs"),
+                    into.display()
+                ));
                 let _ = server.store.set_setting(DATABASES_AT, &now().to_string());
                 let _ = server.store.set_setting(DATABASES_PROBLEM, "");
             }
             Err(problem) => {
-                said.needs.push(format!("The copy of the database failed, so the last good copy stays the newest: {problem}"));
+                said.needs.push(format!(
+                    "The copy of the database failed, so the last good copy stays the newest: {problem}"
+                ));
                 let _ = server.store.set_setting(DATABASES_PROBLEM, &problem);
             }
         }
@@ -104,17 +112,32 @@ pub fn run(server: &Arc<Server>, databases: bool, stop: &mut dyn FnMut() -> bool
     }
     if exists && writable {
         activity.stage(Kind::Copy, "Copying new and changed photographs to the second disk");
-        let mut sources = vec![(server.home.photos.clone(), root.join("photos")), (server.home.sent.clone(), root.join("sent"))];
+        let mut sources =
+            vec![(server.home.photos.clone(), root.join("photos")), (server.home.sent.clone(), root.join("sent"))];
         sources.extend(newest(&server.data.join("backups")).map(|newest| (newest, root.join("databases"))));
         let room = crate::safe::space(&root).map(|(_, free)| free);
-        let mirrored = mirror(&sources, &root, room, stop, &mut |total| activity.total(Kind::Copy, total), &mut || activity.add(Kind::Copy, 1));
+        let mirrored = mirror(&sources, &root, room, stop, &mut |total| activity.total(Kind::Copy, total), &mut || {
+            activity.add(Kind::Copy, 1)
+        });
         let complete = !mirrored.stopped && mirrored.problems.is_empty();
         let problem = match mirrored.problems.len() {
             0 => None,
             1 => Some(mirrored.problems[0].clone()),
-            n => Some(format!("{} could not be copied; the first: {}", plural(n, "file", "files"), mirrored.problems[0])),
+            n => {
+                Some(format!("{} could not be copied; the first: {}", plural(n, "file", "files"), mirrored.problems[0]))
+            }
         };
-        save(server, &Last { finished: now(), files: mirrored.files, bytes: mirrored.bytes, copied: mirrored.copied, complete, problem: problem.clone() });
+        save(
+            server,
+            &Last {
+                finished: now(),
+                files: mirrored.files,
+                bytes: mirrored.bytes,
+                copied: mirrored.copied,
+                complete,
+                problem: problem.clone(),
+            },
+        );
         if complete {
             let _ = server.store.set_setting(OK, &now().to_string());
         }
@@ -218,14 +241,19 @@ fn copy_databases(server: &Arc<Server>, into: &Path) -> Result<usize, String> {
     server.store.back_up(&kept).map_err(|err| failed(&kept, &err))?;
     check(&kept)?;
     let own = numa_core::paths::data_dir().join("catalog.db");
-    let mut catalogs = vec![(own.clone(), into.join(own.strip_prefix(&server.data).unwrap_or(Path::new("numa/catalog.db"))))];
+    let mut catalogs =
+        vec![(own.clone(), into.join(own.strip_prefix(&server.data).unwrap_or(Path::new("numa/catalog.db"))))];
     for library in server.home.all_libraries() {
-        let place = match (library.path.strip_prefix(&server.home.photos), library.path.strip_prefix(&server.home.sent)) {
+        let place = match (library.path.strip_prefix(&server.home.photos), library.path.strip_prefix(&server.home.sent))
+        {
             (Ok(inside), _) => Path::new("photos").join(inside),
             (_, Ok(inside)) => Path::new("sent").join(inside),
             _ => continue,
         };
-        catalogs.push((library.path.join(numa_io::catalog::LIBRARY_DIR).join("catalog.db"), into.join(place).join("catalog.db")));
+        catalogs.push((
+            library.path.join(numa_io::catalog::LIBRARY_DIR).join("catalog.db"),
+            into.join(place).join("catalog.db"),
+        ));
     }
 
     server
@@ -234,7 +262,8 @@ fn copy_databases(server: &Arc<Server>, into: &Path) -> Result<usize, String> {
             let mut copied = 0;
             for (from, to) in catalogs.iter().filter(|(from, _)| from.is_file()) {
                 std::fs::create_dir_all(to.parent().unwrap_or(Path::new("."))).map_err(|err| failed(to, &err))?;
-                let source = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|err| failed(from, &err))?;
+                let source = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(|err| failed(from, &err))?;
                 sqlite(&source, to).map_err(|err| failed(from, &err))?;
                 check(to)?;
                 copied += 1;
@@ -246,7 +275,11 @@ fn copy_databases(server: &Arc<Server>, into: &Path) -> Result<usize, String> {
 
 pub fn sqlite(source: &Connection, to: &Path) -> rusqlite::Result<()> {
     let mut copy = Connection::open(to)?;
-    rusqlite::backup::Backup::new(source, &mut copy)?.run_to_completion(1024, std::time::Duration::from_millis(10), None)?;
+    rusqlite::backup::Backup::new(source, &mut copy)?.run_to_completion(
+        1024,
+        std::time::Duration::from_millis(10),
+        None,
+    )?;
     copy.pragma_update(None, "journal_mode", "DELETE")
 }
 
@@ -261,9 +294,21 @@ fn check(path: &Path) -> Result<(), String> {
 }
 
 fn dated(dir: &Path) -> Vec<PathBuf> {
-    let date = |name: &str| name.len() == 10 && name.bytes().enumerate().all(|(at, byte)| if at == 4 || at == 7 { byte == b'-' } else { byte.is_ascii_digit() });
+    let date = |name: &str| {
+        name.len() == 10
+            && name
+                .bytes()
+                .enumerate()
+                .all(|(at, byte)| if at == 4 || at == 7 { byte == b'-' } else { byte.is_ascii_digit() })
+    };
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir() && path.file_name().and_then(|name| name.to_str()).is_some_and(date)).collect())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir() && path.file_name().and_then(|name| name.to_str()).is_some_and(date))
+                .collect()
+        })
         .unwrap_or_default();
     found.sort();
     found
@@ -327,7 +372,12 @@ fn mirror(
                     folders.push((path, there.join(&name)));
                     continue;
                 }
-                let Some((size, modified)) = kind.is_file().then(|| entry.metadata().ok()).flatten().and_then(|meta| Some((meta.len(), meta.modified().ok()?))) else {
+                let Some((size, modified)) = kind
+                    .is_file()
+                    .then(|| entry.metadata().ok())
+                    .flatten()
+                    .and_then(|meta| Some((meta.len(), meta.modified().ok()?)))
+                else {
                     continue;
                 };
                 out.files += 1;
@@ -343,7 +393,11 @@ fn mirror(
     let needed: u64 = todo.iter().map(|one| one.size).sum();
 
     if let Some(free) = room.filter(|free| needed > *free) {
-        out.problems.push(format!("there is not room on the second disk: {} to copy, {} free", amount(needed), amount(free)));
+        out.problems.push(format!(
+            "there is not room on the second disk: {} to copy, {} free",
+            amount(needed),
+            amount(free)
+        ));
         out.files -= todo.len() as u64;
         out.bytes -= needed;
         return out;
@@ -382,7 +436,10 @@ fn copy_one(one: &One) -> std::io::Result<()> {
         writer.set_modified(one.modified)?;
         let arrived = std::fs::metadata(&part)?.len();
         if arrived != one.size {
-            return Err(std::io::Error::other(format!("{arrived} of {} bytes arrived; it may have changed while it was copied", one.size)));
+            return Err(std::io::Error::other(format!(
+                "{arrived} of {} bytes arrived; it may have changed while it was copied",
+                one.size
+            )));
         }
         std::fs::rename(&part, &one.to)
     })();
@@ -419,16 +476,31 @@ mod tests {
         };
 
         let mut after_one = 0;
-        let first = run(&mut || { after_one += 1; after_one > 1 }, &mut planned, &mut done);
+        let first = run(
+            &mut || {
+                after_one += 1;
+                after_one > 1
+            },
+            &mut planned,
+            &mut done,
+        );
         assert!(first.stopped && first.copied == 1 && planned == 3, "{first:?}");
         let second = run(&mut || false, &mut planned, &mut done);
-        assert_eq!((second.copied, planned, second.files, second.bytes), (2, 2, 3, 11), "resumed, not begun again: {second:?}");
+        assert_eq!(
+            (second.copied, planned, second.files, second.bytes),
+            (2, 2, 3, 11),
+            "resumed, not begun again: {second:?}"
+        );
         assert!(second.problems.is_empty() && !second.stopped);
         assert_eq!(std::fs::read_to_string(copy.join("photos/2026/Japan/b.raf")).unwrap(), "bbbbbb");
         assert!(copy.join("photos/Garden/gone.jpg").exists(), "nothing is deleted in the copy");
         assert!(!copy.join("photos/Garden/.numa").exists() && !copy.join("photos/Garden/link.jpg").exists());
         let source_time = std::fs::metadata(home.join("Garden/c.jpg")).unwrap().modified().unwrap();
-        assert_eq!(seconds(std::fs::metadata(copy.join("photos/Garden/c.jpg")).unwrap().modified().unwrap()), seconds(source_time), "the date comes along");
+        assert_eq!(
+            seconds(std::fs::metadata(copy.join("photos/Garden/c.jpg")).unwrap().modified().unwrap()),
+            seconds(source_time),
+            "the date comes along"
+        );
 
         assert_eq!(run(&mut || false, &mut planned, &mut done).copied, 0, "the same files are not copied again");
         write(&home.join("Garden/c.jpg"), "changed");
@@ -457,7 +529,8 @@ mod tests {
         for name in ["2026-10-01", "2026-10-03", "2026-10-02", ".2026-10-04.partial", "notes"] {
             std::fs::create_dir_all(base.join(name)).unwrap();
         }
-        let names: Vec<String> = dated(&base).iter().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> =
+            dated(&base).iter().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["2026-10-01", "2026-10-02", "2026-10-03"]);
         assert_eq!(newest(&base).unwrap().file_name().unwrap(), "2026-10-03");
         let _ = std::fs::remove_dir_all(&base);

@@ -2,7 +2,7 @@ use std::path::Path;
 
 pub type ModelFile = (&'static str, &'static str, u64, &'static str);
 
-pub const MODELS: [(&str, &str, &[ModelFile]); if cfg!(target_vendor = "apple") { 11 } else { 14 }] = [
+pub const MODELS: [(&str, &str, &[ModelFile]); if cfg!(target_vendor = "apple") { 12 } else { 14 }] = [
     ("EfficientViT-Seg B2", "Sky, greenery and the other found masks · Apache-2.0 · 61 MB", &[(
         "efficientvit_seg_b2_ade20k_1024.onnx",
         "https://github.com/simmmmm/Numa/releases/download/models/efficientvit_seg_b2_ade20k_1024.onnx",
@@ -32,6 +32,13 @@ pub const MODELS: [(&str, &str, &[ModelFile]); if cfg!(target_vendor = "apple") 
         "face_recognition_sface_2021dec.onnx",
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
         38_696_353, "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    )]),
+
+    #[cfg(target_vendor = "apple")]
+    ("FaceNet", "Recognising people · MIT, trained on VGGFace2, whose photos were collected from the web · 94 MB", &[(
+        "facenet_vggface2.onnx",
+        "https://github.com/simmmmm/Numa/releases/download/models/facenet_vggface2.onnx",
+        FACENET_BYTES, FACENET_SHA256,
     )]),
 
     ("Open-closed eye", "Eyes closed, in culling · Apache-2.0 · 0.05 MB", &[(
@@ -82,24 +89,40 @@ pub const MODELS: [(&str, &str, &[ModelFile]); if cfg!(target_vendor = "apple") 
     ]),
 ];
 
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+const FACENET_BYTES: u64 = 93_959_227;
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
+const FACENET_SHA256: &str = "79618b8f712b0c48b5af01eedf345379dd2c5efd674f94ffc877172df37dd333";
+
 #[cfg(not(target_os = "ios"))]
-const SUBJECT: (&str, &str, &[ModelFile]) = ("BiRefNet", "The subject, and its edges · MIT · 973 MB", &[(
-    "birefnet_f32.onnx",
-    "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model.onnx",
-    972_666_916, "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
-)]);
+const SUBJECT: (&str, &str, &[ModelFile]) = (
+    "BiRefNet",
+    "The subject, and its edges · MIT · 973 MB",
+    &[(
+        "birefnet_f32.onnx",
+        "https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model.onnx",
+        972_666_916,
+        "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
+    )],
+);
 
 #[cfg(target_os = "ios")]
-const SUBJECT: (&str, &str, &[ModelFile]) = ("BiRefNet lite", "The subject, and its edges · MIT · 192 MB", &[(
-    "birefnet_lite_512.onnx",
-    "https://github.com/simmmmm/Numa/releases/download/models/birefnet_lite_512.onnx",
-    191_762_503, "2c87483165f66ed7980c738eede87a0bd598e088bd7511716e318403e3920dad",
-)]);
+const SUBJECT: (&str, &str, &[ModelFile]) = (
+    "BiRefNet lite",
+    "The subject, and its edges · MIT · 192 MB",
+    &[(
+        "birefnet_lite_512.onnx",
+        "https://github.com/simmmmm/Numa/releases/download/models/birefnet_lite_512.onnx",
+        191_762_503,
+        "2c87483165f66ed7980c738eede87a0bd598e088bd7511716e318403e3920dad",
+    )],
+);
 
 pub const PROFILES: ModelFile = (
     "rawtherapee-dcpprofiles-5.13.tar.gz",
     "https://github.com/simmmmm/Numa/releases/download/models/rawtherapee-dcpprofiles-5.13.tar.gz",
-    67_267_725, "482c0f664fea223028be5291a6ad1577e58d555e49f185f19f4ffacedb8f5c50",
+    67_267_725,
+    "482c0f664fea223028be5291a6ad1577e58d555e49f185f19f4ffacedb8f5c50",
 );
 
 pub const MIRROR: &str = "https://github.com/simmmmm/Numa/releases/download/models";
@@ -107,31 +130,136 @@ pub const MIRROR: &str = "https://github.com/simmmmm/Numa/releases/download/mode
 pub type Packed = (&'static str, &'static str, u64, &'static str, &'static str);
 
 pub const PACKED: &[Packed] = &[
-    ("efficientvit_seg_b2_ade20k_1024.onnx", "efficientvit_seg_b2_ade20k_1024.onnx.zst", 51_821_845, "3a4d705e967243ac951de9c83b6c9451ab2fced60a495eca1e6e50981facede4", "39f11050777fe5562292ca2bfbac344515da28128d4330c6d8c514ca5d5e6efa"),
-    ("sam_encoder.onnx", "sam_encoder.onnx.zst", 19_081_276, "43d7de6873157d21be2ce164fea33464c49739dc1c9a612dc63f3f7e9446d859", "9f8433273a6750b587779baa0cf5508111001bf7e7acfcf585d370139fd366d0"),
-    ("sam_decoder.onnx", "sam_decoder.onnx.zst", 13_904_033, "fd1a3339e6eb6f468f59c247b3ea44a68e5b0350ace8334e3460925d653fb2bc", "f4514391764fbd56e08e119060d874ecd7d52994bfb1968af159e12d4943b5bb"),
-    ("birefnet_f32.onnx", "birefnet_f32.onnx.zst", 742_416_609, "8ffff21f5b0815568c34857b79209a127d901a6f830b2ecddcb4b7e9b5c3c0cc", "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c"),
-    ("birefnet_lite_512.onnx", "birefnet_lite_512.onnx.zst", 149_494_085, "093d8866a83144615a0c5ad6c87ee8efbc19b515e9138f83bb4725313cd6b171", "2c87483165f66ed7980c738eede87a0bd598e088bd7511716e318403e3920dad"),
-    ("vitmatte_small.onnx", "vitmatte_small.onnx.zst", 87_512_545, "2945b13f812d0535bdca863b21f2f21829ce9663ebe3a8d4fccc13a4c56820e7", "bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225"),
-    ("face_detection_yunet_2023mar.onnx", "face_detection_yunet_2023mar.onnx.zst", 188_220, "a5b7d4ed05b0f1dc8e202c23c11bfc3ae1101cebb0ab6d0dab0b56759ee0c8b6", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
-    ("face_recognition_sface_2021dec.onnx", "face_recognition_sface_2021dec.onnx.zst", 32_596_224, "bea569f389d3707249e5a056221c2d5bf9c1b6882217e3ec156b13d3895014f0", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
-    ("open_closed_eye.onnx", "open_closed_eye.onnx.zst", 39_339, "794f1adfd86e7a0d51a33121997ef5e89046112c73380f3daa50e27a22ea5a6d", "4daa100034482525a26c9afb9297c16580a531189e66e3d2b2ac7d32becfd593"),
-    ("image_classification_ppresnet50_2022jan.onnx", "image_classification_ppresnet50_2022jan.onnx.zst", 85_931_191, "83b56b8f602a0191dcfe3859ddb0fd89865fe90e1309a9151d7ebaead4a0cab4", "ad5486b0de6c2171ea4d28c734c2fb7c5f64fcdbd97180a0ef515cf4b766a405"),
-    ("lama_fp32.onnx", "lama_fp32.onnx.zst", 172_962_575, "25d302af6a071c684d5469f070e45cc9bc28f1021f40f60a5505cccce3b23c6f", "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"),
-    ("yolox_s.onnx", "yolox_s.onnx.zst", 30_367_755, "53f1f3cdec5e717032b1c21b7b08400065437f7716d7a7c03f7fd8684347c1c3", "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"),
-    ("restormer_motion_deblurring.onnx", "restormer_motion_deblurring.onnx.zst", 88_553_974, "d68c154b6eda0aa3c1e21e11a0b17519dfe4247d0c84bf65453091f32d4a963b", "cbaeb199a2a1f2b3d2008cef37cbe411ff9e388bb0700065ff8af25de1545001"),
-    ("realplksr_x2.onnx", "realplksr_x2.onnx.zst", 24_860_003, "d1aee382dce4e67f4d6dc96267c4a78dea29fa7d422bcbbce2a46450e1f3c39d", "d7abb65092f3808d3aa255ffdab42b1d672883915d90adbdd321204168b9f293"),
-    ("scunet_color_real_psnr.onnx", "scunet_color_real_psnr.onnx.zst", 101_178, "5f86b2c3e887f87d8d099bc1f1ad734f999d75063c4fb39779441e83e08bf54a", "231be201ab413dbc999d7951caa9844846b93a12a40a41e037d6b5888ed4e88c"),
-    ("scunet_color_real_psnr.onnx.data", "scunet_color_real_psnr.onnx.data.f16.zst", 31_709_426, "2c045fe18cd8491163daa9fa2795976bc2b70057e32dd3c5db283aa7bdb8b875", "5a4e1f2b5fcadee1f840fe5322252b22048ad3a977d3d2281ace9c44204cf0b5"),
-    ("scunet_color_real_psnr_fp16.onnx", "scunet_color_real_psnr_fp16.onnx.zst", 31_543_155, "7c4bf59460263f8eee39bf5b070b683417e18e0012b981afdbe2b0956452ba2c", "83bd516b28c9d6a3fb733d33fc81c840407764d82d273d43b98903bd21e231cc"),
+    (
+        "efficientvit_seg_b2_ade20k_1024.onnx",
+        "efficientvit_seg_b2_ade20k_1024.onnx.zst",
+        51_821_845,
+        "3a4d705e967243ac951de9c83b6c9451ab2fced60a495eca1e6e50981facede4",
+        "39f11050777fe5562292ca2bfbac344515da28128d4330c6d8c514ca5d5e6efa",
+    ),
+    (
+        "sam_encoder.onnx",
+        "sam_encoder.onnx.zst",
+        19_081_276,
+        "43d7de6873157d21be2ce164fea33464c49739dc1c9a612dc63f3f7e9446d859",
+        "9f8433273a6750b587779baa0cf5508111001bf7e7acfcf585d370139fd366d0",
+    ),
+    (
+        "sam_decoder.onnx",
+        "sam_decoder.onnx.zst",
+        13_904_033,
+        "fd1a3339e6eb6f468f59c247b3ea44a68e5b0350ace8334e3460925d653fb2bc",
+        "f4514391764fbd56e08e119060d874ecd7d52994bfb1968af159e12d4943b5bb",
+    ),
+    (
+        "birefnet_f32.onnx",
+        "birefnet_f32.onnx.zst",
+        742_416_609,
+        "8ffff21f5b0815568c34857b79209a127d901a6f830b2ecddcb4b7e9b5c3c0cc",
+        "58f621f00f5d756097615970a88a791584600dcf7c45b18a0a6267535a1ebd3c",
+    ),
+    (
+        "birefnet_lite_512.onnx",
+        "birefnet_lite_512.onnx.zst",
+        149_494_085,
+        "093d8866a83144615a0c5ad6c87ee8efbc19b515e9138f83bb4725313cd6b171",
+        "2c87483165f66ed7980c738eede87a0bd598e088bd7511716e318403e3920dad",
+    ),
+    (
+        "vitmatte_small.onnx",
+        "vitmatte_small.onnx.zst",
+        87_512_545,
+        "2945b13f812d0535bdca863b21f2f21829ce9663ebe3a8d4fccc13a4c56820e7",
+        "bf28d2e0be2c073286e88d60ad649d7123da2749a2d99133fd1098d5887e0225",
+    ),
+    (
+        "face_detection_yunet_2023mar.onnx",
+        "face_detection_yunet_2023mar.onnx.zst",
+        188_220,
+        "a5b7d4ed05b0f1dc8e202c23c11bfc3ae1101cebb0ab6d0dab0b56759ee0c8b6",
+        "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    ),
+    (
+        "face_recognition_sface_2021dec.onnx",
+        "face_recognition_sface_2021dec.onnx.zst",
+        32_596_224,
+        "bea569f389d3707249e5a056221c2d5bf9c1b6882217e3ec156b13d3895014f0",
+        "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    ),
+    (
+        "open_closed_eye.onnx",
+        "open_closed_eye.onnx.zst",
+        39_339,
+        "794f1adfd86e7a0d51a33121997ef5e89046112c73380f3daa50e27a22ea5a6d",
+        "4daa100034482525a26c9afb9297c16580a531189e66e3d2b2ac7d32becfd593",
+    ),
+    (
+        "image_classification_ppresnet50_2022jan.onnx",
+        "image_classification_ppresnet50_2022jan.onnx.zst",
+        85_931_191,
+        "83b56b8f602a0191dcfe3859ddb0fd89865fe90e1309a9151d7ebaead4a0cab4",
+        "ad5486b0de6c2171ea4d28c734c2fb7c5f64fcdbd97180a0ef515cf4b766a405",
+    ),
+    (
+        "lama_fp32.onnx",
+        "lama_fp32.onnx.zst",
+        172_962_575,
+        "25d302af6a071c684d5469f070e45cc9bc28f1021f40f60a5505cccce3b23c6f",
+        "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
+    ),
+    (
+        "yolox_s.onnx",
+        "yolox_s.onnx.zst",
+        30_367_755,
+        "53f1f3cdec5e717032b1c21b7b08400065437f7716d7a7c03f7fd8684347c1c3",
+        "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    ),
+    (
+        "restormer_motion_deblurring.onnx",
+        "restormer_motion_deblurring.onnx.zst",
+        88_553_974,
+        "d68c154b6eda0aa3c1e21e11a0b17519dfe4247d0c84bf65453091f32d4a963b",
+        "cbaeb199a2a1f2b3d2008cef37cbe411ff9e388bb0700065ff8af25de1545001",
+    ),
+    (
+        "realplksr_x2.onnx",
+        "realplksr_x2.onnx.zst",
+        24_860_003,
+        "d1aee382dce4e67f4d6dc96267c4a78dea29fa7d422bcbbce2a46450e1f3c39d",
+        "d7abb65092f3808d3aa255ffdab42b1d672883915d90adbdd321204168b9f293",
+    ),
+    (
+        "scunet_color_real_psnr.onnx",
+        "scunet_color_real_psnr.onnx.zst",
+        101_178,
+        "5f86b2c3e887f87d8d099bc1f1ad734f999d75063c4fb39779441e83e08bf54a",
+        "231be201ab413dbc999d7951caa9844846b93a12a40a41e037d6b5888ed4e88c",
+    ),
+    (
+        "scunet_color_real_psnr.onnx.data",
+        "scunet_color_real_psnr.onnx.data.f16.zst",
+        31_709_426,
+        "2c045fe18cd8491163daa9fa2795976bc2b70057e32dd3c5db283aa7bdb8b875",
+        "5a4e1f2b5fcadee1f840fe5322252b22048ad3a977d3d2281ace9c44204cf0b5",
+    ),
+    (
+        "scunet_color_real_psnr_fp16.onnx",
+        "scunet_color_real_psnr_fp16.onnx.zst",
+        31_543_155,
+        "7c4bf59460263f8eee39bf5b070b683417e18e0012b981afdbe2b0956452ba2c",
+        "83bd516b28c9d6a3fb733d33fc81c840407764d82d273d43b98903bd21e231cc",
+    ),
+    (
+        "facenet_vggface2.onnx",
+        "facenet_vggface2.onnx.zst",
+        79_353_525,
+        "c8e18e40dec9e7785439bd8bf1c9c9b64ff3310d292a6a70869f109a1d39b467",
+        "79618b8f712b0c48b5af01eedf345379dd2c5efd674f94ffc877172df37dd333",
+    ),
 ];
 
 pub fn files_of(names: &[&str]) -> Vec<ModelFile> {
-    MODELS
-        .iter()
-        .filter(|(name, _, _)| names.contains(name))
-        .flat_map(|(_, _, files)| files.iter().copied())
-        .collect()
+    MODELS.iter().filter(|(name, _, _)| names.contains(name)).flat_map(|(_, _, files)| files.iter().copied()).collect()
 }
 
 pub fn on_disk((file, url, _, _): &ModelFile) -> Option<std::path::PathBuf> {
@@ -141,7 +269,11 @@ pub fn on_disk((file, url, _, _): &ModelFile) -> Option<std::path::PathBuf> {
 
 pub fn links((file, url, _, _): &ModelFile) -> Vec<String> {
     let mirror = format!("{MIRROR}/{file}");
-    if mirror == *url { vec![mirror] } else { vec![mirror, url.to_string()] }
+    if mirror == *url {
+        vec![mirror]
+    } else {
+        vec![mirror, url.to_string()]
+    }
 }
 
 pub fn packed(file: &str) -> Option<&'static Packed> {
@@ -172,9 +304,9 @@ pub fn unpack(from: &Path, to: &Path) -> std::io::Result<()> {
         let offset = u64::from_le_bytes(range[..8].try_into().unwrap());
         let length = u64::from_le_bytes(range[8..16].try_into().unwrap()) as usize;
         let (width, stored) = match range[16] {
-            1 if length % 4 == 0 => (4, length),
-            2 if length % 2 == 0 => (2, length),
-            3 if length % 4 == 0 => (2, length / 2),
+            1 if length.is_multiple_of(4) => (4, length),
+            2 if length.is_multiple_of(2) => (2, length),
+            3 if length.is_multiple_of(4) => (2, length / 2),
             kind => return Err(Error::other(format!("packed range of kind {kind}, {length} bytes"))),
         };
         let gap = offset.checked_sub(at).ok_or_else(|| Error::other("packed ranges out of order"))?;
@@ -204,7 +336,7 @@ pub fn unpack(from: &Path, to: &Path) -> std::io::Result<()> {
     out.into_inner().map_err(|err| err.into_error())?.sync_all()
 }
 
-pub const AUTHORS: [(&str, &str); 16] = [
+pub const AUTHORS: [(&str, &str); 17] = [
     ("EfficientViT-Seg B2", "MIT Han Lab (Han Cai et al.)"),
     ("SlimSAM", "Zigeng Chen et al., from Meta's Segment Anything"),
     ("BiRefNet", "Peng Zheng et al."),
@@ -213,6 +345,7 @@ pub const AUTHORS: [(&str, &str); 16] = [
     ("ViTMatte-S", "Jingfeng Yao et al. (HUST Vision Lab)"),
     ("YuNet", "Shiqi Yu et al., OpenCV Zoo"),
     ("SFace", "Yaoyao Zhong et al., OpenCV Zoo"),
+    ("FaceNet", "David Sandberg; PyTorch port by Tim Esler"),
     ("Open-closed eye", "Intel, Open Model Zoo"),
     ("PP-ResNet50", "PaddlePaddle Authors, OpenCV Zoo"),
     ("LaMa", "Roman Suvorov et al."),
@@ -226,6 +359,8 @@ pub const AUTHORS: [(&str, &str); 16] = [
 pub const NONCOMMERCIAL: &str = "non-commercial use only";
 
 pub const RESEARCH_DATA: &str = "Apache-2.0, trained on research-only data";
+
+pub const WEB_FACES: &str = "MIT, trained on VGGFace2, whose photos were collected from the web";
 
 pub fn licence(description: &str) -> &str {
     description.split(" · ").nth(1).unwrap_or("")
@@ -243,8 +378,13 @@ mod tests {
                 assert!(["ViTMatte-S"].contains(&name), "{name}: {description}");
             } else if licence(description) == RESEARCH_DATA {
                 assert!(["SFace"].contains(&name), "{name}: {description}");
+            } else if licence(description) == WEB_FACES {
+                assert!(["FaceNet"].contains(&name), "{name}: {description}");
             } else {
-                assert!(["MIT", "Apache-2.0", "MIT, Apache-2.0"].contains(&licence(description)), "{name}: {description}");
+                assert!(
+                    ["MIT", "Apache-2.0", "MIT, Apache-2.0"].contains(&licence(description)),
+                    "{name}: {description}"
+                );
             }
         }
     }
@@ -261,10 +401,17 @@ mod tests {
     #[test]
     #[cfg(target_vendor = "apple")]
     fn nothing_noncommercial_is_offered_where_numa_is_sold() {
+        let (_, facenet, _) = MODELS.iter().find(|(name, ..)| *name == "FaceNet").expect("LIB-074: People on Apple");
+        assert_eq!(licence(facenet), WEB_FACES, "both facts, said where it is offered");
         for (name, description, files) in MODELS {
             assert!(!["ViTMatte-S", "SFace", "IS-Net"].contains(&name), "{name}");
             assert!(!description.contains("IS-Net"), "{name}: {description}");
-            assert!(files.iter().all(|(file, ..)| !file.contains("isnet") && !file.contains("sface") && !file.contains("vitmatte")), "{name}");
+            assert!(
+                files
+                    .iter()
+                    .all(|(file, ..)| !file.contains("isnet") && !file.contains("sface") && !file.contains("vitmatte")),
+                "{name}"
+            );
         }
     }
 
@@ -287,7 +434,9 @@ mod tests {
             container.extend(length.to_le_bytes());
             container.push(kind);
         }
-        container.extend([&b"head"[..], &grouped(&floats, 4), b"mid", &grouped(&halves, 2), &grouped(&as_half, 2), b"tail"].concat());
+        container.extend(
+            [&b"head"[..], &grouped(&floats, 4), b"mid", &grouped(&halves, 2), &grouped(&as_half, 2), b"tail"].concat(),
+        );
 
         let dir = std::env::temp_dir().join(format!("numa-unpack-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -297,7 +446,10 @@ mod tests {
         unpack(&packed, &unpacked).unwrap();
         assert_eq!(std::fs::read(&unpacked).unwrap(), file);
 
-        let cut = ruzstd::encoding::compress_to_vec(&container[..container.len() - 30], ruzstd::encoding::CompressionLevel::Fastest);
+        let cut = ruzstd::encoding::compress_to_vec(
+            &container[..container.len() - 30],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
         std::fs::write(&packed, &cut).unwrap();
         assert!(unpack(&packed, &unpacked).is_err());
 

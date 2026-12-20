@@ -3,7 +3,7 @@ use std::path::{Path as FilePath, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -58,7 +58,8 @@ fn guest_name(asked: Option<&str>) -> String {
 }
 
 fn folder_name(title: &str) -> String {
-    let clean: String = title.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
+    let clean: String =
+        title.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
     let clean = clean.trim().trim_start_matches('.').trim().chars().take(60).collect::<String>();
     match clean.is_empty() {
         true => "Guests".into(),
@@ -77,7 +78,7 @@ fn free_on(path: &FilePath) -> Option<u64> {
 
     let read = unsafe { libc::statvfs(path.as_ptr(), disk.as_mut_ptr()) };
 
-    (read == 0).then(|| unsafe { disk.assume_init() }).map(|disk| disk.f_bavail as u64 * disk.f_frsize as u64)
+    (read == 0).then(|| unsafe { disk.assume_init() }).map(|disk| disk.f_bavail * disk.f_frsize)
 }
 
 fn too_full(free: u64, largest: u64) -> bool {
@@ -113,11 +114,25 @@ impl Drop for Under {
 
 fn taken(store: &Store, share: i64) -> (i64, i64) {
     store
-        .with(|conn| conn.query_row("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM guest_files WHERE share = ?1", [share], |row| Ok((row.get(0)?, row.get(1)?))))
+        .with(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM guest_files WHERE share = ?1",
+                [share],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
         .unwrap_or((0, 0))
 }
 
-fn take(store: &Store, share: &share::Share, name: &str, guest: &str, size: i64, sha256: &str, path: &str) -> Result<Option<i64>, Fail> {
+fn take(
+    store: &Store,
+    share: &share::Share,
+    name: &str,
+    guest: &str,
+    size: i64,
+    sha256: &str,
+    path: &str,
+) -> Result<Option<i64>, Fail> {
     store
         .with(|conn| {
             if conn.query_row("SELECT EXISTS (SELECT 1 FROM guest_files WHERE share = ?1 AND sha256 = ?2)", params![share.id, sha256], |row| row.get::<_, bool>(0))? {
@@ -144,7 +159,10 @@ fn take(store: &Store, share: &share::Share, name: &str, guest: &str, size: i64,
 async fn open_link(server: &Arc<Server>, token: &str) -> Result<(share::Share, Library), Fail> {
     let share = share::find_kind(&server.store, token, now(), "collect")?;
     let owner = share::owner(server, &share.owner).await?;
-    let library = share.dest.and_then(|id| server.home.editable(&owner).into_iter().find(|library| library.id == id)).ok_or_else(closed)?;
+    let library = share
+        .dest
+        .and_then(|id| server.home.editable(&owner).into_iter().find(|library| library.id == id))
+        .ok_or_else(closed)?;
     Ok((share, library))
 }
 
@@ -162,18 +180,29 @@ struct Guest {
     by: Option<String>,
 }
 
-async fn send_in(State(server): State<Arc<Server>>, Path((token, asked)): Path<(String, String)>, Query(guest): Query<Guest>, headers: HeaderMap, body: Body) -> Result<Response, Fail> {
+async fn send_in(
+    State(server): State<Arc<Server>>,
+    Path((token, asked)): Path<(String, String)>,
+    Query(guest): Query<Guest>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Fail> {
     let (share, library) = open_link(&server, &token).await?;
     share::limited(-share.id)?;
     let name = send::file_name(&asked)?;
-    let ext = extension(&name).filter(|ext| looks_like_known(ext)).ok_or_else(|| Fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("{name} is not a kind of photograph this link takes.")))?;
+    let ext = extension(&name).filter(|ext| looks_like_known(ext)).ok_or_else(|| {
+        Fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("{name} is not a kind of photograph this link takes."))
+    })?;
     let _under = Under::begin(share.id)?;
     let (count, bytes) = taken(&server.store, share.id);
     let room = (share.max_bytes - bytes).max(0) as u64;
     if count >= share.max_files || room == 0 {
         return Err(Fail(StatusCode::PAYLOAD_TOO_LARGE, "This link has no room for more photographs.".into()));
     }
-    let told = headers.get(header::CONTENT_LENGTH).and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok());
+    let told = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
     if told.is_some_and(|told| told > LARGEST.min(room)) {
         return Err(Fail(StatusCode::PAYLOAD_TOO_LARGE, "That photograph is too large for this link.".into()));
     }
@@ -192,7 +221,10 @@ async fn send_in(State(server): State<Arc<Server>>, Path((token, asked)): Path<(
         head[..read].to_vec()
     };
     if size == 0 || !looks_like(&ext, &head) {
-        return Err(Fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("{name} is not the kind of photograph its name says.")));
+        return Err(Fail(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            format!("{name} is not the kind of photograph its name says."),
+        ));
     }
     if numa_io::raw::header_pixels(&part.0).is_some_and(|pixels| pixels > MOST_PIXELS) {
         return Err(Fail(StatusCode::PAYLOAD_TOO_LARGE, format!("{name} has more pixels than this link takes.")));
@@ -208,7 +240,8 @@ async fn send_in(State(server): State<Arc<Server>>, Path((token, asked)): Path<(
         let _ = server.store.with(|conn| conn.execute("DELETE FROM guest_files WHERE id = ?1", [id]));
         return Err(Fail::internal(err));
     }
-    Ok((StatusCode::CREATED, Json(json!({ "duplicate": false, "left": (share.max_files - count - 1).max(0) }))).into_response())
+    Ok((StatusCode::CREATED, Json(json!({ "duplicate": false, "left": (share.max_files - count - 1).max(0) })))
+        .into_response())
 }
 
 fn looks_like_known(extension: &str) -> bool {
@@ -225,9 +258,19 @@ struct New {
     album: Option<String>,
 }
 
-async fn create(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new): Json<New>) -> Result<Json<Value>, Fail> {
+async fn create(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    Json(new): Json<New>,
+) -> Result<Json<Value>, Fail> {
     sweep(&server);
-    let title = new.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Photos".into());
+    let title = new
+        .title
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Photos".into());
     let by = new.by.map(|by| guest_name(Some(&by))).filter(|by| !by.is_empty()).unwrap_or_else(|| me.name.clone());
     if title.chars().count() > 80 {
         return Err(Fail::bad("The title is at most 80 characters."));
@@ -239,8 +282,18 @@ async fn create(State(server): State<Arc<Server>>, Signed(me): Signed, Json(new)
     }
     let library = send::destination(&server, &me, None).await?;
     let (files, days) = (new.count.unwrap_or(FILES).clamp(1, MOST_FILES), new.days.unwrap_or(DAYS).clamp(1, MOST_DAYS));
-    let (id, token) = share::add_kind(&server.store, &me.name, &title, &by, new.album.as_deref(), &[], days, ("collect", files, files * ROOM, Some(library.id))).map_err(Fail::internal)?;
-    Ok(Json(json!({ "id": id, "link": format!("/c/{token}") })))
+    let (id, token) = share::add_kind(
+        &server.store,
+        &me.name,
+        &title,
+        &by,
+        new.album.as_deref(),
+        &[],
+        days,
+        ("collect", files, files * ROOM, Some(library.id)),
+    )
+    .map_err(Fail::internal)?;
+    Ok(Json(crate::reach::with_base(json!({ "id": id, "link": format!("/c/{token}") }), &server.store, peer, &headers)))
 }
 
 async fn list(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
@@ -281,8 +334,18 @@ fn waiting(server: &Server, share: &share::Share, ids: Option<&[i64]>) -> Vec<(i
     server
         .store
         .with(|conn| {
-            let mut statement = conn.prepare("SELECT id, name, sha256, size, path FROM guest_files WHERE share = ?1 AND kept = 0 ORDER BY id")?;
-            let rows = statement.query_map([share.id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?)))?;
+            let mut statement = conn.prepare(
+                "SELECT id, name, sha256, size, path FROM guest_files WHERE share = ?1 AND kept = 0 ORDER BY id",
+            )?;
+            let rows = statement.query_map([share.id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap_or_default()
@@ -292,7 +355,11 @@ fn waiting(server: &Server, share: &share::Share, ids: Option<&[i64]>) -> Vec<(i
         .collect()
 }
 
-async fn files(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Json<Vec<Value>>, Fail> {
+async fn files(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Value>>, Fail> {
     let share = mine(&server, &me, id)?;
     let guests: HashMap<i64, (String, i64)> = server
         .store
@@ -313,15 +380,28 @@ async fn files(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): 
     ))
 }
 
-async fn thumb(State(server): State<Arc<Server>>, Signed(me): Signed, Path((id, file)): Path<(i64, i64)>) -> Result<Response, Fail> {
+async fn thumb(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path((id, file)): Path<(i64, i64)>,
+) -> Result<Response, Fail> {
     let share = mine(&server, &me, id)?;
-    let (_, _, _, _, path) = waiting(&server, &share, Some(&[file])).into_iter().next().ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such photograph.".into()))?;
-    let mtime = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_secs() as i64);
+    let (_, _, _, _, path) = waiting(&server, &share, Some(&[file]))
+        .into_iter()
+        .next()
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such photograph.".into()))?;
+    let mtime = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_secs() as i64);
     let _turn = server.decodes.acquire().await.map_err(Fail::internal)?;
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let picture = numa_io::thumbs::load(&path, mtime, numa_io::thumbs::LIBRARY_EDGE, None)?;
         let mut bytes = Vec::new();
-        picture.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg).map_err(|err| err.to_string())?;
+        picture
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .map_err(|err| err.to_string())?;
         Ok(bytes)
     })
     .await
@@ -341,17 +421,34 @@ struct Which {
 fn claim(server: &Server, share: &share::Share, ids: Option<&[i64]>) -> Vec<(i64, String, String, i64, PathBuf)> {
     waiting(server, share, ids)
         .into_iter()
-        .filter(|(id, ..)| server.store.with(|conn| conn.execute("UPDATE guest_files SET kept = 2 WHERE id = ?1 AND kept = 0", [id])).is_ok_and(|changed| changed == 1))
+        .filter(|(id, ..)| {
+            server
+                .store
+                .with(|conn| conn.execute("UPDATE guest_files SET kept = 2 WHERE id = ?1 AND kept = 0", [id]))
+                .is_ok_and(|changed| changed == 1)
+        })
         .collect()
 }
 
-async fn accept(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(which): Json<Which>) -> Result<Json<Value>, Fail> {
+async fn accept(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(which): Json<Which>,
+) -> Result<Json<Value>, Fail> {
     let share = mine(&server, &me, id)?;
-    let library = share.dest.and_then(|id| server.home.editable(&me).into_iter().find(|library| library.id == id)).ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such library.".into()))?;
+    let library = share
+        .dest
+        .and_then(|id| server.home.editable(&me).into_iter().find(|library| library.id == id))
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()))?;
     let folder = send::folder_in(&format!("Guests/{}", folder_name(&share.title)))?;
     let (mut accepted, mut duplicates, mut photos) = (0, 0, Vec::new());
     for (file, name, sha256, _, path) in claim(&server, &share, which.files.as_deref()) {
-        let there = server.store.sent(&me.name, &sha256, library.id).map(|kept| library.path.join(kept)).and_then(|path| server.home.at(&path));
+        let there = server
+            .store
+            .sent(&me.name, &sha256, library.id)
+            .map(|kept| library.path.join(kept))
+            .and_then(|path| server.home.at(&path));
         let landed = match there {
             Some(photo) => {
                 let _ = std::fs::remove_file(&path);
@@ -359,8 +456,13 @@ async fn accept(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id):
             }
             None => {
                 let placed = {
-                    let (library, folder, name, sha256, path) = (library.clone(), folder.clone(), name.clone(), sha256.clone(), path.clone());
-                    tokio::task::spawn_blocking(move || send::place(&path, &library, Some(folder), &name, &sha256, None, false)).await.map_err(Fail::internal)?
+                    let (library, folder, name, sha256, path) =
+                        (library.clone(), folder.clone(), name.clone(), sha256.clone(), path.clone());
+                    tokio::task::spawn_blocking(move || {
+                        send::place(&path, &library, Some(folder), &name, &sha256, None, false)
+                    })
+                    .await
+                    .map_err(Fail::internal)?
                 };
                 match placed {
                     Ok((target, duplicate)) => {
@@ -399,9 +501,15 @@ async fn accept(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id):
     Ok(Json(json!({ "accepted": accepted, "duplicates": duplicates })))
 }
 
-async fn reject(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(which): Json<Which>) -> Result<Json<Value>, Fail> {
+async fn reject(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(which): Json<Which>,
+) -> Result<Json<Value>, Fail> {
     let share = mine(&server, &me, id)?;
-    let ids = which.files.filter(|files| !files.is_empty()).ok_or_else(|| Fail::bad("Choose the photographs to reject."))?;
+    let ids =
+        which.files.filter(|files| !files.is_empty()).ok_or_else(|| Fail::bad("Choose the photographs to reject."))?;
     let mut rejected = 0;
     for (file, _, _, _, path) in claim(&server, &share, Some(&ids)) {
         let _ = std::fs::remove_file(&path);
@@ -416,7 +524,10 @@ pub(crate) fn sweep(server: &Server) {
     let old: Vec<share::Share> = server
         .store
         .with(|conn| {
-            let mut statement = conn.prepare(&format!("SELECT {} FROM shares WHERE kind = 'collect' AND (expires < ?1 OR revoked < ?1)", share::COLUMNS))?;
+            let mut statement = conn.prepare(&format!(
+                "SELECT {} FROM shares WHERE kind = 'collect' AND (expires < ?1 OR revoked < ?1)",
+                share::COLUMNS
+            ))?;
             let rows = statement.query_map([before], share::row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
@@ -431,9 +542,18 @@ pub(crate) fn sweep(server: &Server) {
 
 pub fn routes() -> Router<Arc<Server>> {
     Router::new()
-        .route("/c/{token}", get(|| async { share::file("text/html; charset=utf-8", include_bytes!("web/collect.html")) }))
-        .route("/collect.js", get(|| async { share::file("text/javascript; charset=utf-8", include_bytes!("web/collect.js")) }))
-        .route("/collect.css", get(|| async { share::file("text/css; charset=utf-8", include_bytes!("web/collect.css")) }))
+        .route(
+            "/c/{token}",
+            get(|| async { share::file("text/html; charset=utf-8", include_bytes!("web/collect.html")) }),
+        )
+        .route(
+            "/collect.js",
+            get(|| async { share::file("text/javascript; charset=utf-8", include_bytes!("web/collect.js")) }),
+        )
+        .route(
+            "/collect.css",
+            get(|| async { share::file("text/css; charset=utf-8", include_bytes!("web/collect.css")) }),
+        )
         .route("/api/v1/c/{token}", get(page))
         .route("/api/v1/c/{token}/files/{name}", put(send_in).layer(DefaultBodyLimit::disable()))
         .route("/api/v1/collects", get(list).post(create))
@@ -462,7 +582,11 @@ mod tests {
         assert!(looks_like("webp", b"RIFF\x10\0\0\0WEBPVP8 "));
         assert!(!looks_like("exe", b"MZ\x90\0"), "no other kind");
         assert!(!looks_like("jpg", &[]));
-        assert!(extension("a.JPG").as_deref().is_some_and(looks_like_known) && !looks_like_known("raf") && !looks_like_known("svg"));
+        assert!(
+            extension("a.JPG").as_deref().is_some_and(looks_like_known)
+                && !looks_like_known("raf")
+                && !looks_like_known("svg")
+        );
     }
 
     #[test]
@@ -490,25 +614,39 @@ mod tests {
     #[test]
     fn a_link_takes_what_it_has_room_for() {
         let store = store();
-        let (id, token) = share::add_kind(&store, "Sam", "Party", "", None, &[], 7, ("collect", 2, 100, Some(1))).unwrap();
+        let (id, token) =
+            share::add_kind(&store, "Sam", "Party", "", None, &[], 7, ("collect", 2, 100, Some(1))).unwrap();
         let share = share::find_kind(&store, &token, now(), "collect").unwrap();
         assert_eq!(share.id, id);
-        assert_eq!(take(&store, &share, "a.jpg", "Mo", 40, "aa", "1.jpg").unwrap().is_some(), true);
+        assert!(take(&store, &share, "a.jpg", "Mo", 40, "aa", "1.jpg").unwrap().is_some());
         assert_eq!(take(&store, &share, "a.jpg", "Mo", 40, "aa", "2.jpg").unwrap(), None, "the same bytes");
-        assert_eq!(take(&store, &share, "b.jpg", "Mo", 70, "bb", "3.jpg").unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE, "past the bytes");
+        assert_eq!(
+            take(&store, &share, "b.jpg", "Mo", 70, "bb", "3.jpg").unwrap_err().0,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "past the bytes"
+        );
         assert!(take(&store, &share, "b.jpg", "Mo", 60, "bb", "3.jpg").unwrap().is_some());
-        assert_eq!(take(&store, &share, "c.jpg", "Mo", 1, "cc", "4.jpg").unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE, "past the count");
+        assert_eq!(
+            take(&store, &share, "c.jpg", "Mo", 1, "cc", "4.jpg").unwrap_err().0,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "past the count"
+        );
         assert_eq!(taken(&store, id), (2, 100));
     }
 
     #[test]
     fn the_two_kinds_of_link_do_not_open_each_other() {
         let store = store();
-        let (_, collect) = share::add_kind(&store, "Sam", "Party", "", None, &[], 1, ("collect", 5, 500, Some(1))).unwrap();
+        let (_, collect) =
+            share::add_kind(&store, "Sam", "Party", "", None, &[], 1, ("collect", 5, 500, Some(1))).unwrap();
         let (_, proof) = share::add(&store, "Sam", "Wedding", "© Sam", None, &[11], 30).unwrap();
         assert!(share::find_kind(&store, &collect, now(), "collect").is_ok());
         assert_eq!(share::find(&store, &collect, now()).unwrap_err().0, StatusCode::NOT_FOUND);
         assert_eq!(share::find_kind(&store, &proof, now(), "collect").unwrap_err().0, StatusCode::NOT_FOUND);
-        assert_eq!(share::find_kind(&store, &collect, now() + DAY + 1, "collect").unwrap_err().0, StatusCode::NOT_FOUND, "ended");
+        assert_eq!(
+            share::find_kind(&store, &collect, now() + DAY + 1, "collect").unwrap_err().0,
+            StatusCode::NOT_FOUND,
+            "ended"
+        );
     }
 }

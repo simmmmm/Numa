@@ -110,7 +110,10 @@ pub fn read(document: &Document, working: &LinearImage, found: Option<Arc<Segmen
     let found = found.or_else(|| segment::of(&frame).map(Arc::new));
     let (width, height) = (frame.width() as f32, frame.height() as f32);
     let found_faces = numa_cull::faces::detect(&frame).unwrap_or_default();
-    let faces = found_faces.iter().map(|face| [face.x / width, face.y / height, face.width / width, face.height / height]).collect();
+    let faces = found_faces
+        .iter()
+        .map(|face| [face.x / width, face.y / height, face.width / width, face.height / height])
+        .collect();
     let landmarks = found_faces.iter().map(|face| face.landmarks.map(|(x, y)| [x / width, y / height])).collect();
     let objects = crate::distractions::objects(&frame)
         .unwrap_or_default()
@@ -123,7 +126,18 @@ pub fn read(document: &Document, working: &LinearImage, found: Option<Arc<Segmen
         let (width, height, winners) = found.winners();
         (width, height, winners.iter().map(|class| (*class).min(255) as u8).collect())
     });
-    let mut scene = Scene { asked: Scene::asked(document), size: [frame.width(), frame.height()], classes, faces, landmarks, objects, camera, level, upright, ..Default::default() };
+    let mut scene = Scene {
+        asked: Scene::asked(document),
+        size: [frame.width(), frame.height()],
+        classes,
+        faces,
+        landmarks,
+        objects,
+        camera,
+        level,
+        upright,
+        ..Default::default()
+    };
     scene.bright = bright(&frame);
 
     if !super::crop::named(&scene) {
@@ -173,7 +187,8 @@ fn evidence_of(luma: &Plane, found: Option<&Segmentation>) -> (Vec<Evidence>, Op
     });
 
     if let Some(found) = found {
-        let planes = [vec![2u16], vec![26], vec![21, 128], sea::IN_THE_WAY.to_vec()].map(|classes| found.coarse(&classes));
+        let planes =
+            [vec![2u16], vec![26], vec![21, 128], sea::IN_THE_WAY.to_vec()].map(|classes| found.coarse(&classes));
         let horizon = sea::horizon(&sea::Planes {
             sky: &planes[0],
             sea: &planes[1],
@@ -187,9 +202,9 @@ fn evidence_of(luma: &Plane, found: Option<&Segmentation>) -> (Vec<Evidence>, Op
         }
     }
 
-    let built = buildings.as_ref().map_or(0.0, |plane| {
-        plane.data.iter().filter(|p| **p > 0.5).count() as f32 / plane.data.len().max(1) as f32
-    });
+    let built = buildings
+        .as_ref()
+        .map_or(0.0, |plane| plane.data.iter().filter(|p| **p > 0.5).count() as f32 / plane.data.len().max(1) as f32);
     let upright = evidence::vanishing(&votes, luma.width, luma.height, built);
     if let Some(lean) = upright {
         level.push(Evidence { source: Source::Buildings, reading: Reading::Lean(lean.lean), sigma: lean.sigma });

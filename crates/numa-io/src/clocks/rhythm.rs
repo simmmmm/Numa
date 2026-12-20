@@ -34,7 +34,8 @@ pub fn rhythm(ours: &[&Moment], theirs: &[&Moment]) -> Option<Rhythm> {
     ours.sort_by_key(|moment| moment.taken);
     let ours = ours.as_slice();
     let day = |moment: &&Moment| moment.taken.div_euclid(86_400);
-    let shared: HashSet<i64> = ours.iter().map(day).collect::<HashSet<_>>().intersection(&theirs.iter().map(day).collect()).copied().collect();
+    let shared: HashSet<i64> =
+        ours.iter().map(day).collect::<HashSet<_>>().intersection(&theirs.iter().map(day).collect()).copied().collect();
     let theirs: Vec<&Moment> = theirs.iter().copied().filter(|moment| shared.contains(&day(moment))).collect();
     if theirs.is_empty() {
         return None;
@@ -86,8 +87,5 @@ fn busiest(ours: &[&Moment], theirs: &[&Moment], lag: i64) -> (i64, i64) {
             counted.insert(moment.id, (close.len(), closest.id));
         }
     }
-    counted
-        .into_iter()
-        .max_by_key(|(id, (count, _))| (*count, -id))
-        .map_or((0, 0), |(id, (_, closest))| (closest, id))
+    counted.into_iter().max_by_key(|(id, (count, _))| (*count, -id)).map_or((0, 0), |(id, (_, closest))| (closest, id))
 }

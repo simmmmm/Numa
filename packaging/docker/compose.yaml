@@ -2,6 +2,8 @@ services:
   numa-home:
     image: ghcr.io/simmmmm/numa-home:latest
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "8283:8283"
     environment:

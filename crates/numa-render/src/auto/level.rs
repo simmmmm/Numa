@@ -18,7 +18,9 @@ pub(super) fn crowded_by(votes: &[(f32, f32)], agree: f32) -> Option<f32> {
     let smooth: Vec<f32> = (0..BINS)
         .map(|at| {
             (-10i32..=10)
-                .filter_map(|offset| histogram.get((at as i32 + offset) as usize).map(|v| v * (11 - offset.abs()) as f32))
+                .filter_map(|offset| {
+                    histogram.get((at as i32 + offset) as usize).map(|v| v * (11 - offset.abs()) as f32)
+                })
                 .sum()
         })
         .collect();
@@ -77,9 +79,8 @@ fn strong_edges(luma: &Plane) -> Option<(Vec<(f32, f32, f32, f32, f32)>, (usize,
     let mut edges: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
     for y in 1..height - 1 {
         for x in 1..width - 1 {
-            let at = |dx: isize, dy: isize| {
-                smooth.data[(y as isize + dy) as usize * width + (x as isize + dx) as usize]
-            };
+            let at =
+                |dx: isize, dy: isize| smooth.data[(y as isize + dy) as usize * width + (x as isize + dx) as usize];
 
             let (side, middle) = (3.0, 10.0);
             let gx = (side * at(1, -1) + middle * at(1, 0) + side * at(1, 1))

@@ -1,2 +1,23 @@
 # shape baseline — every file/function/struct over its limit. May only shrink.
 # kind	size	key
+fn	203	src/ui/window/album_trip.rs::moving
+fn	197	crates/numa-gpu/src/render.rs::run
+fn	181	src/ui/window/add_photos.rs::grid
+fn	176	src/ui/window/downloads.rs::additional_files_dialog
+fn	175	src/ui/window/album_trip.rs::route_map
+fn	171	src/ui/window/render_job.rs::work
+fn	166	crates/numa-gpu/tests/render.rs::what_a_drag_costs
+fn	166	src/ui/window/home_sync.rs::import_group
+fn	165	src/ui/window/importing.rs::import_dialog
+fn	162	crates/numa-gpu/tests/render.rs::edits
+fn	161	src/ui/window/measure.rs::report_panel
+fn	161	src/ui/window/wizard.rs::photographs_step
+fn	157	src/ui/window/album_page.rs::fill_head
+fn	155	crates/numa-render/src/auto/crop.rs::score
+fn	155	src/ui/window/home.rs::preferences_group
+fn	153	crates/numa-gpu/src/develop.rs::plan
+fn	153	src/ui/window/album_chapter.rs::install_actions
+fn	153	src/ui/window/header.rs::build_header
+fn	153	src/ui/window/home_sync.rs::both
+fn	152	src/ui/window/mask_list.rs::refresh_found
+fn	151	crates/numa-render/src/auto/mod.rs::tone_told

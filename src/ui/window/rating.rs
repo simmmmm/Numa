@@ -74,13 +74,15 @@ pub(super) fn build_bar_rating(state: &App) -> gtk::Box {
             n => format!("{n} Stars ({n})"),
         }));
         star.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| rate_from_bar(&state, Action::Rate(value))
         ));
 
         let hover = gtk::EventControllerMotion::new();
         hover.connect_enter(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _, _| paint_stars(&state, value)
         ));
         star.add_controller(hover);
@@ -88,11 +90,12 @@ pub(super) fn build_bar_rating(state: &App) -> gtk::Box {
     }
     let leave = gtk::EventControllerMotion::new();
     leave.connect_leave(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| paint_stars(&state, state.editor_page.shown.get())
     ));
     stars.add_controller(leave);
-    row.append(&stars);
+    let flags = gtk::Box::new(gtk::Orientation::Horizontal, 0);
 
     for (button, icon, tip, flag) in [
         (&state.editor_page.pick, "emoji-flags-symbolic", "Pick (P)", Flag::Picked),
@@ -102,15 +105,86 @@ pub(super) fn build_bar_rating(state: &App) -> gtk::Box {
         button.add_css_class("flat");
         button.set_tooltip_text(Some(tip));
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| rate_from_bar(&state, Action::Flag(flag))
         ));
-        row.append(button);
+        flags.append(button);
     }
-    state.editor_page.pick.set_margin_start(6);
     state.editor_page.pick.add_css_class("flag-pick");
-    row.append(&label_dots(state, |state, label| rate_from_bar(state, Action::Label(label))));
+    let dots = label_dots(state, |state, label| rate_from_bar(state, Action::Label(label)));
+    dots.set_margin_start(0);
+
+    let marks = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    marks.append(&stars);
+    marks.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    marks.append(&flags);
+    marks.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    marks.append(&dots);
+    row.append(&mark_menu(&marks));
     row
+}
+
+fn mark_menu(marks: &gtk::Box) -> gtk::MenuButton {
+    let popover = gtk::Popover::new();
+    popover.set_child(Some(marks));
+    close_on_press(marks.upcast_ref(), &popover);
+
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let rating = gtk::Label::new(Some("\u{2606}"));
+    rating.set_widget_name("face-rating");
+    let flag = gtk::Image::from_icon_name("emoji-flags-symbolic");
+    flag.set_widget_name("face-flag");
+    flag.set_visible(false);
+    let label = gtk::Image::from_icon_name("media-record-symbolic");
+    label.set_widget_name("face-label");
+    label.set_visible(false);
+    face.append(&flag);
+    face.append(&rating);
+    face.append(&label);
+    let button = gtk::MenuButton::new();
+    button.add_css_class("flat");
+    button.add_css_class("marks-face");
+    button.set_always_show_arrow(true);
+    button.set_child(Some(&face));
+    button.set_tooltip_text(Some("Rating, Pick or Reject, and Colour Label (1–5, P, X, 6–9)"));
+    button.set_popover(Some(&popover));
+    button
+}
+
+fn close_on_press(root: &gtk::Widget, popover: &gtk::Popover) {
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        match widget.downcast_ref::<gtk::Button>() {
+            Some(button) => {
+                button.connect_clicked(glib::clone!(
+                    #[weak]
+                    popover,
+                    move |_| popover.popdown()
+                ));
+            }
+            None => close_on_press(&widget, popover),
+        }
+        child = widget.next_sibling();
+    }
+}
+
+fn face(state: &App, name: &str) -> Option<gtk::Widget> {
+    let mut pending = vec![state.editor_page.rating.clone().upcast::<gtk::Widget>()];
+    while let Some(widget) = pending.pop() {
+        if widget.widget_name() == name {
+            return Some(widget);
+        }
+        if widget.is::<gtk::Popover>() {
+            continue;
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            child = current.next_sibling();
+            pending.push(current);
+        }
+    }
+    None
 }
 
 pub(super) fn label_dots(state: &App, press: fn(&App, Label)) -> gtk::Box {
@@ -125,7 +199,8 @@ pub(super) fn label_dots(state: &App, press: fn(&App, Label)) -> gtk::Box {
         dot.add_css_class(&format!("label-{}", label.name()));
         dot.set_tooltip_text(Some(&format!("{} ({})", label.word(), label.key().unwrap_or_default())));
         dot.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| press(&state, label)
         ));
         dots.append(&dot);
@@ -136,6 +211,9 @@ pub(super) fn label_dots(state: &App, press: fn(&App, Label)) -> gtk::Box {
 pub(super) fn paint_label_dots(row: &gtk::Widget, label: Label) {
     let mut child = row.first_child();
     while let Some(widget) = child {
+        if widget.first_child().is_some() && widget.widget_name() != "label-dots" {
+            paint_label_dots(&widget, label);
+        }
         if widget.widget_name() == "label-dots" {
             let mut dot = widget.first_child();
             for each in Label::ALL {
@@ -150,10 +228,20 @@ pub(super) fn paint_label_dots(row: &gtk::Widget, label: Label) {
 
 pub(super) fn show_label(state: &App, label: Label) {
     paint_label_dots(state.editor_page.rating.upcast_ref(), label);
+    if let Some(face) = face(state, "face-label") {
+        for each in Label::ALL {
+            face.remove_css_class(&format!("label-{}", each.name()));
+        }
+        face.set_visible(label != Label::None);
+        if label != Label::None {
+            face.add_css_class(&format!("label-{}", label.name()));
+        }
+    }
 }
 
 fn rate_from_bar(state: &App, action: Action) {
-    let now = audit::open_id(state).and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| (photo.rating, photo.flag, photo.label)));
+    let now = audit::open_id(state)
+        .and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| (photo.rating, photo.flag, photo.label)));
     let action = match (action, now) {
         (Action::Rate(value), Some((rating, _, _))) if rating == value => Action::Rate(0),
         (Action::Flag(flag), Some((_, now, _))) if now == flag => Action::Flag(Flag::None),
@@ -187,6 +275,19 @@ pub(super) fn show_rating(state: &App, rating: u8, flag: Flag) {
     mark(&page.reject, "rejected", flag == Flag::Rejected);
 
     mark(&page.rating, "rejected", flag == Flag::Rejected);
+    if let Some(face) = face(state, "face-rating").and_downcast::<gtk::Label>() {
+        face.set_label(&match rating {
+            0 => "\u{2606}".to_string(),
+            n => format!("\u{2605}{n}"),
+        });
+        mark(&face, "rated", rating > 0);
+        mark(&face, "rejected", flag == Flag::Rejected);
+    }
+    if let Some(face) = face(state, "face-flag").and_downcast::<gtk::Image>() {
+        face.set_icon_name(Some(if flag == Flag::Rejected { "window-close-symbolic" } else { "emoji-flags-symbolic" }));
+        face.set_visible(flag != Flag::None);
+        mark(&face, "rejected", flag == Flag::Rejected);
+    }
 }
 
 pub(super) fn name_icon_buttons(root: &gtk::Widget) {
@@ -213,8 +314,10 @@ pub(super) fn name_icon_buttons(root: &gtk::Widget) {
 pub(super) fn install_rating_shortcuts(state: &App, window: &adw::ApplicationWindow) {
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
-        #[strong] window,
+        #[strong]
+        state,
+        #[strong]
+        window,
         move |_, key, _, modifiers| {
             if state.stack.visible_child_name().as_deref() == Some("editor") {
                 return editor_key(&state, &window, key, modifiers);
@@ -229,9 +332,11 @@ pub(super) fn install_rating_shortcuts(state: &App, window: &adw::ApplicationWin
     ));
     window.add_controller(keys);
     window.add_controller(hold_for_before(state));
+    window.add_controller(tidy::space_key(state));
 
     window.connect_is_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |window| {
             if !window.is_active() {
                 state.editor_page.before.set_active(false);
@@ -246,9 +351,12 @@ fn hold_for_before(state: &App) -> gtk::EventControllerKey {
     let before_auto: Rc<Cell<bool>> = Rc::default();
     hold.set_propagation_phase(gtk::PropagationPhase::Capture);
     hold.connect_key_pressed(glib::clone!(
-        #[strong] state,
-        #[strong] matte_was,
-        #[strong] before_auto,
+        #[strong]
+        state,
+        #[strong]
+        matte_was,
+        #[strong]
+        before_auto,
         move |controller, key, _, modifiers| {
             let typing = controller
                 .widget()
@@ -276,8 +384,10 @@ fn hold_for_before(state: &App) -> gtk::EventControllerKey {
         }
     ));
     hold.connect_key_released(glib::clone!(
-        #[strong] state,
-        #[strong] before_auto,
+        #[strong]
+        state,
+        #[strong]
+        before_auto,
         move |_, key, _, _| {
             if key == gtk::gdk::Key::space && before_auto.replace(false) {
                 end_before_auto(&state);
@@ -303,12 +413,13 @@ fn editor_key(
 ) -> glib::Propagation {
 
     if key == gtk::gdk::Key::Escape && state.mask_overlay.selected_mask.get().is_some() {
-        leave_mask(&state);
+        leave_mask(state);
         return glib::Propagation::Stop;
     }
 
     if key == gtk::gdk::Key::Escape {
-        let typing = gtk::prelude::GtkWindowExt::focus(window).is_some_and(|focus| focus.is::<gtk::Editable>() || focus.is::<gtk::Text>());
+        let typing = gtk::prelude::GtkWindowExt::focus(window)
+            .is_some_and(|focus| focus.is::<gtk::Editable>() || focus.is::<gtk::Text>());
         if typing {
             return glib::Propagation::Proceed;
         }
@@ -321,11 +432,11 @@ fn editor_key(
 
     match key {
         gtk::gdk::Key::Left | gtk::gdk::Key::Page_Up => {
-            step_photo(&state, false);
+            step_photo(state, false);
             return glib::Propagation::Stop;
         }
         gtk::gdk::Key::Right | gtk::gdk::Key::Page_Down => {
-            step_photo(&state, true);
+            step_photo(state, true);
             return glib::Propagation::Stop;
         }
         _ => {}
@@ -333,9 +444,7 @@ fn editor_key(
 
     if !modifiers.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) {
         let action = match key.to_unicode() {
-            Some(digit @ '0'..='5') => {
-                Some(Action::Rate(digit as u8 - b'0'))
-            }
+            Some(digit @ '0'..='5') => Some(Action::Rate(digit as u8 - b'0')),
 
             Some(digit @ '6'..='9') => Label::from_key(digit as u8 - b'0').map(Action::Label),
             Some('p' | 'P') => Some(Action::Flag(Flag::Picked)),
@@ -344,23 +453,23 @@ fn editor_key(
             _ => None,
         };
         if let Some(action) = action {
-            let open: Vec<i64> = audit::open_id(&state).into_iter().collect();
-            rate_open_photo(&state, toggled(&state, &open, action));
+            let open: Vec<i64> = audit::open_id(state).into_iter().collect();
+            rate_open_photo(state, toggled(state, &open, action));
             return glib::Propagation::Stop;
         }
 
         if matches!(key.to_unicode(), Some('g' | 'G')) {
-            cycle_guides(&state);
+            cycle_guides(state);
             return glib::Propagation::Stop;
         }
 
         if matches!(key.to_unicode(), Some('i' | 'I')) {
-            toggle_info(&state);
+            toggle_info(state);
             return glib::Propagation::Stop;
         }
 
         if matches!(key.to_unicode(), Some('a' | 'A')) && !modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
-            auto_press(&state);
+            auto_press(state);
             return glib::Propagation::Stop;
         }
     }
@@ -369,7 +478,7 @@ fn editor_key(
         if let Some(digit @ '1'..='9') = key.to_unicode() {
             let index = digit as usize - '1' as usize;
             if let Some((name, _, _, _)) = PANEL_TABS.get(index) {
-                show_panel_tab(&state, name);
+                show_panel_tab(state, name);
                 return glib::Propagation::Stop;
             }
         }
@@ -378,31 +487,31 @@ fn editor_key(
     if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
         return glib::Propagation::Proceed;
     }
-    return match key.to_unicode() {
+    match key.to_unicode() {
 
         Some('c' | 'C') if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) => {
-            exporting::copy_photo(&state, open_job(&state));
+            exporting::copy_photo(state, open_job(state));
             glib::Propagation::Stop
         }
         Some('c' | 'C') => {
-            copy_settings(&state);
+            copy_settings(state);
             glib::Propagation::Stop
         }
         Some('v' | 'V') => {
-            paste_settings(&state, &window, false);
+            paste_settings(state, window, false);
             glib::Propagation::Stop
         }
         Some('z') => {
-            step_history(&state, false);
+            step_history(state, false);
             glib::Propagation::Stop
         }
 
         Some('Z') => {
-            step_history(&state, true);
+            step_history(state, true);
             glib::Propagation::Stop
         }
         _ => glib::Propagation::Proceed,
-    };
+    }
 }
 
 fn library_key(
@@ -413,25 +522,30 @@ fn library_key(
 ) -> glib::Propagation {
 
     if state.loupe.at.get().is_none() && key == gtk::gdk::Key::space {
-        open_loupe(&state);
+        open_loupe(state);
         return glib::Propagation::Stop;
     }
 
-    if state.loupe.at.get().is_none() && matches!(key, gtk::gdk::Key::c | gtk::gdk::Key::C)
-        && !modifiers.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK | gtk::gdk::ModifierType::SUPER_MASK)
+    if state.loupe.at.get().is_none()
+        && matches!(key, gtk::gdk::Key::c | gtk::gdk::Key::C)
+        && !modifiers.intersects(
+            gtk::gdk::ModifierType::CONTROL_MASK
+                | gtk::gdk::ModifierType::ALT_MASK
+                | gtk::gdk::ModifierType::SUPER_MASK,
+        )
     {
-        open_compare(&state);
+        open_compare(state);
         return glib::Propagation::Stop;
     }
 
     if modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
         return match key.to_unicode() {
             Some('c' | 'C') if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) => {
-                exporting::copy_photo(&state, exporting::copy_job(&state));
+                exporting::copy_photo(state, exporting::copy_job(state));
                 glib::Propagation::Stop
             }
             Some('v' | 'V') => {
-                paste_settings(&state, &window, false);
+                paste_settings(state, window, false);
                 glib::Propagation::Stop
             }
             _ => glib::Propagation::Proceed,
@@ -439,13 +553,15 @@ fn library_key(
     }
 
     if matches!(key, gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete) {
-        confirm_delete(&state, &window);
+        confirm_delete(state, window);
         return glib::Propagation::Stop;
     }
 
     let action = match key.to_unicode() {
         Some(digit @ '0'..='5') => Action::Rate(digit as u8 - b'0'),
-        Some(digit @ '6'..='9') if !modifiers.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) => {
+        Some(digit @ '6'..='9')
+            if !modifiers.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) =>
+        {
             match Label::from_key(digit as u8 - b'0') {
                 Some(label) => Action::Label(label),
                 None => return glib::Propagation::Proceed,
@@ -457,8 +573,8 @@ fn library_key(
         _ => return glib::Propagation::Proceed,
     };
 
-    apply_to_selection(&state, toggled(&state, &selected_ids(&state), action));
-    refresh_loupe_bar(&state);
+    apply_to_selection(state, toggled(state, &selected_ids(state), action));
+    refresh_loupe_bar(state);
     glib::Propagation::Stop
 }
 
@@ -505,7 +621,10 @@ pub(super) fn apply_to_ids(state: &App, ids: &[i64], action: Action) {
     note_mark(state, ids, action);
     if state.loupe.at.get().is_some() {
         let cards = state.grid.cards.borrow();
-        let before = ids.iter().filter_map(|id| cards.get(id).map(|photo| (*id, photo.rating, photo.flag, photo.label))).collect();
+        let before = ids
+            .iter()
+            .filter_map(|id| cards.get(id).map(|photo| (*id, photo.rating, photo.flag, photo.label)))
+            .collect();
         state.loupe.undo.borrow_mut().push(before);
     }
 

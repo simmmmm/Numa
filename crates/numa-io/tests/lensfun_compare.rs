@@ -1,9 +1,7 @@
 use numa_io::lensfun::{profile_in, Database};
 use std::path::Path;
 
-const RADII: [f32; 9] = [
-    0.35352114, 0.5, 0.6126761, 0.7070423, 0.7908451, 0.86619717, 0.93521124, 1.0, 1.0605633,
-];
+const RADII: [f32; 9] = [0.35352114, 0.5, 0.6126761, 0.7070423, 0.7908451, 0.86619717, 0.93521124, 1.0, 1.0605633];
 
 fn dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/lensfun"))
@@ -18,7 +16,16 @@ struct Old {
     transmission: Vec<f32>,
 }
 
-fn old(db: &lensfun::Database, make: &str, camera: &str, model: &str, focal: f32, aperture: f32, w: u32, h: u32) -> Option<Old> {
+fn old(
+    db: &lensfun::Database,
+    make: &str,
+    camera: &str,
+    model: &str,
+    focal: f32,
+    aperture: f32,
+    w: u32,
+    h: u32,
+) -> Option<Old> {
     let body = db.find_cameras(Some(make), camera).into_iter().next()?;
     let lens = *db.find_lenses(Some(body), model).first()?;
     let mut modifier = lensfun::Modifier::new(lens, focal, lens.crop_factor, w, h, false);
@@ -30,7 +37,14 @@ fn old(db: &lensfun::Database, make: &str, camera: &str, model: &str, focal: f32
     }
     let (cx, cy) = ((w - 1) as f32 / 2.0, (h - 1) as f32 / 2.0);
     let radius = |x: f32, y: f32| (x - cx).hypot(y - cy);
-    let mut out = Old { model: lens.model.clone(), crop: lens.crop_factor, distortion: vec![], red: vec![], blue: vec![], transmission: vec![] };
+    let mut out = Old {
+        model: lens.model.clone(),
+        crop: lens.crop_factor,
+        distortion: vec![],
+        red: vec![],
+        blue: vec![],
+        transmission: vec![],
+    };
     for r in RADII {
         let (x, y) = (cx + r * cx, cy + r * cy);
         if bends {
@@ -59,7 +73,8 @@ fn old(db: &lensfun::Database, make: &str, camera: &str, model: &str, focal: f32
 }
 
 fn identity(distortion: &[f32], red: &[f32], blue: &[f32], transmission: &[f32]) -> bool {
-    distortion.iter().chain(red).chain(blue).all(|d| d.abs() < 1e-6) && transmission.iter().all(|t| (t - 1.0).abs() < 1e-6)
+    distortion.iter().chain(red).chain(blue).all(|d| d.abs() < 1e-6)
+        && transmission.iter().all(|t| (t - 1.0).abs() < 1e-6)
 }
 
 fn worst(a: &[f32], b: &[f32]) -> f32 {
@@ -123,13 +138,25 @@ fn numa_agrees_with_lensfun_rs() {
 
                         let off = |crop: f32| (body.crop / crop).ln().abs();
                         match &ours_lens {
-                            Some((model, crop)) if model.eq_ignore_ascii_case(&a.model) && off(*crop) <= off(a.crop) => both_valid += 1,
+                            Some((model, crop))
+                                if model.eq_ignore_ascii_case(&a.model) && off(*crop) <= off(a.crop) =>
+                            {
+                                both_valid += 1
+                            }
 
-                            Some((model, _)) if model.eq_ignore_ascii_case(&lens.model) && !a.model.eq_ignore_ascii_case(&lens.model) => both_valid += 1,
+                            Some((model, _))
+                                if model.eq_ignore_ascii_case(&lens.model)
+                                    && !a.model.eq_ignore_ascii_case(&lens.model) =>
+                            {
+                                both_valid += 1
+                            }
                             _ => {
                                 other_lens += 1;
                                 if verbose {
-                                    println!("lens: {label}: lensfun-rs {} @{} / Numa {:?}", a.model, a.crop, ours_lens);
+                                    println!(
+                                        "lens: {label}: lensfun-rs {} @{} / Numa {:?}",
+                                        a.model, a.crop, ours_lens
+                                    );
                                 }
                             }
                         }
@@ -144,7 +171,8 @@ fn numa_agrees_with_lensfun_rs() {
                         }
                         continue;
                     };
-                    let note = |all: &mut Vec<(f32, String)>, err: f32, what: &str| all.push((err, format!("{label} {what}")));
+                    let note =
+                        |all: &mut Vec<(f32, String)>, err: f32, what: &str| all.push((err, format!("{label} {what}")));
                     note(&mut dist, worst(&a.distortion, &b.distortion), "distortion");
                     let t = worst(&a.red, &b.red).max(worst(&a.blue, &b.blue));
                     note(&mut tca, t, "tca");
@@ -158,7 +186,13 @@ fn numa_agrees_with_lensfun_rs() {
     for (name, all) in [("distortion (percentage points)", &mut dist), ("tca", &mut tca), ("transmission", &mut vig)] {
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
         let over = |t: f32| all.iter().filter(|e| e.0 > t).count();
-        println!("{name}: worst {:.2e} at {}; over 1e-3: {}, over 1e-4: {}", all[0].0, all[0].1, over(1e-3), over(1e-4));
+        println!(
+            "{name}: worst {:.2e} at {}; over 1e-3: {}, over 1e-4: {}",
+            all[0].0,
+            all[0].1,
+            over(1e-3),
+            over(1e-4)
+        );
         if verbose {
             for e in all.iter().take(15) {
                 println!("   {:.2e} {}", e.0, e.1);

@@ -30,7 +30,10 @@ mod tests {
 
     #[test]
     fn a_pill_colours_its_stars_and_its_pick() {
-        assert_eq!(markup("★ 4  ⚑"), format!("<span foreground=\"{STAR}\">★ 4</span>  <span foreground=\"{PICK}\">⚑</span>"));
+        assert_eq!(
+            markup("★ 4  ⚑"),
+            format!("<span foreground=\"{STAR}\">★ 4</span>  <span foreground=\"{PICK}\">⚑</span>")
+        );
         assert_eq!(markup("✕"), "✕");
         assert_eq!(markup("☆ 3  soft"), "☆ 3  soft");
     }

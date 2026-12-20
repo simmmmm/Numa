@@ -22,7 +22,12 @@ pub struct Info {
 }
 
 pub fn tidy_keyword(keyword: &str) -> String {
-    keyword.split([LEVEL, '>']).map(str::trim).filter(|level| !level.is_empty()).collect::<Vec<_>>().join(&LEVEL.to_string())
+    keyword
+        .split([LEVEL, '>'])
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .collect::<Vec<_>>()
+        .join(&LEVEL.to_string())
 }
 
 pub fn keywords_from(typed: &str) -> Vec<String> {
@@ -33,7 +38,12 @@ impl Info {
 
     pub fn tidy(&self) -> Info {
         let mut seen = std::collections::HashSet::new();
-        let keywords = self.keywords.iter().map(|keyword| tidy_keyword(keyword)).filter(|keyword| !keyword.is_empty() && seen.insert(keyword.to_lowercase())).collect();
+        let keywords = self
+            .keywords
+            .iter()
+            .map(|keyword| tidy_keyword(keyword))
+            .filter(|keyword| !keyword.is_empty() && seen.insert(keyword.to_lowercase()))
+            .collect();
         let line = |text: &str| text.replace(['\r', '\n'], " ").trim().to_string();
         Info { title: line(&self.title), copyright: line(&self.copyright), location: line(&self.location), keywords }
     }
@@ -47,21 +57,35 @@ impl Info {
         if long(&self.title) || long(&self.copyright) || long(&self.location) {
             return Some(format!("A title, copyright or location is at most {INFO_LIMIT} characters."));
         }
-        if self.keywords.len() > KEYWORDS_LIMIT || self.keywords.iter().any(|keyword| keyword.chars().count() > KEYWORD_LIMIT) {
-            return Some(format!("A photo has at most {KEYWORDS_LIMIT} keywords, each at most {KEYWORD_LIMIT} characters."));
+        if self.keywords.len() > KEYWORDS_LIMIT
+            || self.keywords.iter().any(|keyword| keyword.chars().count() > KEYWORD_LIMIT)
+        {
+            return Some(format!(
+                "A photo has at most {KEYWORDS_LIMIT} keywords, each at most {KEYWORD_LIMIT} characters."
+            ));
         }
         None
     }
 
     pub fn every_level(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
-        self.keywords.iter().flat_map(|keyword| keyword.split(LEVEL)).filter(|level| seen.insert(level.to_lowercase())).map(str::to_string).collect()
+        self.keywords
+            .iter()
+            .flat_map(|keyword| keyword.split(LEVEL))
+            .filter(|level| seen.insert(level.to_lowercase()))
+            .map(str::to_string)
+            .collect()
     }
 
     pub fn filled_from(&self, other: &Info) -> Info {
         let or = |mine: &str, theirs: &str| if mine.trim().is_empty() { theirs.to_string() } else { mine.to_string() };
-        Info { title: or(&self.title, &other.title), copyright: or(&self.copyright, &other.copyright), location: or(&self.location, &other.location), ..self.clone() }
-            .with_keywords(&other.keywords)
+        Info {
+            title: or(&self.title, &other.title),
+            copyright: or(&self.copyright, &other.copyright),
+            location: or(&self.location, &other.location),
+            ..self.clone()
+        }
+        .with_keywords(&other.keywords)
     }
 
     pub fn leaves(&self) -> Vec<&str> {
@@ -73,7 +97,8 @@ impl Info {
     }
 
     pub fn says(&self, words: &str) -> bool {
-        let all = format!("{}\n{}\n{}\n{}", self.title, self.copyright, self.location, self.keywords.join("\n")).to_lowercase();
+        let all = format!("{}\n{}\n{}\n{}", self.title, self.copyright, self.location, self.keywords.join("\n"))
+            .to_lowercase();
         let mut words = words.split_whitespace().map(str::to_lowercase).peekable();
         words.peek().is_some() && words.all(|word| all.contains(&word))
     }
@@ -89,13 +114,14 @@ impl Info {
     }
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
-}
-
 pub(super) fn read(row: &rusqlite::Row) -> rusqlite::Result<Info> {
     let keywords: String = row.get(3)?;
-    Ok(Info { title: row.get(0)?, copyright: row.get(1)?, location: row.get(2)?, keywords: keywords.lines().map(str::to_string).collect() })
+    Ok(Info {
+        title: row.get(0)?,
+        copyright: row.get(1)?,
+        location: row.get(2)?,
+        keywords: keywords.lines().map(str::to_string).collect(),
+    })
 }
 
 impl Catalog {
@@ -111,7 +137,7 @@ impl Catalog {
     }
 
     pub fn set_info(&self, photo_id: i64, info: &Info) -> Result<(), String> {
-        self.write_info(photo_id, info, now())
+        self.write_info(photo_id, info, super::now())
     }
 
     pub(super) fn write_info(&self, photo_id: i64, info: &Info, at: i64) -> Result<(), String> {
@@ -146,8 +172,13 @@ impl Catalog {
 
     pub fn infos(&self, library_id: i64) -> Result<HashMap<i64, (Info, i64)>, String> {
         let open = self.library(library_id)?;
-        let mut statement = open.conn.prepare("SELECT title, copyright, location, keywords, changed, photo_id FROM photo_info").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((global_id(library_id, row.get(5)?), (read(row)?, row.get(4)?)))).map_err(text)?;
+        let mut statement = open
+            .conn
+            .prepare("SELECT title, copyright, location, keywords, changed, photo_id FROM photo_info")
+            .map_err(text)?;
+        let rows = statement
+            .query_map([], |row| Ok((global_id(library_id, row.get(5)?), (read(row)?, row.get(4)?))))
+            .map_err(text)?;
         rows.collect::<Result<_, _>>().map_err(text)
     }
 
@@ -193,7 +224,11 @@ mod tests {
         assert_eq!(tidy_keyword(" Places | Japan|Kyoto| "), "Places|Japan|Kyoto");
         assert_eq!(tidy_keyword("Places > Japan"), "Places|Japan");
         assert_eq!(keywords_from("beach, Places|Spain; \n sunset,,"), ["beach", "Places|Spain", "sunset"]);
-        let info = Info { keywords: vec!["Places|Japan|Kyoto".into(), "places|japan|kyoto".into(), "Japan".into(), " ".into()], ..Info::default() }.tidy();
+        let info = Info {
+            keywords: vec!["Places|Japan|Kyoto".into(), "places|japan|kyoto".into(), "Japan".into(), " ".into()],
+            ..Info::default()
+        }
+        .tidy();
         assert_eq!(info.keywords, ["Places|Japan|Kyoto", "Japan"], "each once whatever its case");
         assert_eq!(info.every_level(), ["Places", "Japan", "Kyoto"]);
         assert_eq!(info.leaves(), ["Kyoto", "Japan"]);
@@ -202,7 +237,10 @@ mod tests {
         assert!(!info.filed_under("Spain"));
         assert!(info.says("KYOTO places"));
         assert!(!info.says("  "));
-        assert_eq!(info.with_keywords(&["Temple".into(), "japan".into()]).keywords, ["Places|Japan|Kyoto", "Japan", "Temple"]);
+        assert_eq!(
+            info.with_keywords(&["Temple".into(), "japan".into()]).keywords,
+            ["Places|Japan|Kyoto", "Japan", "Temple"]
+        );
     }
 
     #[test]
@@ -210,7 +248,12 @@ mod tests {
         let (catalog, library, dir) = catalog_with("kept", &["A.JPG", "B.JPG"]);
         let (a, b) = (id_of(&catalog, &library, "A.JPG"), id_of(&catalog, &library, "B.JPG"));
         assert!(catalog.info(a).unwrap().is_empty());
-        let typed = Info { title: " The ferry\n".into(), copyright: "© Sam".into(), location: "Harbour".into(), keywords: vec!["Boats".into(), "Places | Coast".into()] };
+        let typed = Info {
+            title: " The ferry\n".into(),
+            copyright: "© Sam".into(),
+            location: "Harbour".into(),
+            keywords: vec!["Boats".into(), "Places | Coast".into()],
+        };
         catalog.write_info(a, &typed, 100).unwrap();
         catalog.write_info(a, &typed, 200).unwrap();
         catalog.add_keywords(&[b], &["Boats".into()]).unwrap();
@@ -221,7 +264,10 @@ mod tests {
         assert_eq!(kept.title, "The ferry");
         assert_eq!(kept.keywords, ["Boats", "Places|Coast"]);
         assert_eq!(catalog.infos(library.id).unwrap()[&a].1, 100);
-        assert_eq!(catalog.keyword_counts(library.id).unwrap(), [("Boats".to_string(), 2), ("Places|Coast".to_string(), 1)]);
+        assert_eq!(
+            catalog.keyword_counts(library.id).unwrap(),
+            [("Boats".to_string(), 2), ("Places|Coast".to_string(), 1)]
+        );
         assert_eq!(catalog.descriptions(&[a]).unwrap()[&a].info, kept, "and it is what an export says");
 
         assert!(catalog.set_info(a, &Info { title: "x".repeat(INFO_LIMIT + 1), ..Info::default() }).is_err());

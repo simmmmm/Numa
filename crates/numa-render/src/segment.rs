@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use image::{imageops, RgbImage};
 use numa_infer::Model;
 
+use crate::local::{self, Plane};
 use numa_core::mask::Alpha;
 use rayon::prelude::*;
-use crate::local::{self, Plane};
 
 const EDGE: usize = 1024;
 
@@ -98,10 +98,7 @@ impl Segmentation {
             n += 1;
         }
         (n > 0).then(|| {
-            [
-                ((x / n as f64 + 0.5) / self.width as f64) as f32,
-                ((y / n as f64 + 0.5) / self.height as f64) as f32,
-            ]
+            [((x / n as f64 + 0.5) / self.width as f64) as f32, ((y / n as f64 + 0.5) / self.height as f64) as f32]
         })
     }
 
@@ -200,11 +197,7 @@ impl Segmentation {
     }
 
     pub fn coarse(&self, classes: &[u16]) -> Plane {
-        let mut coarse = Plane::new(
-            self.width,
-            self.height,
-            vec![0.0; self.width * self.height],
-        );
+        let mut coarse = Plane::new(self.width, self.height, vec![0.0; self.width * self.height]);
         for class in classes {
             let offset = *class as usize * self.width * self.height;
             let Some(plane) = self.probability.get(offset..offset + coarse.data.len()) else {
@@ -220,14 +213,11 @@ impl Segmentation {
 
     pub fn found(&self) -> Vec<Found> {
         let present = self.present();
-        let share_of = |class: u16| {
-            present.iter().find(|(c, _)| *c == class).map(|(_, share)| *share).unwrap_or(0.0)
-        };
+        let share_of = |class: u16| present.iter().find(|(c, _)| *c == class).map(|(_, share)| *share).unwrap_or(0.0);
 
         let mut found: Vec<Found> = Vec::new();
         for (name, classes) in PRESETS {
-            let here: Vec<u16> =
-                classes.iter().copied().filter(|class| share_of(*class) > 0.001).collect();
+            let here: Vec<u16> = classes.iter().copied().filter(|class| share_of(*class) > 0.001).collect();
             let share: f32 = here.iter().map(|class| share_of(*class)).sum();
             if share >= FOUND_FLOOR {
                 found.push(Found { name: name.to_string(), classes: here, share });
@@ -333,10 +323,7 @@ pub fn of(image: &RgbImage) -> Option<Segmentation> {
     let logits = &outputs[0];
     let shape = logits.shape();
     if shape.len() != 4 || shape[1] != LABELS.len() {
-        log::warn!(
-            "the segmentation model answered with {shape:?}, not a grid of {} classes",
-            LABELS.len()
-        );
+        log::warn!("the segmentation model answered with {shape:?}, not a grid of {} classes", LABELS.len());
         return None;
     }
     let (classes, height, width) = (shape[1], shape[2], shape[3]);
@@ -399,12 +386,7 @@ pub(crate) fn luminance(image: &RgbImage, long_edge: usize) -> Plane {
     Plane::new(
         width as usize,
         height as usize,
-        small
-            .pixels()
-            .map(|p| {
-                (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0
-            })
-            .collect(),
+        small.pixels().map(|p| (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0).collect(),
     )
 }
 
@@ -516,7 +498,10 @@ pub enum Named {
 
     Preset(&'static str),
 
-    Classes { labels: Vec<&'static str>, more: usize },
+    Classes {
+        labels: Vec<&'static str>,
+        more: usize,
+    },
     Empty,
 }
 
@@ -551,25 +536,156 @@ pub fn label(class: u16) -> Option<&'static str> {
 }
 
 pub const LABELS: [&str; 150] = [
-    "wall", "building", "sky", "floor", "tree", "ceiling", "road", "bed", "windowpane",
-    "grass", "cabinet", "sidewalk", "person", "earth", "door", "table", "mountain", "plant",
-    "curtain", "chair", "car", "water", "painting", "sofa", "shelf", "house", "sea",
-    "mirror", "rug", "field", "armchair", "seat", "fence", "desk", "rock", "wardrobe",
-    "lamp", "bathtub", "railing", "cushion", "base", "box", "column", "signboard",
-    "chest of drawers", "counter", "sand", "sink", "skyscraper", "fireplace", "refrigerator",
-    "grandstand", "path", "stairs", "runway", "case", "pool table", "pillow", "screen door",
-    "stairway", "river", "bridge", "bookcase", "blind", "coffee table", "toilet", "flower",
-    "book", "hill", "bench", "countertop", "stove", "palm", "kitchen island", "computer",
-    "swivel chair", "boat", "bar", "arcade machine", "hovel", "bus", "towel", "light",
-    "truck", "tower", "chandelier", "awning", "streetlight", "booth", "television receiver",
-    "airplane", "dirt track", "apparel", "pole", "land", "bannister", "escalator",
-    "ottoman", "bottle", "buffet", "poster", "stage", "van", "ship", "fountain",
-    "conveyer belt", "canopy", "washer", "plaything", "swimming pool", "stool", "barrel",
-    "basket", "waterfall", "tent", "bag", "minibike", "cradle", "oven", "ball", "food",
-    "step", "tank", "trade name", "microwave", "pot", "animal", "bicycle", "lake",
-    "dishwasher", "screen", "blanket", "sculpture", "hood", "sconce", "vase",
-    "traffic light", "tray", "ashcan", "fan", "pier", "crt screen", "plate", "monitor",
-    "bulletin board", "shower", "radiator", "glass", "clock", "flag",
+    "wall",
+    "building",
+    "sky",
+    "floor",
+    "tree",
+    "ceiling",
+    "road",
+    "bed",
+    "windowpane",
+    "grass",
+    "cabinet",
+    "sidewalk",
+    "person",
+    "earth",
+    "door",
+    "table",
+    "mountain",
+    "plant",
+    "curtain",
+    "chair",
+    "car",
+    "water",
+    "painting",
+    "sofa",
+    "shelf",
+    "house",
+    "sea",
+    "mirror",
+    "rug",
+    "field",
+    "armchair",
+    "seat",
+    "fence",
+    "desk",
+    "rock",
+    "wardrobe",
+    "lamp",
+    "bathtub",
+    "railing",
+    "cushion",
+    "base",
+    "box",
+    "column",
+    "signboard",
+    "chest of drawers",
+    "counter",
+    "sand",
+    "sink",
+    "skyscraper",
+    "fireplace",
+    "refrigerator",
+    "grandstand",
+    "path",
+    "stairs",
+    "runway",
+    "case",
+    "pool table",
+    "pillow",
+    "screen door",
+    "stairway",
+    "river",
+    "bridge",
+    "bookcase",
+    "blind",
+    "coffee table",
+    "toilet",
+    "flower",
+    "book",
+    "hill",
+    "bench",
+    "countertop",
+    "stove",
+    "palm",
+    "kitchen island",
+    "computer",
+    "swivel chair",
+    "boat",
+    "bar",
+    "arcade machine",
+    "hovel",
+    "bus",
+    "towel",
+    "light",
+    "truck",
+    "tower",
+    "chandelier",
+    "awning",
+    "streetlight",
+    "booth",
+    "television receiver",
+    "airplane",
+    "dirt track",
+    "apparel",
+    "pole",
+    "land",
+    "bannister",
+    "escalator",
+    "ottoman",
+    "bottle",
+    "buffet",
+    "poster",
+    "stage",
+    "van",
+    "ship",
+    "fountain",
+    "conveyer belt",
+    "canopy",
+    "washer",
+    "plaything",
+    "swimming pool",
+    "stool",
+    "barrel",
+    "basket",
+    "waterfall",
+    "tent",
+    "bag",
+    "minibike",
+    "cradle",
+    "oven",
+    "ball",
+    "food",
+    "step",
+    "tank",
+    "trade name",
+    "microwave",
+    "pot",
+    "animal",
+    "bicycle",
+    "lake",
+    "dishwasher",
+    "screen",
+    "blanket",
+    "sculpture",
+    "hood",
+    "sconce",
+    "vase",
+    "traffic light",
+    "tray",
+    "ashcan",
+    "fan",
+    "pier",
+    "crt screen",
+    "plate",
+    "monitor",
+    "bulletin board",
+    "shower",
+    "radiator",
+    "glass",
+    "clock",
+    "flag",
 ];
 
 #[cfg(test)]
@@ -694,8 +810,7 @@ mod tests {
     #[test]
     #[ignore]
     fn another_segmenter_on_a_frame() {
-        let (Ok(model), Ok(photo), Ok(out)) =
-            (std::env::var("MODEL"), std::env::var("PHOTO"), std::env::var("OUT"))
+        let (Ok(model), Ok(photo), Ok(out)) = (std::env::var("MODEL"), std::env::var("PHOTO"), std::env::var("OUT"))
         else {
             return;
         };
@@ -751,7 +866,8 @@ mod tests {
             }
         }
         let cells = (w * h) as f32;
-        let mut seen: Vec<(usize, f32)> = counts.iter().enumerate().map(|(c, n)| (c, *n as f32 / cells)).filter(|(_, f)| *f > 0.0005).collect();
+        let mut seen: Vec<(usize, f32)> =
+            counts.iter().enumerate().map(|(c, n)| (c, *n as f32 / cells)).filter(|(_, f)| *f > 0.0005).collect();
         seen.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
         for (c, f) in seen.iter().take(10) {
             println!("  class {c:>3} {:<14} {:>6.2}%", label(*c as u16).unwrap_or("?"), f * 100.0);
@@ -785,9 +901,7 @@ mod tests {
                 let share = embedding
                     .at(u, v)
                     .map(|alpha| {
-                        alpha.data.iter().map(|value| *value as f64).sum::<f64>()
-                            / alpha.data.len() as f64
-                            * 100.0
+                        alpha.data.iter().map(|value| *value as f64).sum::<f64>() / alpha.data.len() as f64 * 100.0
                     })
                     .unwrap_or(-1.0);
                 print!("{share:>6.1}");
@@ -819,8 +933,7 @@ mod tests {
         }
 
         let animal = found.alpha(&[126]);
-        let covered: f64 = animal.data.iter().map(|v| *v as f64).sum::<f64>()
-            / animal.data.len() as f64;
+        let covered: f64 = animal.data.iter().map(|v| *v as f64).sum::<f64>() / animal.data.len() as f64;
         println!("\n'Animal' (klasse 126) dekt {:.3}% van het beeld", covered * 100.0);
 
         let at: Vec<f32> = std::env::var("AT")
@@ -832,15 +945,13 @@ mod tests {
         println!("klik op ({u}, {v}) — klasse daar: {}", label(found.class_at(u, v)).unwrap_or("?"));
 
         let (class, region) = found.region_at(u, v);
-        let flood: f64 =
-            region.data.iter().map(|v| *v as f64).sum::<f64>() / region.data.len() as f64;
+        let flood: f64 = region.data.iter().map(|v| *v as f64).sum::<f64>() / region.data.len() as f64;
         println!("  flood fill van klasse {} ({}): {:.3}%", class, label(class).unwrap_or("?"), flood * 100.0);
 
         match crate::sam::encode(&frame) {
             Some(embedding) => match embedding.at(u, v) {
                 Some(alpha) => {
-                    let share: f64 =
-                        alpha.data.iter().map(|v| *v as f64).sum::<f64>() / alpha.data.len() as f64;
+                    let share: f64 = alpha.data.iter().map(|v| *v as f64).sum::<f64>() / alpha.data.len() as f64;
                     println!("  SAM: {:.3}% van het beeld", share * 100.0);
                 }
                 None => println!("  SAM gaf niets terug"),

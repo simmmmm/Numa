@@ -5,13 +5,7 @@ use std::sync::Mutex;
 
 pub const EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "3gp", "webm", "mkv", "avi", "mts"];
 
-fn extension(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?;
-    if name.starts_with("._") {
-        return None;
-    }
-    Some(path.extension()?.to_str()?.to_ascii_lowercase())
-}
+use crate::raw::extension;
 
 pub fn is_video(path: &Path) -> bool {
     extension(path).is_some_and(|ext| EXTENSIONS.contains(&ext.as_str()))
@@ -49,14 +43,23 @@ type Kept = Mutex<HashMap<(PathBuf, i64), Option<Info>>>;
 static KEPT: std::sync::OnceLock<Kept> = std::sync::OnceLock::new();
 
 pub fn probe(path: &Path) -> Option<Info> {
-    let mtime = std::fs::metadata(path).and_then(|meta| meta.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    let mtime = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
     let kept = KEPT.get_or_init(Default::default);
     let key = (path.to_path_buf(), mtime);
     if let Some(known) = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key) {
         return *known;
     }
 
-    let read = std::panic::catch_unwind(|| std::fs::File::open(path).ok().and_then(|mut file| moov(&mut file)).and_then(|moov| info(&moov))).ok().flatten();
+    let read = std::panic::catch_unwind(|| {
+        std::fs::File::open(path).ok().and_then(|mut file| moov(&mut file)).and_then(|moov| info(&moov))
+    })
+    .ok()
+    .flatten();
     kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, read);
     read
 }
@@ -132,9 +135,13 @@ fn info(moov: &[u8]) -> Option<Info> {
                 };
                 info.created = (created as i64 > FROM_1904).then(|| created as i64 - FROM_1904);
 
-                info.seconds = (scale > 0 && length != u32::MAX as u64 && length != u64::MAX).then(|| length as f32 / scale as f32);
+                info.seconds = (scale > 0 && length != u32::MAX as u64 && length != u64::MAX)
+                    .then(|| length as f32 / scale as f32);
             }
-            b"trak" if info.size.is_none() => info.size = boxes(content).into_iter().find(|(kind, _)| *kind == b"tkhd").and_then(|(_, tkhd)| shape(tkhd)),
+            b"trak" if info.size.is_none() => {
+                info.size =
+                    boxes(content).into_iter().find(|(kind, _)| *kind == b"tkhd").and_then(|(_, tkhd)| shape(tkhd))
+            }
             _ => {}
         }
     }
@@ -158,8 +165,13 @@ pub fn stamp(path: &Path) -> crate::exif::Stamp {
     crate::exif::Stamp { taken: probe(path).and_then(|info| info.created), camera: String::new() }
 }
 
-pub fn holds<'a>(files: impl IntoIterator<Item = (i64, &'a Path)>, is_still: impl Fn(&Path) -> bool) -> HashMap<i64, i64> {
-    let key = |path: &Path| (path.parent().map(Path::to_path_buf), path.file_stem().map(|stem| stem.to_string_lossy().to_uppercase()));
+pub fn holds<'a>(
+    files: impl IntoIterator<Item = (i64, &'a Path)>,
+    is_still: impl Fn(&Path) -> bool,
+) -> HashMap<i64, i64> {
+    let key = |path: &Path| {
+        (path.parent().map(Path::to_path_buf), path.file_stem().map(|stem| stem.to_string_lossy().to_uppercase()))
+    };
     let mut stills: HashMap<_, i64> = HashMap::new();
     let mut videos = Vec::new();
     for (id, path) in files {
@@ -223,7 +235,9 @@ mod tests {
     #[test]
     fn a_files_own_length_date_and_shape_are_read_wherever_its_index_is() {
         let created = (FROM_1904 + 1_700_000_000) as u32;
-        let index = [mvhd(created, 600, 6000), boxed(b"trak", &tkhd(0, 0, false)), boxed(b"trak", &tkhd(1920, 1080, true))].concat();
+        let index =
+            [mvhd(created, 600, 6000), boxed(b"trak", &tkhd(0, 0, false)), boxed(b"trak", &tkhd(1920, 1080, true))]
+                .concat();
         for after in [false, true] {
             let read = info(&moov(&mut std::io::Cursor::new(file(&index, after))).unwrap()).unwrap();
             assert_eq!(read.seconds, Some(10.0));

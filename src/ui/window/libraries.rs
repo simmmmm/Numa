@@ -12,7 +12,8 @@ pub(super) fn describe_new_library(state: &App, window: &adw::ApplicationWindow,
             (true, "camera profile found"),
             (false, "no camera profile; colour comes from the matrix in the file, which is fine"),
         ] {
-            let names: Vec<&str> = cameras.iter().filter(|(_, (_, has))| *has == profiled).map(|(name, _)| name.as_str()).collect();
+            let names: Vec<&str> =
+                cameras.iter().filter(|(_, (_, has))| *has == profiled).map(|(name, _)| name.as_str()).collect();
             if !names.is_empty() {
                 lines.push(format!("• {} — {answer}", names.join(", ")));
             }
@@ -82,9 +83,18 @@ pub(super) fn rescan_in_background(state: &App, changed: bool) {
     if folder_is_missing(&library.path) {
         return;
     }
-    let walked = state.libraries.walked.borrow().as_ref().filter(|(id, _)| *id == library.id).map(|(_, folders)| folders.clone());
+    let walked = state
+        .libraries
+        .walked
+        .borrow()
+        .as_ref()
+        .filter(|(id, _)| *id == library.id)
+        .map(|(_, folders)| folders.clone());
     let now = std::time::Instant::now();
-    if !changed && walked.is_some() && state.libraries.scanned.get().is_some_and(|last| now.duration_since(last) < SCAN_AT_MOST) {
+    if !changed
+        && walked.is_some()
+        && state.libraries.scanned.get().is_some_and(|last| now.duration_since(last) < SCAN_AT_MOST)
+    {
         return;
     }
 
@@ -104,7 +114,8 @@ pub(super) fn rescan_in_background(state: &App, changed: bool) {
         }
         let known = state.catalog.known_files(&library).unwrap_or_default();
         let root = library.path.clone();
-        let found = gio::spawn_blocking(move || (first_walk(numa::io::catalog::scan(&root, &known), &known), far(&root))).await;
+        let found =
+            gio::spawn_blocking(move || (first_walk(numa::io::catalog::scan(&root, &known), &known), far(&root))).await;
         state.libraries.scanning.set(false);
         let Ok((found, far)) = found else { return };
 
@@ -167,14 +178,27 @@ fn watch(state: &App, library: i64, folders: &[(PathBuf, Option<std::time::Syste
         return;
     }
     for (folder, _) in folders {
-        let Ok(monitor) = gio::File::for_path(folder).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else { continue };
+        let Ok(monitor) =
+            gio::File::for_path(folder).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        else {
+            continue;
+        };
         monitor.connect_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, file, _, event| {
                 use gio::FileMonitorEvent as Event;
 
                 let hidden = file.basename().is_some_and(|name| name.to_string_lossy().starts_with('.'));
-                let what = matches!(event, Event::Created | Event::Deleted | Event::MovedIn | Event::MovedOut | Event::Renamed | Event::ChangesDoneHint);
+                let what = matches!(
+                    event,
+                    Event::Created
+                        | Event::Deleted
+                        | Event::MovedIn
+                        | Event::MovedOut
+                        | Event::Renamed
+                        | Event::ChangesDoneHint
+                );
                 if what && !hidden {
                     rescan_soon(&state);
                 }
@@ -206,7 +230,11 @@ pub(super) fn sync_in_background(state: &App, libraries: Vec<Library>, done: imp
         for library in libraries {
             let known = state.catalog.known_files(&library).unwrap_or_default();
             let root = library.path.clone();
-            let Ok(found) = gio::spawn_blocking(move || first_walk(numa::io::catalog::scan(&root, &known), &known)).await else { continue };
+            let Ok(found) =
+                gio::spawn_blocking(move || first_walk(numa::io::catalog::scan(&root, &known), &known)).await
+            else {
+                continue;
+            };
             match state.catalog.apply_scan(&library, &found) {
                 Ok(changes) => {
                     added += changes.added;
@@ -303,7 +331,8 @@ pub(super) fn reload_libraries(state: &App) {
     let libraries = state.catalog.libraries().unwrap_or_default();
 
     let previous = state
-        .libraries.current
+        .libraries
+        .current
         .borrow()
         .as_ref()
         .map(|library| library.id)
@@ -333,7 +362,9 @@ pub(super) fn select_library_index(state: &App, index: u32) {
     let selected = state.libraries.all.borrow().get(index as usize).cloned();
     remember_library(state, selected.as_ref());
 
-    if let Some(leaving) = state.libraries.current.borrow().as_ref().filter(|leaving| selected.as_ref().map(|s| s.id) != Some(leaving.id)) {
+    if let Some(leaving) =
+        state.libraries.current.borrow().as_ref().filter(|leaving| selected.as_ref().map(|s| s.id) != Some(leaving.id))
+    {
 
         flush_decisions(state);
         state.catalog.keep_for_offline(leaving.id);
@@ -342,7 +373,9 @@ pub(super) fn select_library_index(state: &App, index: u32) {
         say_if_back(state, library);
     }
 
-    if state.libraries.current.borrow().as_ref().map(|library| library.id) != selected.as_ref().map(|library| library.id) {
+    if state.libraries.current.borrow().as_ref().map(|library| library.id)
+        != selected.as_ref().map(|library| library.id)
+    {
         state.libraries.folder.replace(None);
         state.libraries.narrow.replace(Default::default());
     }
@@ -367,7 +400,7 @@ pub(super) fn copy_into_library(state: &App, library: Library, dropped: Vec<Path
     let state = state.clone();
     glib::spawn_future_local(async move {
         let folder = library.path.clone();
-        let Ok((copied, found)) = busy(&state, "Copying into the library…", move || {
+        let Ok((copied, found)) = busy(&state, "Copying into the folder…", move || {
             let copied = numa::io::catalog::copy_into(&dropped, &folder);
             (copied, numa::io::catalog::scan(&folder, &known))
         })
@@ -378,7 +411,7 @@ pub(super) fn copy_into_library(state: &App, library: Library, dropped: Vec<Path
         };
 
         if let Err(err) = state.catalog.apply_scan(&library, &found) {
-            state.toast(&format!("Copied, but the library could not be rescanned: {err}"));
+            state.toast(&format!("Copied, but the folder could not be rescanned: {err}"));
             return;
         }
 

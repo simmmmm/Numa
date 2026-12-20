@@ -47,6 +47,7 @@ const ICONS = {
   route: '<circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="6" r="2.3"/><path d="M8.3 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.7"/>',
   heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   images: '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
   pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -329,10 +330,11 @@ function syncedWith(id) {
 window.addEventListener('hashchange', () => { if (state.me) render(); });
 
 const TITLES = { '/today': S.today, '/libraries': S.libraries, '/people': S.people, '/albums': S.albums, '/places': S.places, '/import': S.importPage, '/tidy': S.tidyUp, '/trash': S.trash, '/proofs': S.proofs,
-  '/safe': S.settings, '/reach': S.settings, '/activity': S.settings, '/accounts': S.settings, '/sign-in': S.settings, '/cameras': S.settings };
+  '/safe': S.settings, '/experiments': S.settings, '/reach': S.settings, '/activity': S.settings, '/accounts': S.settings, '/sign-in': S.settings, '/cameras': S.settings };
 const titled = page => { document.title = page ? `${page} · ${S.numaHome}` : S.numaHome; };
 function pageTitle(path, params) {
   if (['/accounts', '/cameras', '/reach'].includes(path) && !state.me.admin) path = '/';
+  if (path === '/proofs' && !proofsOn()) path = '/';
   if (TITLES[path]) return TITLES[path];
   if (params.get('q')) return S.search;
 
@@ -358,7 +360,8 @@ function render() {
   if (path === '/activity') return activityPage(main);
   if (path === '/import') return importPage(main);
   if (path === '/trash') return trashPage(main);
-  if (path === '/proofs') return proofsPage(main);
+  if (path === '/proofs' && proofsOn()) return proofsPage(main);
+  if (path === '/experiments') return experimentsPage(main);
   if (path === '/tidy') return tidyPage(main, params);
   if (path === '/people') return people(main);
   if (path === '/albums') return albums(main);
@@ -403,7 +406,7 @@ function placesNav(path, params) {
     'aria-current': here === to ? 'page' : null, onclick: () => go(to) }, label);
   const rest = [
     h('div', { class: 'section-label extra' }, S.archive),
-    place(S.importPage, '/import', true), place(S.tidyUp, '/tidy', true), place(S.trash, '/trash', true), place(S.proofs, '/proofs', true),
+    place(S.importPage, '/import', true), place(S.tidyUp, '/tidy', true), place(S.trash, '/trash', true), proofsOn() && place(S.proofs, '/proofs', true),
   ];
 
   const group = (label, to, key) => {
@@ -414,7 +417,7 @@ function placesNav(path, params) {
       const chosen = owner === key && params.get(key) === String(value);
 
       const row = key === 'album' && look;
-      const trip = row?.kind === 'trip';
+      const trip = shownKind(row?.kind) === 'trip';
       look = key === 'person' ? h('img', { class: 'face', src: thumb(look, 256), loading: 'lazy', alt: '' })
         : trip ? routeMark() : h('i', { class: 'tint', style: { background: key === 'library' ? `var(--library-tint-${look})` : null } });
       const entry = h('button', { class: 'place-entry' + (chosen ? ' chosen' : ''), 'aria-current': chosen ? 'page' : null,
@@ -422,7 +425,7 @@ function placesNav(path, params) {
       if (key === 'album') entry.addEventListener('contextmenu', event => { event.preventDefault(); menuAt(event.clientX, event.clientY, albumItems({ key: value, name, kind: row?.kind, may_change: changeable(row), count: row?.count, empty: row?.count === 0 && !row?.chapters })); });
       peekOn(entry, `${key}=${encodeURIComponent(value)}`, name, count);
       return entry;
-    }), ...(key === 'album' ? [h('button', { class: 'place-entry new', onclick: newAlbum }, h('i', { class: 'plus' }, icon('plus')), h('span', { class: 'name' }, S.newAlbumEll))] : []));
+    }));
     if (open) navEntries(key, fill);
     const link = place(label, to);
 
@@ -597,9 +600,14 @@ async function timeline(main, params, back) {
   if (await albumPage(main, params, narrowed)) return;
   const query = new URLSearchParams([...narrowed, ...sortQuery()]).toString();
 
-  const asked = api('timeline' + (query ? '?' + query : '')).then(months => ({ months }), error => ({ error }));
+  const dividers = !sortQuery().length && narrowed.every(([name]) => ['album', 'flag', 'rating'].includes(name)) && gridAlbums.get(params.get('album'))?.sections;
+  const chaptered = dividers?.length ? dividers.map(section => ({ month: 'all', chapter: section.chapter, count: section.count, title: section.chapter === 'none' ? S.inNoChapter : section.name, album: params.get('album') })) : null;
+
+  const asked = chaptered ? Promise.resolve({ months: chaptered }) : api('timeline' + (query ? '?' + query : '')).then(months => ({ months }), error => ({ error }));
   const filters = await filterRow(params, narrowed);
   main.append(filters.head, filters.row, filters.line);
+  const hidden = gridAlbums.get(params.get('album'))?.hidden;
+  if (hidden?.length) main.append(hiddenBlock(params.get('album'), hidden, render));
   const { months, error } = await asked;
   if (error) {
     main.append(empty(S.nothingToShow, error.message, true));
@@ -617,7 +625,7 @@ async function timeline(main, params, back) {
   state.sections = months.map(month => monthSection(month, query));
   main.append(...state.sections.map(section => section.el));
 
-  if (months.length > 1) {
+  if (months.length > 1 && !chaptered) {
     main.classList.add('scrubbed');
     app.append(scrubber(months, state.sections));
   }
@@ -721,7 +729,9 @@ async function filterRow(params, narrowed, page = {}) {
         menuAt(at.left, at.bottom + 6, [
           ...(state.me.admin && !library.mine ? [h('button', { onclick: () => renameLibrary(library) }, S.renameEll), h('button', { onclick: () => whoSees(library) }, S.whoSeesEll)] : []),
 
-          library.level === 'edit' && [state.me.admin && !library.mine && h('div', { class: 'rule' }), h('button', { onclick: () => makeTripDialog({ library: library.id }) }, S.makeTripEll)]]);
+          library.level === 'edit' && tripsOn() && [state.me.admin && !library.mine && h('div', { class: 'rule' }), h('button', { onclick: () => makeTripDialog({ library: library.id }) }, S.makeTripEll)],
+
+          h('button', { onclick: () => cameraClocksDialog(`libraries/${library.id}/cameras`, S.cameraClocksFolder, render) }, S.cameraClocksEll)]);
       } }, icon('more')),
       owner === 'album' && h('button', { class: 'round small', 'aria-label': S.more, title: S.more, 'aria-haspopup': 'menu', onclick: event => {
         event.stopPropagation();
@@ -857,12 +867,16 @@ function estimate(count, width) {
 function monthSection(month, query) {
   const rows = h('div', { class: 'rows' });
   const caption = h('span', { class: 'caption' }, counted(month.count));
+
+  const more = month.chapter && month.chapter !== 'none' && gridAlbums.get(month.album)?.may_change !== false && dividerMenu(month);
   const el = h('section', { class: 'month' },
-    h('div', { class: 'head' }, h('span', { class: 'section-label' }, month.month === 'all' ? sortSaid(viewSort.sort) : monthName(month.month)), caption),
+    h('div', { class: 'head' }, month.chapter ? h('h2', {}, month.title) : h('span', { class: 'section-label' }, month.title || (month.month === 'all' ? sortSaid(viewSort.sort) : monthName(month.month))), caption, more),
     rows);
-  const section = { el, rows, month: month.month, count: month.count, photos: null, loading: null };
+
+  if (month.chapter) query = new URLSearchParams([...new URLSearchParams(query), ['chapter', month.chapter]]).toString();
+  const section = { el, rows, month: month.chapter ? 'chapter:' + month.chapter : month.month, count: month.count, photos: null, loading: null };
   requestAnimationFrame(() => { if (!section.photos) rows.style.height = estimate(month.count, rows.clientWidth || innerWidth) + 'px'; });
-  section.load = () => section.loading = section.loading || api(`timeline/${month.month}` + (query ? '?' + query : '')).then(list => {
+  section.load = () => section.loading = section.loading || api(`timeline/${month.chapter ? 'all' : month.month}` + (query ? '?' + query : '')).then(list => {
     section.photos = list;
 
     section.count = list.length;
@@ -1028,7 +1042,7 @@ async function people(main) {
     return main.append(empty(S.noPeopleYet, S.peopleText));
   }
   if (list.length) {
-    main.append(h('div', { class: 'places' }, list.map(person => h('button', { class: 'place', onclick: () => go('/', { person: person.name }) },
+    main.append(h('div', { class: 'places folders' }, list.map(person => h('button', { class: 'place', onclick: () => go('/', { person: person.name }) },
       h('div', { class: 'face' }, h('img', { src: thumb(person.portrait, 256), loading: 'lazy', alt: '' })),
       h('div', {}, h('div', { class: 'name' }, person.name), h('div', { class: 'caption' }, counted(person.count)))))));
   }
@@ -1068,8 +1082,23 @@ function stack(query, months) {
   return el;
 }
 
+function mosaic(query) {
+  const print = h('div', { class: 'print' });
+  const el = h('div', { class: 'stack folder mosaic-0' }, print);
+  (async () => {
+    const ids = [];
+    for (const month of await api('timeline?' + query)) {
+      if (ids.length >= 3) break;
+      ids.push(...(await api(`timeline/${month.month}?` + query)).slice(0, 3 - ids.length).map(photo => photo.id));
+    }
+    el.className = `stack folder mosaic-${ids.length}`;
+    print.append(...ids.map(id => h('img', { src: thumb(id, 256), loading: 'lazy', alt: '' })));
+  })().catch(() => {});
+  return el;
+}
+
 function collection(name, caption, query, open) {
-  return h('button', { class: 'place', onclick: open }, stack(query),
+  return h('button', { class: 'place', onclick: open }, mosaic(query),
     h('div', {}, h('div', { class: 'name' }, name), h('div', { class: 'caption' }, caption)));
 }
 
@@ -1079,7 +1108,18 @@ async function shelves(main) {
   if (!list.length) return main.append(empty(S.noLibrariesYet, S.librariesText));
 
   const shown = list.filter(library => library.count || !library.mine);
-  main.append(libraryCommands(list), h('div', { class: 'places' }, shown.map(library => libraryShelf(library, list))));
+
+  main.append(libraryCommands(list));
+  const years = [];
+  for (const library of shown) {
+    const year = library.card?.year ?? null;
+    if (!years.length || years[years.length - 1].year !== year) years.push({ year, libraries: [] });
+    years[years.length - 1].libraries.push(library);
+  }
+  for (const { year, libraries: run } of years) {
+    main.append(h('div', { class: 'section-label' }, year == null ? S.noDate : String(year)),
+      h('div', { class: 'places folders' }, run.map(library => libraryShelf(library, list, true))));
+  }
 }
 
 async function albums(main) {
@@ -1090,8 +1130,8 @@ async function albums(main) {
       h('p', { class: 'body' }, S.albumsText),
       h('button', { class: 'primary', onclick: newAlbum }, S.newAlbumEll)));
   }
-  main.append(h('div', { class: 'filters' }, h('button', { class: 'chip', onclick: newAlbum }, S.newAlbumEll)), h('div', { class: 'places' }, list.map(album =>
-    collection(album.kind === 'trip' ? [routeMark(), album.name] : album.name, [(album.kind === 'trip' && tripSaid(album)) || counted(album.count), album.owner && !album.mine && phrase('sharedBy', { name: album.owner }), album.mine && album.people > 0 && phrase('sharedWith', { n: album.people })].filter(Boolean).join(' · '), 'album=' + encodeURIComponent(album.key), () => go('/', { album: album.key })))));
+  main.append(h('div', { class: 'filters' }, h('button', { class: 'chip', onclick: newAlbum }, S.newAlbumEll)), h('div', { class: 'places folders' }, list.map(album =>
+    collection(shownKind(album.kind) === 'trip' ? [routeMark(), album.name] : album.name, [(shownKind(album.kind) === 'trip' && tripSaid(album)) || counted(album.count), album.owner && !album.mine && phrase('sharedBy', { name: album.owner }), album.mine && album.people > 0 && phrase('sharedWith', { n: album.people })].filter(Boolean).join(' · '), 'album=' + encodeURIComponent(album.key), () => go('/', { album: album.key })))));
 }
 
 function rights(user, said) {
@@ -1248,8 +1288,10 @@ function openViewer(section, at) {
       if (items.some(Boolean)) menu(corner, items.filter(Boolean));
     } }, icon('download')));
   const bar = h('div', { class: 'loupe-bar', role: 'toolbar', 'aria-label': S.thisPhoto });
+
+  const tick = section.tidy && h('button', { class: 'round tick', 'aria-label': S.keepThis, title: S.keepThisTip, onclick: () => toggleTick() }, icon('check'));
   const stage = h('div', { class: 'stage' }, image, hud, badge, noticed,
-    h('div', { class: 'corner left' }, h('button', { class: 'round', 'aria-label': S.close, title: S.closeTip, onclick: leaveViewer }, icon('close'))),
+    h('div', { class: 'corner left' }, h('button', { class: 'round', 'aria-label': S.close, title: S.closeTip, onclick: leaveViewer }, icon('close')), tick),
     corner, bar,
     h('button', { class: 'round step back', 'aria-label': S.previous, title: S.previousTip, onclick: () => step(-1) }, icon('back')),
     h('button', { class: 'round step on', 'aria-label': S.next, title: S.nextTip, onclick: () => step(1) }, icon('on')));
@@ -1263,7 +1305,7 @@ function openViewer(section, at) {
   document.body.classList.add('viewing');
 
   const mark = Date.now();
-  state.viewer = { sections: state.sections, si: state.sections.indexOf(section), pi: at, photo: null, el, stage, image, info, hud, badge, noticed, infoButton, bar, edit, editButton, copyButton, mark, opener, inNuma, scroll, anchor };
+  state.viewer = { sections: state.sections, si: state.sections.indexOf(section), pi: at, photo: null, el, stage, image, info, hud, badge, noticed, infoButton, bar, edit, editButton, copyButton, mark, opener, inNuma, scroll, anchor, tick };
   history.pushState({ viewer: mark }, '');
   handle(stage, image);
   image.addEventListener('load', () => { if (state.viewer?.image === image && !state.viewer.zoom.full) fit(); });
@@ -1282,6 +1324,23 @@ function nextAhead(viewer, photo) {
   }, 400);
 }
 
+function paintTick() {
+  const viewer = state.viewer;
+  const tidy = viewer?.tick && viewer.sections[viewer.si].tidy;
+  if (!tidy) return;
+  const kept = tidy.has(viewer.photo.id);
+  viewer.tick.classList.toggle('chosen', kept);
+  viewer.tick.setAttribute('aria-pressed', String(kept));
+}
+
+function toggleTick() {
+  const viewer = state.viewer;
+  const tidy = viewer?.tick && viewer.sections[viewer.si].tidy;
+  if (!tidy) return;
+  tidy.toggle(viewer.photo.id);
+  paintTick();
+}
+
 const current = () => state.viewer.photo;
 
 function show() {
@@ -1289,6 +1348,7 @@ function show() {
   const photo = viewer.sections[viewer.si].photos[viewer.pi];
   const sameLibrary = viewer.photo && libraryOf(viewer.photo.id) === libraryOf(photo.id);
   viewer.photo = photo;
+  paintTick();
   viewer.zoom = { s: 1, tx: 0, ty: 0, full: false, aspect: null };
   viewer.detail = null;
   if (viewer.inNuma) {
@@ -1809,7 +1869,9 @@ async function fillInfo() {
 
   viewer.info.replaceChildren(...[
     h('div', { class: 'title' }, photo.name),
-    h('div', { class: 'meta' }, when(photo.taken)),
+    h('div', { class: 'meta' }, when(photo.taken) + (photo.zone ? ` UTC${photo.zone}` : '')),
+
+    photo.adjusted && photo.file_taken != null && h('div', { class: 'meta' }, phrase('fileSays', { time: when(photo.file_taken) })),
     ...captionField(photo),
     ...infoFields(photo),
     (photo.camera || photo.lens || photo.exposure) && label(S.camera),
@@ -2315,6 +2377,10 @@ document.addEventListener('keydown', event => {
     else if (!key.startsWith('arrow')) return;
     return event.preventDefault();
   }
+
+  const tidy = state.viewer.tick && !event.repeat;
+  if (tidy && key === ' ') { event.preventDefault(); return leaveViewer(); }
+  if (tidy && key === 'enter') { if (event.target.closest?.('button, a')) return; event.preventDefault(); return toggleTick(); }
   if (key === 'arrowright') step(1);
   else if (key === 'arrowleft') step(-1);
   else if (key === 'escape') {

@@ -77,11 +77,7 @@ pub fn guided_by(guide: &Plane, target: &Plane, radius: usize, epsilon: f32) -> 
 
     let squared = Plane::new(width, height, guide.data.par_iter().map(|value| value * value).collect());
     let crossed = (!same).then(|| {
-        Plane::new(
-            width,
-            height,
-            guide.data.par_iter().zip(target.data.par_iter()).map(|(g, t)| g * t).collect(),
-        )
+        Plane::new(width, height, guide.data.par_iter().zip(target.data.par_iter()).map(|(g, t)| g * t).collect())
     });
 
     let mean = blur(guide, radius);
@@ -94,8 +90,7 @@ pub fn guided_by(guide: &Plane, target: &Plane, radius: usize, epsilon: f32) -> 
     let (a, b): (Vec<f32>, Vec<f32>) = (0..guide.data.len())
         .into_par_iter()
         .map(|index| {
-            let variance =
-                (mean_squared.data[index] - mean.data[index] * mean.data[index]).max(0.0);
+            let variance = (mean_squared.data[index] - mean.data[index] * mean.data[index]).max(0.0);
             let covariance = mean_crossed.data[index] - mean.data[index] * mean_target.data[index];
             let weight = covariance / (variance + epsilon);
             (weight, mean_target.data[index] - weight * mean.data[index])
@@ -141,7 +136,8 @@ impl ToneShape {
         let radius = ((width.max(height) as f32 * RADIUS_FRACTION) as usize).max(1);
         Self {
             small_radius: (radius / SUBSAMPLE).max(1),
-            bloom_radius: (clarity < 0.0).then(|| (((width.max(height) as f32 * BLOOM_FRACTION) as usize).max(1) / SUBSAMPLE).max(1)),
+            bloom_radius: (clarity < 0.0)
+                .then(|| (((width.max(height) as f32 * BLOOM_FRACTION) as usize).max(1) / SUBSAMPLE).max(1)),
             texture: texture != 0.0,
             base_scale: 1.0 - compress,
             detail_scale: 1.0 + clarity.max(0.0),
@@ -155,15 +151,7 @@ impl ToneShape {
     }
 }
 
-pub fn tone_map(
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    compress: f32,
-    clarity: f32,
-    texture: f32,
-    tone: Tone,
-) {
+pub fn tone_map(data: &mut [f32], width: usize, height: usize, compress: f32, clarity: f32, texture: f32, tone: Tone) {
     if (compress == 0.0 && clarity == 0.0 && texture == 0.0) || width == 0 || height == 0 {
         return;
     }
@@ -219,32 +207,30 @@ pub fn tone_map(
     let mid = shape.texture.then(|| guided(&log_luminance, ToneShape::texture_radius(frame_long), EDGE_EPSILON));
     let ToneShape { base_scale, detail_scale, glow, texture_scale, .. } = shape;
 
-    data.par_chunks_exact_mut(3)
-        .enumerate()
-        .for_each(|(index, pixel)| {
-            let original = log_luminance.data[index];
-            let low = base.data[index];
+    data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
+        let original = log_luminance.data[index];
+        let low = base.data[index];
 
-            let detail = match &mid {
-                Some(mid) => {
-                    let middle = mid.data[index];
-                    (middle - low) * detail_scale + (original - middle) * texture_scale
-                }
-                None => (original - low) * detail_scale,
-            };
-
-            let mut mapped = pivot + (low - pivot) * base_scale + detail;
-
-            if let Some(bloom) = &bloom {
-                let spill = (bloom.data[index] - original).max(0.0);
-                mapped += spill * glow;
+        let detail = match &mid {
+            Some(mid) => {
+                let middle = mid.data[index];
+                (middle - low) * detail_scale + (original - middle) * texture_scale
             }
+            None => (original - low) * detail_scale,
+        };
 
-            let gain = (mapped - original).exp2();
-            for channel in pixel.iter_mut() {
-                *channel = (*channel * gain).max(0.0);
-            }
-        });
+        let mut mapped = pivot + (low - pivot) * base_scale + detail;
+
+        if let Some(bloom) = &bloom {
+            let spill = (bloom.data[index] - original).max(0.0);
+            mapped += spill * glow;
+        }
+
+        let gain = (mapped - original).exp2();
+        for channel in pixel.iter_mut() {
+            *channel = (*channel * gain).max(0.0);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -323,9 +309,7 @@ mod tests {
 
         let texture = |plane: &Plane| {
             (6..28)
-                .map(|x: usize| {
-                    (plane.data[16 * plane.width + x + 1] - plane.data[16 * plane.width + x]).abs()
-                })
+                .map(|x: usize| (plane.data[16 * plane.width + x + 1] - plane.data[16 * plane.width + x]).abs())
                 .sum::<f32>()
         };
 
@@ -368,12 +352,7 @@ mod tests {
         let at = |v: &[f32], x: usize, y: usize| v[y * width + x];
 
         let gap = |v: &[f32]| (at(v, 48, 8) / at(v, 16, 8).max(1e-6)).log2();
-        assert!(
-            gap(&after) < gap(&before) * 0.8,
-            "range did not compress: {} -> {}",
-            gap(&before),
-            gap(&after)
-        );
+        assert!(gap(&after) < gap(&before) * 0.8, "range did not compress: {} -> {}", gap(&before), gap(&after));
 
         let texture = |v: &[f32]| (at(v, 15, 9) / at(v, 16, 9).max(1e-6)).log2().abs();
         assert!(
@@ -394,10 +373,7 @@ mod tests {
         let naive = (0..count).map(value).sum::<f32>() / count as f32;
         let careful = ((0..count).map(|i| value(i) as f64).sum::<f64>() / count as f64) as f32;
 
-        assert!(
-            (careful as f64 - exact).abs() < 1e-3,
-            "f64 accumulation should be exact, got {careful} vs {exact}"
-        );
+        assert!((careful as f64 - exact).abs() < 1e-3, "f64 accumulation should be exact, got {careful} vs {exact}");
 
         assert!(
             (naive as f64 - exact).abs() > 0.1,
@@ -472,10 +448,7 @@ mod tests {
         let clarified = fine_contrast(&with_clarity);
 
         assert!(textured > before * 1.2, "texture should lift it: {before} to {textured}");
-        assert!(
-            clarified < textured,
-            "clarity works at a coarser scale: {clarified} against {textured}"
-        );
+        assert!(clarified < textured, "clarity works at a coarser scale: {clarified} against {textured}");
     }
 
     #[test]
@@ -497,8 +470,7 @@ mod tests {
             let mut data = vec![0.0f32; w * h * 3];
             for y in 0..h {
                 for x in 0..w {
-                    let distance =
-                        ((x as f32 - 128.0).powi(2) + (y as f32 - 128.0).powi(2)).sqrt() / 40.0;
+                    let distance = ((x as f32 - 128.0).powi(2) + (y as f32 - 128.0).powi(2)).sqrt() / 40.0;
                     let base = if distance < 1.0 { 0.75 } else { 0.06 };
                     let grain = if (x / 2 + y / 2) % 2 == 0 { 0.008 } else { -0.008 };
                     data[(y * w + x) * 3..][..3].copy_from_slice(&[base + grain; 3]);

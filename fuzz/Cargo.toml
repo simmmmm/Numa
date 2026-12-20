@@ -1,0 +1,67 @@
+[package]
+name = "numa-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+numa-io = { path = "../crates/numa-io" }
+
+[workspace]
+members = ["."]
+
+[patch.crates-io]
+wgpu-hal = { path = "../vendor/wgpu-hal" }
+
+[profile.release]
+debug = 1
+
+[profile.release.package.rawler]
+overflow-checks = false
+
+[[bin]]
+name = "rawler"
+path = "fuzz_targets/rawler.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metadata"
+path = "fuzz_targets/metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sidecar"
+path = "fuzz_targets/sidecar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lightroom"
+path = "fuzz_targets/lightroom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "document"
+path = "fuzz_targets/document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preset"
+path = "fuzz_targets/preset.rs"
+test = false
+doc = false
+bench = false

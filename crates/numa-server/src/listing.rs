@@ -31,7 +31,11 @@ impl Listed {
         if month == EVERYTHING {
             return self.photos.clone();
         }
-        self.months.iter().filter(|(name, _)| name == month).flat_map(|(_, run)| self.photos[run.clone()].iter().cloned()).collect()
+        self.months
+            .iter()
+            .filter(|(name, _)| name == month)
+            .flat_map(|(_, run)| self.photos[run.clone()].iter().cloned())
+            .collect()
     }
 }
 
@@ -51,7 +55,9 @@ const KEPT: usize = 4;
 impl Listings {
     pub fn kept(&self, sight: &Arc<Sight>, query: &str, turn: u64) -> Option<Arc<Listed>> {
         let kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        kept.iter().find(|kept| kept.turn == turn && kept.query == query && Arc::ptr_eq(&kept.sight, sight)).map(|kept| kept.listed.clone())
+        kept.iter()
+            .find(|kept| kept.turn == turn && kept.query == query && Arc::ptr_eq(&kept.sight, sight))
+            .map(|kept| kept.listed.clone())
     }
 
     pub fn keep(&self, sight: Arc<Sight>, query: String, turn: u64, listed: Arc<Listed>) {

@@ -200,10 +200,7 @@ mod tests {
 
         let to_narrow = ColourSpace::ProPhoto.convert_to(ColourSpace::Srgb).unwrap();
         let narrow_red = multiply(&to_narrow, [1.0, 0.0, 0.0]);
-        assert!(
-            narrow_red.iter().any(|value| *value < -0.01),
-            "ProPhoto's red does not fit in sRGB: {narrow_red:?}"
-        );
+        assert!(narrow_red.iter().any(|value| *value < -0.01), "ProPhoto's red does not fit in sRGB: {narrow_red:?}");
     }
 
     #[test]
@@ -212,11 +209,7 @@ mod tests {
             for step in 0..=20 {
                 let code = step as f32 / 20.0;
                 let back = space.encode(space.decode(code));
-                assert!(
-                    (back - code).abs() < 1e-4,
-                    "{} lost {code} — came back {back}",
-                    space.name()
-                );
+                assert!((back - code).abs() < 1e-4, "{} lost {code} — came back {back}", space.name());
             }
         }
     }

@@ -45,7 +45,8 @@ pub fn find(frame: &RgbImage) -> Vec<Spot> {
         let texture = blur(&blur(&own, 4 * radius), 4 * radius);
         let busy = blur(&blur(&movement, 4 * radius), 4 * radius);
 
-        let difference = Plane::new(width, height, inner.data.iter().zip(&outer.data).map(|(a, b)| (a - b).abs()).collect());
+        let difference =
+            Plane::new(width, height, inner.data.iter().zip(&outer.data).map(|(a, b)| (a - b).abs()).collect());
         let around = blur(&blur(&difference, 4 * radius), 4 * radius);
 
         let floor = -(0.02f32).max(grain * 3.0 / (radius as f32).sqrt());
@@ -148,7 +149,8 @@ mod tests {
     #[test]
     fn specks_in_a_sky_are_found() {
         let (width, height) = (600u32, 400u32);
-        let specks = [(100.0, 80.0, 6.0), (300.0, 200.0, 10.0), (500.0, 120.0, 4.0), (200.0, 320.0, 8.0), (450.0, 330.0, 5.0)];
+        let specks =
+            [(100.0, 80.0, 6.0), (300.0, 200.0, 10.0), (500.0, 120.0, 4.0), (200.0, 320.0, 8.0), (450.0, 330.0, 5.0)];
         let mut seed = 7;
         let sky = RgbImage::from_fn(width, height, |x, y| {
             let base = 0.62 - 0.1 * y as f32 / height as f32;
@@ -164,7 +166,8 @@ mod tests {
         });
         let spots = find(&sky);
         for &(sx, sy, _) in &specks {
-            let near = spots.iter().any(|spot| (spot.at[0] * width as f32 - sx).hypot(spot.at[1] * height as f32 - sy) < 6.0);
+            let near =
+                spots.iter().any(|spot| (spot.at[0] * width as f32 - sx).hypot(spot.at[1] * height as f32 - sy) < 6.0);
             assert!(near, "the speck at {sx},{sy} was missed: {} found", spots.len());
         }
         assert!(spots.len() <= specks.len() + 1, "found {} in a sky with five", spots.len());

@@ -128,7 +128,12 @@ impl Tail {
         let (near, far) = detail::moire_radii(scale);
         let amount = |slider: f32| Some((slider / 100.0).clamp(0.0, 1.0)).filter(|amount| *amount > 0.0 && big);
         Tail {
-            sharpen: detail::SharpenShape::new(detail.sharpen / 100.0, detail.sharpen_radius, detail.sharpen_masking / 100.0, scale),
+            sharpen: detail::SharpenShape::new(
+                detail.sharpen / 100.0,
+                detail.sharpen_radius,
+                detail.sharpen_masking / 100.0,
+                scale,
+            ),
             defringe: amount(detail.defringe).map(|amount| (amount, detail::defringe_radius(scale) as u32)),
             moire: amount(detail.moire).map(|amount| (amount, near as u32, far as u32)),
         }
@@ -170,11 +175,19 @@ impl Plan {
 
     pub fn heavy(&self) -> bool {
         fn on(yes: bool, ns: f32) -> f32 {
-            if yes { ns } else { 0.0 }
+            if yes {
+                ns
+            } else {
+                0.0
+            }
         }
         fn adjustments(a: &Adjustments) -> f32 {
             let basic = a.basic.as_ref().map_or(0.0, |b| on(b.tone.is_some(), 27.0) + on(b.slope.is_some(), 17.0));
-            basic + on(a.mixer.is_some(), 61.0) + on(a.points.is_some(), 106.0) + on(a.monochrome.is_some(), 56.0) + on(a.grading.is_some(), 92.0)
+            basic
+                + on(a.mixer.is_some(), 61.0)
+                + on(a.points.is_some(), 106.0)
+                + on(a.monochrome.is_some(), 56.0)
+                + on(a.grading.is_some(), 92.0)
         }
         fn tail(tail: &Tail) -> f32 {
             on(tail.sharpen.is_some(), 21.0) + on(tail.defringe.is_some(), 25.0) + on(tail.moire.is_some(), 43.0)
@@ -220,7 +233,20 @@ impl Plan {
         self.prefix_kept().then(|| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
 
-            format!("{:?}", (self.width, self.height, self.source, &self.geometry, &self.dehaze, &self.denoise_luma, self.denoise_colour, &self.tail)).hash(&mut hasher);
+            format!(
+                "{:?}",
+                (
+                    self.width,
+                    self.height,
+                    self.source,
+                    &self.geometry,
+                    &self.dehaze,
+                    &self.denoise_luma,
+                    self.denoise_colour,
+                    &self.tail
+                )
+            )
+            .hash(&mut hasher);
             hasher.finish()
         })
     }
@@ -254,7 +280,12 @@ pub struct LookPlan {
     pub out: Matrix3,
 }
 
-pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, detail_scale: f32) -> Result<Plan, &'static str> {
+pub fn plan(
+    document: &Document,
+    source: &LinearImage,
+    inputs: &RenderInputs,
+    detail_scale: f32,
+) -> Result<Plan, &'static str> {
 
     if document.ai_denoise > 0.0 || document.ai_sharpen > 0.0 {
         return Err("AI denoise");
@@ -263,7 +294,7 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
     if document.working_space != ColourSpace::Srgb || document.output_space != ColourSpace::Srgb {
         return Err("a colour space other than sRGB");
     }
-    let camera = match source.profile.clone() {
+    let camera = match source.profile {
         Some(profile) => Some(camera_stage(document, source, inputs, &profile)),
 
         None if document.white_balance.is_some() => return Err("a finished picture's white balance"),
@@ -298,10 +329,16 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
     }
     let dehaze = effects::HazeShape::new(width as usize, height as usize, basic.effects.dehaze);
     let detail = &basic.detail;
-    let denoise_luma = detail::LumaShape::new(detail.denoise_luma / 100.0, detail.denoise_detail / 100.0, detail.denoise_contrast / 100.0, detail_scale);
+    let denoise_luma = detail::LumaShape::new(
+        detail.denoise_luma / 100.0,
+        detail.denoise_detail / 100.0,
+        detail.denoise_contrast / 100.0,
+        detail_scale,
+    );
     let tail = Tail::of(detail, (width as usize, height as usize), detail_scale);
     let colour = (detail.denoise_colour / 100.0).clamp(0.0, 1.0);
-    let denoise_colour = (colour > 0.0 && 4.0 * detail_scale >= 0.5).then(|| (colour, (4.0 * detail_scale).round().max(1.0) as u32));
+    let denoise_colour =
+        (colour > 0.0 && 4.0 * detail_scale >= 0.5).then(|| (colour, (4.0 * detail_scale).round().max(1.0) as u32));
     let calibration = &basic.calibration;
     if [calibration.red_hue, calibration.green_hue, calibration.blue_hue] != [0.0; 3]
         || [calibration.red_saturation, calibration.green_saturation, calibration.blue_saturation] != [0.0; 3]
@@ -314,8 +351,13 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
         return Err("more than one set of basic adjustments");
     }
     let presence = &basic_now.presence;
-    let local = (presence.hdr != 0.0 || presence.clarity != 0.0 || presence.texture != 0.0)
-        .then(|| local::ToneShape::new(width as usize, height as usize, [presence.hdr / 100.0, presence.clarity / 100.0, presence.texture / 100.0]));
+    let local = (presence.hdr != 0.0 || presence.clarity != 0.0 || presence.texture != 0.0).then(|| {
+        local::ToneShape::new(
+            width as usize,
+            height as usize,
+            [presence.hdr / 100.0, presence.clarity / 100.0, presence.texture / 100.0],
+        )
+    });
     let mixer = document.mixer();
     let adjustments = Adjustments {
         basic: (!basic_now.is_identity()).then(|| basic_stage(&basic_now)),
@@ -324,12 +366,15 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
 
     let white_point = camera.as_ref().map_or(FINISHED_WHITE, |camera| camera.white_point);
     let masks = masks_stage(document, (width as usize, height as usize), white_point, detail_scale);
-    let vignette = effects::vignette_shape([width as f32, height as f32], [
-        basic_now.effects.vignette,
-        basic_now.effects.vignette_midpoint,
-        basic_now.effects.vignette_roundness,
-        basic_now.effects.vignette_feather,
-    ]);
+    let vignette = effects::vignette_shape(
+        [width as f32, height as f32],
+        [
+            basic_now.effects.vignette,
+            basic_now.effects.vignette_midpoint,
+            basic_now.effects.vignette_roundness,
+            basic_now.effects.vignette_feather,
+        ],
+    );
 
     if !looks_of(document).is_empty() {
         return Err("a LUT or As Shot");
@@ -339,7 +384,11 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
 
     let toe = -1.0 / (tone::curve(MIDDLE_GREY * (-9.0f32).exp2()) / base_curve[0]).log2();
 
-    let grain = effects::grain_shape([basic_now.effects.grain, basic_now.effects.grain_size, basic_now.effects.grain_roughness]);
+    let grain = effects::grain_shape([
+        basic_now.effects.grain,
+        basic_now.effects.grain_size,
+        basic_now.effects.grain_roughness,
+    ]);
     let full = [width as f32, height as f32].map(|edge| edge / detail_scale.max(1e-6));
 
     Ok(Plan {
@@ -366,7 +415,11 @@ pub fn plan(document: &Document, source: &LinearImage, inputs: &RenderInputs, de
     })
 }
 
-fn adjustments(mixer: &numa_core::mixer::Mixer, points: &PointColours, grading: &numa_core::grading::Grading) -> Adjustments {
+fn adjustments(
+    mixer: &numa_core::mixer::Mixer,
+    points: &PointColours,
+    grading: &numa_core::grading::Grading,
+) -> Adjustments {
     Adjustments {
         basic: None,
         mixer: (!mixer.colour_is_identity()).then(|| {
@@ -395,7 +448,12 @@ fn adjustments(mixer: &numa_core::mixer::Mixer, points: &PointColours, grading: 
     }
 }
 
-fn masks_stage(document: &Document, (width, height): (usize, usize), from: numa_core::color::WhiteBalance, detail_scale: f32) -> Vec<MaskPlan> {
+fn masks_stage(
+    document: &Document,
+    (width, height): (usize, usize),
+    from: numa_core::color::WhiteBalance,
+    detail_scale: f32,
+) -> Vec<MaskPlan> {
     let map = document.masks_map.unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     let masks = std::sync::Arc::new(document.masks());
     let mut plans = Vec::new();
@@ -416,7 +474,10 @@ fn masks_stage(document: &Document, (width, height): (usize, usize), from: numa_
             hasher.finish()
         };
         let gains = (basic.balance.temperature != 0.0 || basic.balance.tint != 0.0).then(|| {
-            let to = numa_core::color::WhiteBalance { temperature: from.temperature + basic.balance.temperature, tint: from.tint + basic.balance.tint };
+            let to = numa_core::color::WhiteBalance {
+                temperature: from.temperature + basic.balance.temperature,
+                tint: from.tint + basic.balance.tint,
+            };
             numa_core::color::relative_gains(from, to, ColourSpace::Srgb.from_xyz())
         });
         let colour = (detail.denoise_colour / 100.0).clamp(0.0, 1.0);
@@ -427,21 +488,45 @@ fn masks_stage(document: &Document, (width, height): (usize, usize), from: numa_
             of: (masks.clone(), index, (width, height), map),
             gains,
             dehaze: effects::HazeShape::new(width, height, basic.effects.dehaze),
-            denoise_luma: detail::LumaShape::new(detail.denoise_luma / 100.0, detail.denoise_detail / 100.0, detail.denoise_contrast / 100.0, detail_scale),
-            denoise_colour: (colour > 0.0 && 4.0 * detail_scale >= 0.5).then(|| (colour, (4.0 * detail_scale).round().max(1.0) as u32)),
+            denoise_luma: detail::LumaShape::new(
+                detail.denoise_luma / 100.0,
+                detail.denoise_detail / 100.0,
+                detail.denoise_contrast / 100.0,
+                detail_scale,
+            ),
+            denoise_colour: (colour > 0.0 && 4.0 * detail_scale >= 0.5)
+                .then(|| (colour, (4.0 * detail_scale).round().max(1.0) as u32)),
             tail: Tail::of(detail, (width, height), detail_scale),
-            adjustments: Adjustments { basic: Some(basic_stage(basic)), ..adjustments(&mask.mixer, &mask.point_colours, &mask.grading) },
-            local: (presence.hdr != 0.0 || presence.clarity != 0.0 || presence.texture != 0.0)
-                .then(|| local::ToneShape::new(width, height, [presence.hdr / 100.0, presence.clarity / 100.0, presence.texture / 100.0])),
-            curves: curved.then(|| [&mask.curve, red, green, blue].map(|curve| (!curve.is_identity()).then(|| curve.lookup()))),
+            adjustments: Adjustments {
+                basic: Some(basic_stage(basic)),
+                ..adjustments(&mask.mixer, &mask.point_colours, &mask.grading)
+            },
+            local: (presence.hdr != 0.0 || presence.clarity != 0.0 || presence.texture != 0.0).then(|| {
+                local::ToneShape::new(
+                    width,
+                    height,
+                    [presence.hdr / 100.0, presence.clarity / 100.0, presence.texture / 100.0],
+                )
+            }),
+            curves: curved
+                .then(|| [&mask.curve, red, green, blue].map(|curve| (!curve.is_identity()).then(|| curve.lookup()))),
             tint: (!mask.colour.is_identity()).then(|| tint_of(mask.colour, ColourSpace::Srgb.luminance_weights())),
-            grain: (basic.effects.grain > 0.0).then(|| effects::grain_shape([basic.effects.grain, basic.effects.grain_size, basic.effects.grain_roughness])).flatten(),
+            grain: (basic.effects.grain > 0.0)
+                .then(|| {
+                    effects::grain_shape([basic.effects.grain, basic.effects.grain_size, basic.effects.grain_roughness])
+                })
+                .flatten(),
         });
     }
     plans
 }
 
-fn camera_stage(document: &Document, source: &LinearImage, inputs: &RenderInputs, profile: &numa_core::color::CameraProfile) -> Camera {
+fn camera_stage(
+    document: &Document,
+    source: &LinearImage,
+    inputs: &RenderInputs,
+    profile: &numa_core::color::CameraProfile,
+) -> Camera {
     let balance = document.white_balance;
     let effective = balance.unwrap_or_else(|| profile.as_shot_white_balance());
     let multipliers = profile.multipliers(effective);
@@ -463,7 +548,13 @@ fn camera_stage(document: &Document, source: &LinearImage, inputs: &RenderInputs
         }
         None => CameraProfileStage::Matrix(profile.transform(balance)),
     };
-    Camera { multipliers, lowest: multipliers[0].min(multipliers[1]).min(multipliers[2]), clip: source.clip, profile: stage, white_point: effective }
+    Camera {
+        multipliers,
+        lowest: multipliers[0].min(multipliers[1]).min(multipliers[2]),
+        clip: source.clip,
+        profile: stage,
+        white_point: effective,
+    }
 }
 
 fn geometry_stage(document: &Document, width: u32, height: u32) -> (Option<GeometryPlan>, (u32, u32)) {

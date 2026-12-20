@@ -7,8 +7,10 @@ impl Catalog {
         let (to, raw) = self.photo(raw_id)?;
         from.connected()?;
         to.connected()?;
-        let (rating, flag): (i64, i64) =
-            from.conn.query_row("SELECT rating, flag FROM photos WHERE id = ?1", [jpeg], |row| Ok((row.get(0)?, row.get(1)?))).map_err(text)?;
+        let (rating, flag): (i64, i64) = from
+            .conn
+            .query_row("SELECT rating, flag FROM photos WHERE id = ?1", [jpeg], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(text)?;
         let albums: Vec<String> = from
             .conn
             .prepare("SELECT album FROM album_photos WHERE photo_id = ?1")
@@ -17,30 +19,42 @@ impl Catalog {
 
         let album_of = |key: &String| self.chapter(key).ok().flatten().map(|chapter| chapter.album);
         let raws: Vec<String> = super::chapters::rows_of(&to.conn, raw)?.iter().filter_map(album_of).collect();
-        let chapters: Vec<String> =
-            super::chapters::rows_of(&from.conn, jpeg)?.into_iter().filter(|key| album_of(key).is_some_and(|album| !raws.contains(&album))).collect();
-        let names: Vec<(String, Vec<u8>)> = from
+        let chapters: Vec<String> = super::chapters::rows_of(&from.conn, jpeg)?
+            .into_iter()
+            .filter(|key| album_of(key).is_some_and(|album| !raws.contains(&album)))
+            .collect();
+        let names: Vec<(String, Vec<u8>, String)> = from
             .conn
-            .prepare("SELECT p.name, n.embedding FROM named_faces n JOIN people p ON p.id = n.person_id WHERE n.photo_id = ?1")
-            .and_then(|mut statement| statement.query_map([jpeg], |row| Ok((row.get(0)?, row.get(1)?)))?.collect())
+            .prepare("SELECT p.name, n.embedding, n.model FROM named_faces n JOIN people p ON p.id = n.person_id WHERE n.photo_id = ?1")
+            .and_then(|mut statement| statement.query_map([jpeg], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect())
             .map_err(text)?;
         let position: Option<(f64, f64)> = from
             .conn
-            .query_row("SELECT latitude, longitude FROM positions WHERE photo_id = ?1", [jpeg], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row("SELECT latitude, longitude FROM positions WHERE photo_id = ?1", [jpeg], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()
             .map_err(text)?;
         let caption: Option<(String, i64)> = from
             .conn
-            .query_row("SELECT text, changed FROM captions WHERE photo_id = ?1", [jpeg], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row("SELECT text, changed FROM captions WHERE photo_id = ?1", [jpeg], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
             .optional()
             .map_err(text)?;
 
-        let label: Option<i64> = from.conn.query_row("SELECT label FROM labels WHERE photo_id = ?1", [jpeg], |row| row.get(0)).optional().map_err(text)?;
+        let label: Option<i64> = from
+            .conn
+            .query_row("SELECT label FROM labels WHERE photo_id = ?1", [jpeg], |row| row.get(0))
+            .optional()
+            .map_err(text)?;
         let info: Option<(String, String, String, String, i64)> = from
             .conn
-            .query_row("SELECT title, copyright, location, keywords, changed FROM photo_info WHERE photo_id = ?1", [jpeg], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
-            })
+            .query_row(
+                "SELECT title, copyright, location, keywords, changed FROM photo_info WHERE photo_id = ?1",
+                [jpeg],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
             .optional()
             .map_err(text)?;
 
@@ -49,28 +63,43 @@ impl Catalog {
         tx.execute("UPDATE photos SET flag = ?1 WHERE id = ?2 AND flag = 0", params![flag, raw]).map_err(text)?;
         if let Some(edit) = edit.filter(|edit| !edit.is_untouched()) {
             let json = serde_json::to_string(edit).map_err(text)?;
-            tx.execute("UPDATE photos SET edits = ?1 WHERE id = ?2 AND edits IS NULL", params![json, raw]).map_err(text)?;
-        }
-        for album in &albums {
-            tx.execute("INSERT OR IGNORE INTO album_photos (album, photo_id) VALUES (?1, ?2)", params![album, raw]).map_err(text)?;
-        }
-        super::chapters::give_rows(&tx, &chapters, raw)?;
-        for (name, embedding) in &names {
-            tx.execute("INSERT OR IGNORE INTO people (name) VALUES (?1)", params![name]).map_err(text)?;
-            let person: i64 = tx.query_row("SELECT id FROM people WHERE name = ?1", params![name], |row| row.get(0)).map_err(text)?;
-            tx.execute("INSERT INTO named_faces (photo_id, person_id, embedding) VALUES (?1, ?2, ?3)", params![raw, person, embedding])
+            tx.execute("UPDATE photos SET edits = ?1 WHERE id = ?2 AND edits IS NULL", params![json, raw])
                 .map_err(text)?;
         }
+        for album in &albums {
+            tx.execute("INSERT OR IGNORE INTO album_photos (album, photo_id) VALUES (?1, ?2)", params![album, raw])
+                .map_err(text)?;
+        }
+        super::chapters::give_rows(&tx, &chapters, raw)?;
+        for (name, embedding, model) in &names {
+            tx.execute("INSERT OR IGNORE INTO people (name) VALUES (?1)", params![name]).map_err(text)?;
+            let person: i64 =
+                tx.query_row("SELECT id FROM people WHERE name = ?1", params![name], |row| row.get(0)).map_err(text)?;
+            tx.execute(
+                "INSERT INTO named_faces (photo_id, person_id, embedding, model) VALUES (?1, ?2, ?3, ?4)",
+                params![raw, person, embedding, model],
+            )
+            .map_err(text)?;
+        }
         if let Some((latitude, longitude)) = position {
-            tx.execute("INSERT OR IGNORE INTO positions VALUES (?1, ?2, ?3)", params![raw, latitude, longitude]).map_err(text)?;
+            tx.execute("INSERT OR IGNORE INTO positions VALUES (?1, ?2, ?3)", params![raw, latitude, longitude])
+                .map_err(text)?;
         }
 
         let moved = match &caption {
-            Some((caption, changed)) => tx.execute("INSERT OR IGNORE INTO captions VALUES (?1, ?2, ?3)", params![raw, caption, changed]).map_err(text)? > 0,
+            Some((caption, changed)) => {
+                tx.execute("INSERT OR IGNORE INTO captions VALUES (?1, ?2, ?3)", params![raw, caption, changed])
+                    .map_err(text)?
+                    > 0
+            }
             None => false,
         };
         let labelled = match label {
-            Some(label) => tx.execute("INSERT OR IGNORE INTO labels (photo_id, label) VALUES (?1, ?2)", params![raw, label]).map_err(text)? > 0,
+            Some(label) => {
+                tx.execute("INSERT OR IGNORE INTO labels (photo_id, label) VALUES (?1, ?2)", params![raw, label])
+                    .map_err(text)?
+                    > 0
+            }
             None => false,
         };
         let filed = match &info {
@@ -115,15 +144,19 @@ impl Catalog {
     }
 
     pub fn set_positions(&self, placed: &[(i64, f64, f64)]) -> Result<(), String> {
-        let rows: Vec<(i64, (f64, f64))> = placed.iter().map(|&(id, latitude, longitude)| (id, (latitude, longitude))).collect();
+        let rows: Vec<(i64, (f64, f64))> =
+            placed.iter().map(|&(id, latitude, longitude)| (id, (latitude, longitude))).collect();
         self.each_library(&rows, |tx, local, (latitude, longitude)| {
-            tx.execute("INSERT OR REPLACE INTO positions VALUES (?1, ?2, ?3)", params![local, latitude, longitude]).map(|_| ())
+            tx.execute("INSERT OR REPLACE INTO positions VALUES (?1, ?2, ?3)", params![local, latitude, longitude])
+                .map(|_| ())
         })
     }
 
     pub fn clear_positions(&self, photo_ids: &[i64]) -> Result<(), String> {
         let rows: Vec<(i64, ())> = photo_ids.iter().map(|&id| (id, ())).collect();
-        self.each_library(&rows, |tx, local, ()| tx.execute("DELETE FROM positions WHERE photo_id = ?1", [local]).map(|_| ()))
+        self.each_library(&rows, |tx, local, ()| {
+            tx.execute("DELETE FROM positions WHERE photo_id = ?1", [local]).map(|_| ())
+        })
     }
 
     pub fn where_taken(&self, photos: &[Photo]) -> Result<(HashMap<i64, (f64, f64)>, Vec<Photo>), String> {
@@ -157,7 +190,8 @@ impl Catalog {
     }
 
     pub fn keep_where(&self, read: &[(i64, i64, Option<(f64, f64)>)]) -> Result<(), String> {
-        let rows: Vec<(i64, (i64, Option<(f64, f64)>))> = read.iter().map(|&(id, mtime, at)| (id, (mtime, at))).collect();
+        let rows: Vec<(i64, (i64, Option<(f64, f64)>))> =
+            read.iter().map(|&(id, mtime, at)| (id, (mtime, at))).collect();
         self.each_library(&rows, |tx, local, (mtime, at)| {
 
             tx.prepare_cached("INSERT OR REPLACE INTO file_positions SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?1)")?
@@ -166,7 +200,11 @@ impl Catalog {
         })
     }
 
-    fn each_library<T: Copy>(&self, rows: &[(i64, T)], write: impl Fn(&rusqlite::Transaction, i64, T) -> rusqlite::Result<()>) -> Result<(), String> {
+    fn each_library<T: Copy>(
+        &self,
+        rows: &[(i64, T)],
+        write: impl Fn(&rusqlite::Transaction, i64, T) -> rusqlite::Result<()>,
+    ) -> Result<(), String> {
         let mut by_library: HashMap<i64, Vec<(i64, T)>> = HashMap::new();
         for &(id, value) in rows {
             let (library, local) = split_id(id);
@@ -188,7 +226,8 @@ impl Catalog {
 const GPS_READ: &str = "2";
 
 pub(super) fn read_gps_again(conn: &rusqlite::Connection) {
-    let done = conn.query_row("SELECT value FROM settings WHERE key = 'gps-read'", [], |row| row.get::<_, String>(0)).ok();
+    let done =
+        conn.query_row("SELECT value FROM settings WHERE key = 'gps-read'", [], |row| row.get::<_, String>(0)).ok();
     if done.as_deref() == Some(GPS_READ) {
         return;
     }
@@ -225,9 +264,21 @@ mod tests {
 
     #[test]
     fn files_read_as_having_no_gps_are_read_again_once_by_a_better_reading() {
-        let (catalog, library, dir) = catalog_with(&["P0000001.ORF", "P0000002.ORF", "P0000003.ORF", "P0000004.ORF", "P0000005.ORF", "P0000006.ORF", "P0000007.ORF"]);
+        let (catalog, library, dir) = catalog_with(&[
+            "P0000001.ORF",
+            "P0000002.ORF",
+            "P0000003.ORF",
+            "P0000004.ORF",
+            "P0000005.ORF",
+            "P0000006.ORF",
+            "P0000007.ORF",
+        ]);
         let photos = catalog.photos(library.id, &Filter::default()).unwrap();
-        let read: Vec<(i64, i64, Option<(f64, f64)>)> = photos.iter().enumerate().map(|(n, photo)| (photo.id, photo.mtime, (n == 0).then_some((41.15, -8.61)))).collect();
+        let read: Vec<(i64, i64, Option<(f64, f64)>)> = photos
+            .iter()
+            .enumerate()
+            .map(|(n, photo)| (photo.id, photo.mtime, (n == 0).then_some((41.15, -8.61))))
+            .collect();
         catalog.keep_where(&read).unwrap();
         assert!(catalog.where_taken(&photos).unwrap().1.is_empty(), "all read");
 
@@ -264,7 +315,9 @@ mod tests {
         catalog.set_positions(&[(jpeg, 35.0, 135.0)]).unwrap();
         catalog.set_caption(jpeg, "Written on the train.").unwrap();
         catalog.set_label(jpeg, crate::catalog::Label::Green).unwrap();
-        catalog.set_info(jpeg, &crate::catalog::Info { keywords: vec!["Trains".into()], ..Default::default() }).unwrap();
+        catalog
+            .set_info(jpeg, &crate::catalog::Info { keywords: vec!["Trains".into()], ..Default::default() })
+            .unwrap();
         let chapter = catalog.add_chapter(&album, "Evening", None, None).unwrap();
         catalog.put_in_chapter(&album, Some(&chapter.key), &[jpeg]).unwrap();
         let mut tone = Document::new("DSCF0001.JPG".into());
@@ -278,15 +331,33 @@ mod tests {
         let photos = catalog.photos(library.id, &Filter::default()).unwrap();
         assert_eq!(photos.len(), 2, "the JPEG stays in view");
         let of = |name: &str| photos.iter().find(|photo| photo.path.ends_with(name)).unwrap();
-        assert_eq!((of("DSCF0001.RAF").rating, of("DSCF0001.RAF").flag, of("DSCF0001.RAF").edited), (4, Flag::Picked, true));
-        assert_eq!((of("DSCF0001.JPG").rating, of("DSCF0001.JPG").flag, of("DSCF0001.JPG").edited), (0, Flag::None, true));
+        assert_eq!(
+            (of("DSCF0001.RAF").rating, of("DSCF0001.RAF").flag, of("DSCF0001.RAF").edited),
+            (4, Flag::Picked, true)
+        );
+        assert_eq!(
+            (of("DSCF0001.JPG").rating, of("DSCF0001.JPG").flag, of("DSCF0001.JPG").edited),
+            (0, Flag::None, true)
+        );
         assert_eq!(catalog.load_edits(raw).unwrap().and_then(|edit| edit.crop()), edit.crop());
         assert_eq!(catalog.positions(&[raw, jpeg]).unwrap().len(), 2);
-        assert_eq!(catalog.captions_of(&[raw, jpeg]).unwrap(), HashMap::from([(raw, "Written on the train.".to_string())]), "the caption is the raw's now");
-        assert_eq!(catalog.labels_of(&[raw, jpeg]).unwrap(), HashMap::from([(raw, crate::catalog::Label::Green)]), "LIB-066: and the label");
+        assert_eq!(
+            catalog.captions_of(&[raw, jpeg]).unwrap(),
+            HashMap::from([(raw, "Written on the train.".to_string())]),
+            "the caption is the raw's now"
+        );
+        assert_eq!(
+            catalog.labels_of(&[raw, jpeg]).unwrap(),
+            HashMap::from([(raw, crate::catalog::Label::Green)]),
+            "LIB-066: and the label"
+        );
         assert_eq!(catalog.info(raw).unwrap().keywords, ["Trains"], "LIB-067: and the keywords");
         assert!(catalog.info(jpeg).unwrap().is_empty());
-        assert_eq!(catalog.chapter_of(&album).unwrap(), HashMap::from([(raw, chapter.key.clone())]), "LIB-064: the chapter is the raw's now");
+        assert_eq!(
+            catalog.chapter_of(&album).unwrap(),
+            HashMap::from([(raw, chapter.key.clone())]),
+            "LIB-064: the chapter is the raw's now"
+        );
         assert!(catalog.chapters_of(jpeg).unwrap().is_empty());
         let in_album = catalog.photos(library.id, &Filter { album: Some(album), ..Filter::default() }).unwrap();
         assert_eq!(in_album.iter().map(|photo| photo.id).collect::<Vec<_>>(), vec![raw]);

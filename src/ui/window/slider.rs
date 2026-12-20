@@ -128,7 +128,7 @@ fn rule_for(scale: &gtk::Scale, neutral: f64) -> (String, String) {
     let mut rules = (String::new(), String::new());
     if !scale.has_css_class("mixer-track") && !scale.has_css_class("hue-slider") {
         rules.0 = format!(
-        "trough {{ background-image: linear-gradient(to right, \
+            "trough {{ background-image: linear-gradient(to right, \
          transparent {from:.3}%, {fill} {from:.3}%, {fill} {to:.3}%, \
          transparent {to:.3}%); }}\n"
         );
@@ -198,8 +198,10 @@ pub(super) fn slider_row(state: &App, name: &str, scale: &gtk::Scale, readout: R
     repaint(scale);
 
     scale.connect_value_changed(glib::clone!(
-        #[strong] state,
-        #[weak] value,
+        #[strong]
+        state,
+        #[weak]
+        value,
         move |scale| {
             value.set_text(&readout.format(scale.value()));
             repaint(scale);
@@ -221,15 +223,15 @@ pub(super) fn slider_row(state: &App, name: &str, scale: &gtk::Scale, readout: R
 
 fn connect_reset(state: &App, scale: &gtk::Scale, value: &gtk::Label, readout: Readout) {
     let reset = glib::clone!(
-        #[strong] state,
-        #[weak] scale,
+        #[strong]
+        state,
+        #[weak]
+        scale,
         move || {
             let original = match readout {
-                Readout::Kelvin => state
-                    .open
-                    .borrow()
-                    .as_ref()
-                    .map_or(5500.0, |photo| photo.as_shot.temperature as f64),
+                Readout::Kelvin => {
+                    state.open.borrow().as_ref().map_or(5500.0, |photo| photo.as_shot.temperature as f64)
+                }
 
                 _ if neutral_of(&scale).is_some() => neutral_of(&scale).unwrap_or_default(),
 
@@ -251,7 +253,8 @@ fn on_reset(scale: &gtk::Scale, value: Option<&gtk::Label>, reset: impl Fn() + C
     let right_click = gtk::GestureClick::new();
     right_click.set_button(gtk::gdk::BUTTON_SECONDARY);
     right_click.connect_pressed(glib::clone!(
-        #[strong] reset,
+        #[strong]
+        reset,
         move |_, _, _, _| reset()
     ));
     scale.add_controller(right_click);
@@ -261,7 +264,8 @@ fn on_reset(scale: &gtk::Scale, value: Option<&gtk::Label>, reset: impl Fn() + C
 
     double_click.set_propagation_phase(gtk::PropagationPhase::Capture);
     double_click.connect_pressed(glib::clone!(
-        #[strong] reset,
+        #[strong]
+        reset,
         move |gesture, presses, _, _| {
             if presses == 2 {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -298,9 +302,12 @@ fn typed_value(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readou
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_PRIMARY);
     click.connect_pressed(glib::clone!(
-        #[weak] header,
-        #[weak] scale,
-        #[weak] value,
+        #[weak]
+        header,
+        #[weak]
+        scale,
+        #[weak]
+        value,
         move |_, presses, _, _| {
             if let Some(booked) = waiting.borrow_mut().take() {
                 booked.remove();
@@ -313,9 +320,12 @@ fn typed_value(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readou
             let source = glib::timeout_add_local_once(
                 std::time::Duration::from_millis(time.max(0) as u64),
                 glib::clone!(
-                    #[weak] header,
-                    #[weak] scale,
-                    #[weak] value,
+                    #[weak]
+                    header,
+                    #[weak]
+                    scale,
+                    #[weak]
+                    value,
                     move || {
                         booked.borrow_mut().take();
                         type_into(&header, &scale, &value, readout);
@@ -345,10 +355,14 @@ fn type_into(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout:
 
     let answered = Rc::new(Cell::new(false));
     let answer = Rc::new(glib::clone!(
-        #[weak] header,
-        #[weak] scale,
-        #[weak] value,
-        #[weak] field,
+        #[weak]
+        header,
+        #[weak]
+        scale,
+        #[weak]
+        value,
+        #[weak]
+        field,
         move |take: bool| {
             if answered.replace(true) {
                 return;
@@ -363,15 +377,19 @@ fn type_into(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout:
             value.set_visible(true);
 
             glib::idle_add_local_once(glib::clone!(
-                #[weak] header,
-                #[weak] field,
+                #[weak]
+                header,
+                #[weak]
+                field,
                 move || header.remove(&field)
             ));
         }
     ));
     field.connect_activate(glib::clone!(
-        #[strong] answer,
-        #[weak] scale,
+        #[strong]
+        answer,
+        #[weak]
+        scale,
         move |_| {
             answer(true);
             keys_to_the_window(&scale);
@@ -381,9 +399,12 @@ fn type_into(header: &gtk::Box, scale: &gtk::Scale, value: &gtk::Label, readout:
 
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(glib::clone!(
-        #[strong] answer,
-        #[weak] scale,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[strong]
+        answer,
+        #[weak]
+        scale,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, key, _, _| {
             if key != gtk::gdk::Key::Escape {
                 return glib::Propagation::Proceed;
@@ -433,10 +454,15 @@ pub(super) fn numa_slider(adjustment: &gtk::Adjustment, neutral: f64) -> gtk::Sc
         mark(scale);
     });
     scale.connect_realize(move |scale| mark(scale));
-    on_reset(&scale, None, glib::clone!(
-        #[weak] scale,
-        move || glide(&scale, &scale.adjustment(), neutral)
-    ));
+    on_reset(
+        &scale,
+        None,
+        glib::clone!(
+            #[weak]
+            scale,
+            move || glide(&scale, &scale.adjustment(), neutral)
+        ),
+    );
     scale
 }
 
@@ -454,8 +480,8 @@ pub(super) fn connect_wheel(scale: &gtk::Scale) {
         };
         let adjustment = scroller.vadjustment();
         let step = adjustment.step_increment().max(24.0);
-            let target = (adjustment.value() + dy * step)
-                .clamp(0.0, (adjustment.upper() - adjustment.page_size()).max(0.0));
+        let target =
+            (adjustment.value() + dy * step).clamp(0.0, (adjustment.upper() - adjustment.page_size()).max(0.0));
         adjustment.set_value(target);
         glib::Propagation::Stop
     });

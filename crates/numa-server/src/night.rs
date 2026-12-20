@@ -50,7 +50,10 @@ pub fn local() -> (u32, String) {
 
 fn window() -> (u32, u32) {
     let asked = std::env::var("NUMA_HOME_NIGHT").ok();
-    let parsed = asked.as_deref().and_then(|text| text.split_once('-')).and_then(|(from, to)| Some((from.trim().parse().ok()?, to.trim().parse().ok()?)));
+    let parsed = asked
+        .as_deref()
+        .and_then(|text| text.split_once('-'))
+        .and_then(|(from, to)| Some((from.trim().parse().ok()?, to.trim().parse().ok()?)));
     parsed.unwrap_or((1, 6))
 }
 
@@ -105,7 +108,7 @@ pub fn run(server: &Arc<Server>, failed: &mut HashSet<i64>) {
     crate::collect::sweep(server);
     let steps: [(&'static str, Step); 9] = [
         ("Trying again what failed", retry),
-        ("Reading every library again in full", rescan),
+        ("Reading every folder again in full", rescan),
         ("Checking that every file still reads", check),
         ("Emptying the trash's oldest", trash),
         ("Preparing Tidy Up", tidy),
@@ -139,17 +142,37 @@ pub fn run(server: &Arc<Server>, failed: &mut HashSet<i64>) {
 
 fn retry(server: &Arc<Server>, report: &mut Report, failed: &mut HashSet<i64>) -> bool {
     if !failed.is_empty() {
-        report.done.push(format!("Tried again: {} whose thumbnails or analysis failed by day", plural(failed.len(), "photograph", "photographs")));
+        report.done.push(format!(
+            "Tried again: {} whose thumbnails or analysis failed by day",
+            plural(failed.len(), "photograph", "photographs")
+        ));
         failed.clear();
     }
-    let missing = server.activity.downloads().iter().filter(|download| download.state == "failed" && download.name != crate::map::NAME).count();
+    let missing = server
+        .activity
+        .downloads()
+        .iter()
+        .filter(|download| download.state == "failed" && download.name != crate::map::NAME)
+        .count();
     if missing > 0 {
         crate::models::fetch(server);
         numa_infer::release_all();
-        let still: Vec<String> = server.activity.downloads().iter().filter(|download| download.state == "failed").map(|download| download.name.clone()).collect();
-        report.done.push(format!("Tried the models' downloads again: {} of {missing} came", missing - still.len().min(missing)));
+        let still: Vec<String> = server
+            .activity
+            .downloads()
+            .iter()
+            .filter(|download| download.state == "failed")
+            .map(|download| download.name.clone())
+            .collect();
+        report.done.push(format!(
+            "Tried the models' downloads again: {} of {missing} came",
+            missing - still.len().min(missing)
+        ));
         for name in still {
-            report.needs.push(Need { text: format!("{name} could not be downloaded; is the NAS on the internet?"), link: "#/activity".into() });
+            report.needs.push(Need {
+                text: format!("{name} could not be downloaded; is the NAS on the internet?"),
+                link: "#/activity".into(),
+            });
         }
     }
     true
@@ -161,13 +184,23 @@ fn rescan(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bo
 
     let (photos, sent) = (server.home.photos.clone(), server.home.sent.clone());
     let known = server.home.blocking(|catalog| catalog.libraries().unwrap_or_default()).unwrap_or_default();
-    for library in known.iter().filter(|library| (library.path.starts_with(&photos) || library.path.parent() == Some(sent.as_path())) && !library.path.is_dir()) {
+    for library in known.iter().filter(|library| {
+        (library.path.starts_with(&photos) || library.path.parent() == Some(sent.as_path())) && !library.path.is_dir()
+    }) {
         report.needs.push(Need {
-            text: format!("The folder of {} is missing ({}); put it or its disk back and its photographs return as they were", library.label(), library.path.display()),
+            text: format!(
+                "The folder of {} is missing ({}); put it or its disk back and its photographs return as they were",
+                library.label(),
+                library.path.display()
+            ),
             link: "#/libraries".into(),
         });
     }
-    report.done.push(format!("Every library read again in full: {}, {}", plural(libraries.len(), "library", "libraries"), plural(changed, "change", "changes")));
+    report.done.push(format!(
+        "Every folder read again in full: {}, {}",
+        plural(libraries.len(), "library", "libraries"),
+        plural(changed, "change", "changes")
+    ));
     true
 }
 
@@ -201,11 +234,16 @@ fn check(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> boo
             problems.extend(problem.map(|text| Need { text, link }));
         }
     }
-    report.done.push(format!("Every file read: {read}, {receipted} of them whole against their receipts; {} unreadable or changed", problems.len()));
+    report.done.push(format!(
+        "Every file read: {read}, {receipted} of them whole against their receipts; {} unreadable or changed",
+        problems.len()
+    ));
     let more = problems.len().saturating_sub(LISTED);
     report.needs.extend(problems.into_iter().take(LISTED));
     if more > 0 {
-        report.needs.push(Need { text: format!("And {more} more files that could not be read"), link: "#/libraries".into() });
+        report
+            .needs
+            .push(Need { text: format!("And {more} more files that could not be read"), link: "#/libraries".into() });
     }
     true
 }
@@ -222,7 +260,9 @@ fn head(path: &std::path::Path) -> std::io::Result<()> {
 fn trash(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bool {
     let emptied = crate::manage::empty_old(server);
     if emptied > 0 {
-        report.done.push(format!("Emptied the trash of {} past their 30 days", plural(emptied, "photograph", "photographs")));
+        report
+            .done
+            .push(format!("Emptied the trash of {} past their 30 days", plural(emptied, "photograph", "photographs")));
     }
     true
 }
@@ -251,7 +291,14 @@ fn tidy(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bool
     };
     report.done.push(line);
     if total > 0 {
-        report.needs.push(Need { text: format!("{} in Tidy Up {} for a choice", plural(total, "set", "sets"), if total == 1 { "waits" } else { "wait" }), link: "#/tidy?everyone=1".into() });
+        report.needs.push(Need {
+            text: format!(
+                "{} in Tidy Up {} for a choice",
+                plural(total, "set", "sets"),
+                if total == 1 { "waits" } else { "wait" }
+            ),
+            link: "#/tidy?everyone=1".into(),
+        });
     }
     true
 }
@@ -262,9 +309,16 @@ fn map(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bool 
 }
 
 fn vacuum(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bool {
-    let mut files: Vec<PathBuf> = server.home.all_libraries().iter().map(|library| library.path.join(numa_io::catalog::LIBRARY_DIR).join("catalog.db")).collect();
+    let mut files: Vec<PathBuf> = server
+        .home
+        .all_libraries()
+        .iter()
+        .map(|library| library.path.join(numa_io::catalog::LIBRARY_DIR).join("catalog.db"))
+        .collect();
     files.push(numa_core::paths::data_dir().join("catalog.db"));
-    let size = |files: &[PathBuf]| files.iter().filter_map(|file| std::fs::metadata(file).ok()).map(|meta| meta.len()).sum::<u64>();
+    let size = |files: &[PathBuf]| {
+        files.iter().filter_map(|file| std::fs::metadata(file).ok()).map(|meta| meta.len()).sum::<u64>()
+    };
     let before = size(&files) + std::fs::metadata(server.data.join("server.db")).map_or(0, |meta| meta.len());
     if let Err(err) = server.store.vacuum() {
         log::warn!("night: server.db: {err}");
@@ -279,7 +333,11 @@ fn vacuum(server: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bo
         }
     });
     let after = size(&files) + std::fs::metadata(server.data.join("server.db")).map_or(0, |meta| meta.len());
-    report.done.push(format!("{} catalogs compacted, {} freed", files.len() + 1, megabytes(before.saturating_sub(after))));
+    report.done.push(format!(
+        "{} catalogs compacted, {} freed",
+        files.len() + 1,
+        megabytes(before.saturating_sub(after))
+    ));
     true
 }
 
@@ -304,7 +362,12 @@ fn prune(_: &Arc<Server>, report: &mut Report, _: &mut HashSet<i64>) -> bool {
 mod tests {
     #[test]
     fn the_window_may_cross_midnight() {
-        assert!(super::in_window(1, (1, 6)) && super::in_window(5, (1, 6)) && !super::in_window(6, (1, 6)) && !super::in_window(0, (1, 6)));
+        assert!(
+            super::in_window(1, (1, 6))
+                && super::in_window(5, (1, 6))
+                && !super::in_window(6, (1, 6))
+                && !super::in_window(0, (1, 6))
+        );
         assert!(super::in_window(23, (22, 4)) && super::in_window(3, (22, 4)) && !super::in_window(12, (22, 4)));
         assert!((0..24).all(|hour| super::in_window(hour, (0, 24))));
     }

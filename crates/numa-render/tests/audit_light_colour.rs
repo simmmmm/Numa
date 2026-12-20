@@ -48,7 +48,11 @@ const GREY: usize = 9;
 const PATCHES: usize = 10;
 
 fn decode(value: f32) -> f32 {
-    if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn from_hsv(hue: f32, saturation: f32, value: f32) -> [f32; 3] {
@@ -391,7 +395,8 @@ fn the_tone_curve_bends_the_tones_it_is_drawn_through_and_pins_its_ends() {
     let hair = with_curves([lift(0.5, 0.505), Curve::identity(), Curve::identity(), Curve::identity()]);
     assert!(biggest_change(&render(&hair, &frame), &untouched) <= 3);
 
-    let lifted = render(&with_curves([lift(0.5, 0.62), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
+    let lifted =
+        render(&with_curves([lift(0.5, 0.62), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
     let grey = column(MIDDLE_GREY);
     let raised = level(&lifted, grey) - level(&untouched, grey);
     assert!((20.0..40.0).contains(&raised), "middle grey moved {raised} codes for a 0.12 lift");
@@ -399,15 +404,18 @@ fn the_tone_curve_bends_the_tones_it_is_drawn_through_and_pins_its_ends() {
     let top = RAMP_WIDTH - 1;
     assert!((level(&lifted, top) - level(&untouched, top)).abs() <= 3.0, "white moved");
 
-    let lowered = render(&with_curves([lift(0.5, 0.38), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
+    let lowered =
+        render(&with_curves([lift(0.5, 0.38), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
     assert!(level(&lowered, grey) < level(&untouched, grey) - 20.0);
 
-    let colours = render(&with_curves([lift(0.5, 0.62), Curve::identity(), Curve::identity(), Curve::identity()]), &patches());
+    let colours =
+        render(&with_curves([lift(0.5, 0.62), Curve::identity(), Curve::identity(), Curve::identity()]), &patches());
     let [r, g, b] = patch(&colours, GREY);
     assert!((r - g).abs() <= 1.0 && (g - b).abs() <= 1.0, "grey tinted: {r} {g} {b}");
 
     for curve in [Curve::new([[0.0, 0.3], [1.0, 0.7]]), Curve::new([[0.0, 0.0], [0.2, 1.0], [1.0, 1.0]])] {
-        let out = render(&with_curves([curve.clone(), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
+        let out =
+            render(&with_curves([curve.clone(), Curve::identity(), Curve::identity(), Curve::identity()]), &frame);
         in_order(&out).unwrap_or_else(|problem| panic!("{curve:?}: {problem}"));
         assert!(out.as_raw().iter().any(|code| *code < 255), "{curve:?} whited the frame out");
     }
@@ -458,7 +466,7 @@ fn camera_ramp() -> LinearImage {
 fn balanced(balance: Option<WhiteBalance>) -> RgbImage {
     let mut document = plain();
     document.white_balance = balance;
-    develop(&document, &camera_ramp(), &RenderInputs::default())
+    develop(&document, camera_ramp(), &RenderInputs::default())
 }
 
 fn warmth(image: &RgbImage) -> f32 {
@@ -574,7 +582,7 @@ fn pick_a_neutral_makes_the_grey_it_was_pointed_at_grey() {
 #[test]
 fn a_masks_white_balance_goes_the_way_the_panels_does() {
     let shot = camera().as_shot_white_balance();
-    let working = to_working_space(&plain(), &camera_ramp(), &RenderInputs::default());
+    let working = to_working_space(&plain(), camera_ramp(), &RenderInputs::default());
     let masked = |temperature: f32, tint: f32| {
 
         let mut mask = Mask::new(Shape::Linear { from: [-2.0, 0.5], to: [-1.0, 0.5] });
@@ -654,9 +662,19 @@ fn vibrance_moves_muted_colours_more_than_strong_ones() {
 
     let gain = |values: &[(f32, f32)], index: usize| values[index].1 / values[index].0;
     let up = saturations(vibrance, 50.0);
-    assert!(gain(&up, SKIN) > 1.02 && gain(&up, SKIN) > gain(&up, 0), "skin ×{} red ×{}", gain(&up, SKIN), gain(&up, 0));
+    assert!(
+        gain(&up, SKIN) > 1.02 && gain(&up, SKIN) > gain(&up, 0),
+        "skin ×{} red ×{}",
+        gain(&up, SKIN),
+        gain(&up, 0)
+    );
     let down = saturations(vibrance, -50.0);
-    assert!(gain(&down, SKIN) < 0.98 && gain(&down, SKIN) < gain(&down, 0), "skin ×{} red ×{}", gain(&down, SKIN), gain(&down, 0));
+    assert!(
+        gain(&down, SKIN) < 0.98 && gain(&down, SKIN) < gain(&down, 0),
+        "skin ×{} red ×{}",
+        gain(&down, SKIN),
+        gain(&down, 0)
+    );
     let out = render(&with(Basic::with(|b| b.presence.vibrance = 100.0)), &frame);
     assert_eq!(patch(&out, GREY), patch(&untouched, GREY), "grey took colour");
 
@@ -770,11 +788,8 @@ fn a_point_colour_moves_the_colour_it_was_picked_from_and_not_the_far_side_of_th
     }
 }
 
-const POINT_SLIDERS: [(&str, fn(&mut PointColour, f32)); 3] = [
-    ("hue", |p, v| p.hue = v),
-    ("saturation", |p, v| p.saturation = v),
-    ("luminance", |p, v| p.luminance = v),
-];
+const POINT_SLIDERS: [(&str, fn(&mut PointColour, f32)); 3] =
+    [("hue", |p, v| p.hue = v), ("saturation", |p, v| p.saturation = v), ("luminance", |p, v| p.luminance = v)];
 
 fn biggest_change_of(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max)
@@ -797,7 +812,15 @@ fn a_point_colour_leaves_neutral_grey_alone() {
 fn a_point_colours_range_widens_what_it_reaches() {
     let frame = patches();
     let untouched = render(&plain(), &frame);
-    let greyed = |range: f32| render(&with_point(|p| { p.saturation = -100.0; p.range = range }), &frame);
+    let greyed = |range: f32| {
+        render(
+            &with_point(|p| {
+                p.saturation = -100.0;
+                p.range = range
+            }),
+            &frame,
+        )
+    };
 
     let loss = |out: &RgbImage, index: usize| hsv(patch(&untouched, index)).1 - hsv(patch(out, index)).1;
     let (narrow, middle, wide) = (greyed(0.0), greyed(50.0), greyed(100.0));
@@ -805,8 +828,13 @@ fn a_point_colours_range_widens_what_it_reaches() {
         assert!(loss(out, 1) > 0.3, "orange itself kept its colour");
     }
     let reach = |out: &RgbImage| loss(out, 0) + loss(out, 2) + loss(out, SKIN);
-    assert!(reach(&narrow) < reach(&middle) && reach(&middle) < reach(&wide),
-        "reach {} / {} / {}", reach(&narrow), reach(&middle), reach(&wide));
+    assert!(
+        reach(&narrow) < reach(&middle) && reach(&middle) < reach(&wide),
+        "reach {} / {} / {}",
+        reach(&narrow),
+        reach(&middle),
+        reach(&wide)
+    );
 
     assert!(loss(&wide, 5) <= 0.01 && patch(&wide, GREY) == patch(&untouched, GREY), "blue or grey reached");
 }
@@ -834,7 +862,9 @@ fn shadow_tint_goes_magenta_upward_in_the_shadows_only() {
     neutral_is_untouched_and_continuous(&ramp(), shadow_tint, 1.0);
     let frame = ramp();
     let dark = column(0.03);
-    let pixel = |value: f32, x: u32| render(&with(Basic::with(|b| b.calibration.shadow_tint = value)), &frame).get_pixel(x, 1).0;
+    let pixel = |value: f32, x: u32| {
+        render(&with(Basic::with(|b| b.calibration.shadow_tint = value)), &frame).get_pixel(x, 1).0
+    };
     let untouched = render(&plain(), &frame);
     for value in [50.0, 100.0] {
         let [r, g, b] = pixel(value, dark).map(|c| c as i32);
@@ -872,7 +902,11 @@ const PRIMARY: [(usize, usize); 3] = [(0, 4), (3, 7), (5, 2)];
 
 fn calibration_move(untouched: &RgbImage, out: &RgbImage, index: usize, hue: bool) -> f32 {
     let (was, now) = (hsv(patch(untouched, index)), hsv(patch(out, index)));
-    if hue { turn(was.0, now.0) } else { (now.1 - was.1) * 100.0 }
+    if hue {
+        turn(was.0, now.0)
+    } else {
+        (now.1 - was.1) * 100.0
+    }
 }
 
 fn primary_check(primary: usize, hue: bool) {

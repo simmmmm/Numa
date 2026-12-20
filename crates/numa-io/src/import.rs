@@ -28,7 +28,11 @@ pub fn scan(source: &Path) -> Vec<Found> {
             let slots: Vec<PathBuf> = std::fs::read_dir(source)
                 .map(|entries| entries.flatten().filter_map(|entry| camera(&entry.path())).collect())
                 .unwrap_or_default();
-            if slots.is_empty() { vec![source.to_path_buf()] } else { slots }
+            if slots.is_empty() {
+                vec![source.to_path_buf()]
+            } else {
+                slots
+            }
         }
     };
 
@@ -56,7 +60,8 @@ pub fn scan(source: &Path) -> Vec<Found> {
 }
 
 pub fn raws_only(mut found: Vec<Found>) -> Vec<Found> {
-    let raws: std::collections::HashSet<PathBuf> = found.iter().filter(|photo| raw::is_raw(&photo.path)).map(|photo| photo.path.with_extension("")).collect();
+    let raws: std::collections::HashSet<PathBuf> =
+        found.iter().filter(|photo| raw::is_raw(&photo.path)).map(|photo| photo.path.with_extension("")).collect();
     found.retain(|photo| raw::is_raw(&photo.path) || !raws.contains(&photo.path.with_extension("")));
     found
 }
@@ -77,14 +82,27 @@ pub fn already(found: &[Found], known: &HashMap<OsString, Vec<PathBuf>>) -> Vec<
         .map(|photo| {
             let name = name_key(&photo.path)?;
             let cable = over_a_cable(&photo.path);
-            known.get(&name)?.iter().find(|there| if cable { same_size_and_time(photo, there) } else { same_file(&photo.path, photo.size, there) }).cloned()
+            known
+                .get(&name)?
+                .iter()
+                .find(
+                    |there| {
+                        if cable {
+                            same_size_and_time(photo, there)
+                        } else {
+                            same_file(&photo.path, photo.size, there)
+                        }
+                    },
+                )
+                .cloned()
         })
         .collect()
 }
 
 fn name_key(path: &Path) -> Option<OsString> {
     let mut key = path.file_stem()?.to_os_string();
-    let extension = path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let extension =
+        path.extension().map(|extension| extension.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     key.push(".");
     key.push(match extension.as_str() {
         "hif" | "heic" | "heif" => "heif",
@@ -101,7 +119,11 @@ fn over_a_cable(path: &Path) -> bool {
 
 fn same_size_and_time(photo: &Found, other: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(other) else { return false };
-    let when = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_secs() as i64);
+    let when = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_secs() as i64);
     let apart = (photo.when - when).abs();
     meta.len() == photo.size && apart <= 14 * 3600 && apart % 900 == 0
 }
@@ -216,7 +238,11 @@ pub struct Mine {
 }
 
 impl Mine {
-    pub fn new(cameras: impl IntoIterator<Item = String>, bodies: std::collections::HashMap<i64, String>, with_me: impl IntoIterator<Item = i64>) -> Self {
+    pub fn new(
+        cameras: impl IntoIterator<Item = String>,
+        bodies: std::collections::HashMap<i64, String>,
+        with_me: impl IntoIterator<Item = i64>,
+    ) -> Self {
         Mine { cameras: cameras.into_iter().collect(), bodies, with_me: with_me.into_iter().collect() }
     }
 
@@ -225,7 +251,8 @@ impl Mine {
     }
 
     pub fn keeps(&self, id: i64) -> bool {
-        self.with_me.contains(&id) || self.bodies.get(&id).is_some_and(|body| !body.is_empty() && self.cameras.contains(body))
+        self.with_me.contains(&id)
+            || self.bodies.get(&id).is_some_and(|body| !body.is_empty() && self.cameras.contains(body))
     }
 }
 
@@ -240,7 +267,11 @@ pub fn day_pick(seed: u64, who: i64, turn: u32, len: usize) -> usize {
     (seed.wrapping_add(who as u64).wrapping_add(u64::from(turn)) % len as u64) as usize
 }
 
-pub fn on_this_day(photos: impl IntoIterator<Item = (i64, i64, u8, crate::catalog::Flag)>, today: &str, years: usize) -> Vec<(i64, Vec<i64>)> {
+pub fn on_this_day(
+    photos: impl IntoIterator<Item = (i64, i64, u8, crate::catalog::Flag)>,
+    today: &str,
+    years: usize,
+) -> Vec<(i64, Vec<i64>)> {
     use crate::catalog::Flag;
     let (year, month_day) = today.split_at(today.len() - 6);
     let year: i64 = year.parse().unwrap_or(0);
@@ -383,10 +414,22 @@ mod tests {
 
     #[test]
     fn only_the_raws_leaves_a_raws_jpeg_and_keeps_a_jpeg_of_its_own() {
-        let found = |paths: &[&str]| -> Vec<Found> { paths.iter().map(|path| Found { path: PathBuf::from(path), size: 1, when: 0 }).collect() };
-        let card = found(&["100_FUJI/A.RAF", "100_FUJI/A.JPG", "100_FUJI/B.HEIC", "100_FUJI/C.RAF", "100_FUJI/C.HEIC", "101_FUJI/A.JPG"]);
+        let found = |paths: &[&str]| -> Vec<Found> {
+            paths.iter().map(|path| Found { path: PathBuf::from(path), size: 1, when: 0 }).collect()
+        };
+        let card = found(&[
+            "100_FUJI/A.RAF",
+            "100_FUJI/A.JPG",
+            "100_FUJI/B.HEIC",
+            "100_FUJI/C.RAF",
+            "100_FUJI/C.HEIC",
+            "101_FUJI/A.JPG",
+        ]);
         let kept: Vec<PathBuf> = raws_only(card).into_iter().map(|photo| photo.path).collect();
-        let want: Vec<PathBuf> = ["100_FUJI/A.RAF", "100_FUJI/B.HEIC", "100_FUJI/C.RAF", "101_FUJI/A.JPG"].iter().map(PathBuf::from).collect();
+        let want: Vec<PathBuf> = ["100_FUJI/A.RAF", "100_FUJI/B.HEIC", "100_FUJI/C.RAF", "101_FUJI/A.JPG"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
         assert_eq!(kept, want);
     }
 
@@ -416,7 +459,8 @@ mod tests {
         ]);
 
         let camera = dir.join("gvfs/gphoto2:host=04cb_USB_PTP_Camera/SLOT 1/DCIM/104_FUJI");
-        let found: Vec<Found> = names.iter().map(|name| Found { path: camera.join(name), size: 100, when: taken }).collect();
+        let found: Vec<Found> =
+            names.iter().map(|name| Found { path: camera.join(name), size: 100, when: taken }).collect();
         let there = already(&found, &known);
         assert_eq!(there[0], Some(library.join(names[0])));
         assert_eq!(&there[1..4], [None, None, None]);
@@ -456,7 +500,8 @@ mod tests {
                 to: crate::offload::Target::Free(library.clone(), new.path.file_name().unwrap().to_owned()),
                 second: None,
             };
-            let (report, later) = crate::offload::run(vec![item], true, Default::default(), std::sync::Arc::new(|_| {}));
+            let (report, later) =
+                crate::offload::run(vec![item], true, Default::default(), std::sync::Arc::new(|_| {}));
             later.join(report)
         };
         let copied = copy();
@@ -517,7 +562,10 @@ mod tests {
 
     #[test]
     fn mine_is_my_camera_or_me_in_it() {
-        let bodies = [(1, "Fuji X-T5"), (2, "Canon R5"), (3, "Fuji X-T5"), (4, "")].into_iter().map(|(id, body)| (id, body.to_string())).collect();
+        let bodies = [(1, "Fuji X-T5"), (2, "Canon R5"), (3, "Fuji X-T5"), (4, "")]
+            .into_iter()
+            .map(|(id, body)| (id, body.to_string()))
+            .collect();
         let mine = Mine::new(["Fuji X-T5".to_string()], bodies, [2]);
         assert!(mine.is_set());
         assert!(mine.keeps(1) && mine.keeps(3), "my body");

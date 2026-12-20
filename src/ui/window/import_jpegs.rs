@@ -19,14 +19,20 @@ pub(super) fn group(stand_ins: &[StandIn], on: &Rc<Cell<bool>>) -> adw::Preferen
     row.set_subtitle("The raws take their place \u{b7} stars, flags, albums, names and crops stay");
     row.set_active(on.get());
     row.connect_active_notify(glib::clone!(
-        #[strong] on,
+        #[strong]
+        on,
         move |row| on.set(row.is_active())
     ));
     group.add(&row);
     group
 }
 
-pub(super) fn take_places(state: &App, stand_ins: &HashMap<PathBuf, PathBuf>, report: &Report, touched: &[Library]) -> Kept {
+pub(super) fn take_places(
+    state: &App,
+    stand_ins: &HashMap<PathBuf, PathBuf>,
+    report: &Report,
+    touched: &[Library],
+) -> Kept {
     let mut kept = Kept::default();
     if stand_ins.is_empty() {
         return kept;
@@ -38,12 +44,22 @@ pub(super) fn take_places(state: &App, stand_ins: &HashMap<PathBuf, PathBuf>, re
         if let Some(id) = ids.get(path) {
             return Some(*id);
         }
-        let library = libraries.iter().filter(|library| path.starts_with(&library.path)).max_by_key(|library| library.path.components().count())?;
+        let library = libraries
+            .iter()
+            .filter(|library| path.starts_with(&library.path))
+            .max_by_key(|library| library.path.components().count())?;
         if read.contains(&library.id) {
             return None;
         }
         read.push(library.id);
-        ids.extend(state.catalog.photos(library.id, &Filter::default()).unwrap_or_default().into_iter().map(|photo| (photo.path, photo.id)));
+        ids.extend(
+            state
+                .catalog
+                .photos(library.id, &Filter::default())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|photo| (photo.path, photo.id)),
+        );
         ids.get(path).copied()
     };
     for landed in &report.landed {
@@ -78,7 +94,9 @@ pub(super) fn said(kept: &Kept) -> Vec<String> {
     match (kept.shapes > 0, kept.behind > 0) {
         (true, true) => lines.push("Crops and turns came along; colour and tone set on a JPEG stayed with it.".into()),
         (true, false) => lines.push("Their crops and turns came along.".into()),
-        (false, true) => lines.push("Colour and tone set on a JPEG stayed with it: on a raw they mean something else.".into()),
+        (false, true) => {
+            lines.push("Colour and tone set on a JPEG stayed with it: on a raw they mean something else.".into())
+        }
         (false, false) => {}
     }
     lines

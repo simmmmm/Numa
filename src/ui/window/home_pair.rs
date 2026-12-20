@@ -19,7 +19,10 @@ pub(super) fn commands(state: &App, library: &Library) -> Commands {
         Some(Way::Down) => Commands { here: true, ..Commands::default() },
         Some(Way::Up) => Commands::default(),
 
-        None => Commands { home: !account(state).address.is_empty() && !state.catalog.is_offline(library.id), ..Commands::default() },
+        None => Commands {
+            home: !account(state).address.is_empty() && !state.catalog.is_offline(library.id),
+            ..Commands::default()
+        },
     }
 }
 
@@ -55,7 +58,7 @@ fn window(state: &App) -> Option<adw::ApplicationWindow> {
 fn named(libraries: &[Library]) -> String {
     match libraries {
         [one] => format!("\u{201c}{}\u{201d}", one.label()),
-        many => format!("{} Libraries", places::grouped(many.len() as i64)),
+        many => format!("{} Folders", places::grouped(many.len() as i64)),
     }
 }
 
@@ -86,13 +89,19 @@ fn sync_here(state: &App, libraries: Vec<Library>) {
         .flat_map(|library| state.catalog.at_home(library.id).unwrap_or_default().into_values())
         .fold((0usize, 0u64), |(count, bytes), (_, size)| (count + 1, bytes + size));
     let free = libraries.first().and_then(|library| {
-        let info = gio::File::for_path(home_sync::room_path(state, library)).query_filesystem_info("filesystem::free", gio::Cancellable::NONE).ok()?;
+        let info = gio::File::for_path(home_sync::room_path(state, library))
+            .query_filesystem_info("filesystem::free", gio::Cancellable::NONE)
+            .ok()?;
         Some(info.attribute_uint64("filesystem::free"))
     });
     let room = free.is_none_or(|free| free > bytes);
     let body = match (count, room) {
         (0, _) => "Every photograph is here already. From now on only changes go back and forth.".to_string(),
-        (_, true) => format!("{}, {}. They come once; after that only changes go back and forth.", home_sync::photographs(count), glib::format_size(bytes)),
+        (_, true) => format!(
+            "{}, {}. They come once; after that only changes go back and forth.",
+            home_sync::photographs(count),
+            glib::format_size(bytes)
+        ),
         (_, false) => format!(
             "{}, {}. This computer has {} free: make room first.",
             home_sync::photographs(count),
@@ -137,22 +146,47 @@ fn sync_to_home(state: &App, libraries: Vec<Library>) {
     if !account.signed_in() {
         return state.toast(&sign_in_first(&account, &api::host(&account.address)));
     }
-    let paths: Vec<PathBuf> = libraries.iter().flat_map(|library| state.catalog.photos(library.id, &Filter::default()).unwrap_or_default()).map(|photo| photo.path).collect();
+    let paths: Vec<PathBuf> = libraries
+        .iter()
+        .flat_map(|library| state.catalog.photos(library.id, &Filter::default()).unwrap_or_default())
+        .map(|photo| photo.path)
+        .collect();
     let state = state.clone();
     glib::spawn_future_local(async move {
         let count = paths.len();
-        let bytes = gio::spawn_blocking(move || paths.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|meta| meta.len()).sum::<u64>()).await.unwrap_or(0);
-        let there = match sync::libraries(&curl(sync::list_libraries(&account.address), account.header(), &Running::default()).await) {
+        let bytes = gio::spawn_blocking(move || {
+            paths.iter().filter_map(|path| std::fs::metadata(path).ok()).map(|meta| meta.len()).sum::<u64>()
+        })
+        .await
+        .unwrap_or(0);
+        let there = match sync::libraries(
+            &curl(sync::list_libraries(&account.address), account.header(), &Running::default()).await,
+        ) {
             Ok(there) => there,
             Err(failure) => return state.toast(&said(failure, &account)),
         };
         let same = |library: &Library| there.iter().find(|it| it.name.eq_ignore_ascii_case(&library.label())).cloned();
 
-        let linked_here: Vec<String> = state.catalog.libraries().unwrap_or_default().iter().filter_map(|it| home_sync::linked(&state, it.id)).map(|link| link.library).collect();
-        if let Some((library, _)) = libraries.iter().filter_map(|library| Some((library, same(library)?))).find(|(_, it)| linked_here.contains(&it.id)) {
-            return state.toast(&format!("\u{201c}{}\u{201d} is on this computer as a {NUMA_HOME} library already: sync that one on this device", library.label()));
+        let linked_here: Vec<String> = state
+            .catalog
+            .libraries()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|it| home_sync::linked(&state, it.id))
+            .map(|link| link.library)
+            .collect();
+        if let Some((library, _)) = libraries
+            .iter()
+            .filter_map(|library| Some((library, same(library)?)))
+            .find(|(_, it)| linked_here.contains(&it.id))
+        {
+            return state.toast(&format!(
+                "\u{201c}{}\u{201d} is on this computer as a {NUMA_HOME} folder already: sync that one on this device",
+                library.label()
+            ));
         }
-        let joined: Vec<(Library, Option<sync::Library>)> = libraries.iter().map(|library| (library.clone(), same(library))).collect();
+        let joined: Vec<(Library, Option<sync::Library>)> =
+            libraries.iter().map(|library| (library.clone(), same(library))).collect();
         ask_to_home(&state, joined, count, bytes);
     });
 }
@@ -160,14 +194,15 @@ fn sync_to_home(state: &App, libraries: Vec<Library>) {
 fn ask_to_home(state: &App, joined: Vec<(Library, Option<sync::Library>)>, count: usize, bytes: u64) {
     let Some(window) = window(state) else { return };
     let size = format!("{}, {}", home_sync::photographs(count), glib::format_size(bytes));
-    let existing: Vec<&str> = joined.iter().filter_map(|(_, there)| there.as_ref().map(|there| there.name.as_str())).collect();
+    let existing: Vec<&str> =
+        joined.iter().filter_map(|(_, there)| there.as_ref().map(|there| there.name.as_str())).collect();
     let libraries: Vec<Library> = joined.iter().map(|(library, _)| library.clone()).collect();
     let (title, body, go) = match existing.as_slice() {
         [] => (format!("Sync {} to {NUMA_HOME}?", named(&libraries)), format!("{size}. They go once; after that only changes go back and forth."), "Sync to Numa Home"),
         [name] if libraries.len() == 1 => (
             "Sync with the Existing One?".to_string(),
             format!(
-                "{NUMA_HOME} has a library called \u{201c}{name}\u{201d} already. The two become one: of these {size}, what it lacks goes to it once, and what only it has comes here; after that only changes go back and forth."
+                "{NUMA_HOME} has a folder called \u{201c}{name}\u{201d} already. The two become one: of these {size}, what it lacks goes to it once, and what only it has comes here; after that only changes go back and forth."
             ),
             "Sync with It",
         ),
@@ -192,7 +227,7 @@ fn ask_to_home(state: &App, joined: Vec<(Library, Option<sync::Library>)>, count
         let linked_here: Vec<String> = state.catalog.libraries().unwrap_or_default().iter().filter_map(|it| home_sync::linked(&state, it.id)).map(|link| link.library).collect();
         for (library, there) in &joined {
             if let Some(there) = there.as_ref().filter(|there| linked_here.contains(&there.id)) {
-                state.toast(&format!("\u{201c}{}\u{201d} is on this computer as a {NUMA_HOME} library already: sync that one on this device", there.name));
+                state.toast(&format!("\u{201c}{}\u{201d} is on this computer as a {NUMA_HOME} folder already: sync that one on this device", there.name));
                 continue;
             }
             let id = there.as_ref().map(|there| there.id.clone()).unwrap_or_default();
@@ -205,12 +240,26 @@ fn ask_to_home(state: &App, joined: Vec<(Library, Option<sync::Library>)>, count
     dialog.present(Some(&window));
 }
 
-pub(super) async fn merge_with_home(state: &App, here: &Library, home: &Library, tied: std::collections::BTreeMap<String, sync::Kept>) -> Result<(), String> {
-    let Some(theirs) = home_sync::linked(state, home.id) else { return Err(format!("{} is no longer kept at {NUMA_HOME}", home.label())) };
+pub(super) async fn merge_with_home(
+    state: &App,
+    here: &Library,
+    home: &Library,
+    tied: std::collections::BTreeMap<String, sync::Kept>,
+) -> Result<(), String> {
+    let Some(theirs) = home_sync::linked(state, home.id) else {
+        return Err(format!("{} is no longer kept at {NUMA_HOME}", home.label()));
+    };
     if !home_sync::a_round_of(state, home).await {
         return Err(format!("{NUMA_HOME} could not be reached for all of {}: nothing was merged", home.label()));
     }
-    let link = Link { address: theirs.address, library: theirs.library, name: here.label(), way: Some(Way::Up), photos: tied, ..Link::default() };
+    let link = Link {
+        address: theirs.address,
+        library: theirs.library,
+        name: here.label(),
+        way: Some(Way::Up),
+        photos: tied,
+        ..Link::default()
+    };
     home_sync::keep(state, here.id, &link);
     home_sync::unlink(state, home.id);
     state.catalog.remove_library(home.id)?;
@@ -230,7 +279,11 @@ pub(super) fn stop_syncing(state: &App, libraries: Vec<Library>) {
     let Some(way) = libraries.first().and_then(|library| home_sync::way_of(state, library.id)) else { return };
     let (body, keep, other) = match way {
         Way::Down => (format!("{NUMA_HOME} keeps everything."), "Keep the Photos Here", "Remove from This Device"),
-        Way::Up => ("This computer keeps its photographs.".to_string(), "Keep the Library at Numa Home", "Move It to Numa Home's Trash"),
+        Way::Up => (
+            "This computer keeps its photographs.".to_string(),
+            "Keep the Folder at Numa Home",
+            "Move It to Numa Home's Trash",
+        ),
     };
     let dialog = adw::AlertDialog::new(Some(&format!("Stop Syncing {}?", named(&libraries))), Some(&body));
     dialog.add_response("cancel", "Cancel");
@@ -239,6 +292,10 @@ pub(super) fn stop_syncing(state: &App, libraries: Vec<Library>) {
     dialog.set_response_appearance("other", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
+
+    if way == Way::Up {
+        super::kit::ask_for_word(&dialog, "other");
+    }
     let state = state.clone();
     dialog.connect_response(None, move |_, response| {
         if response == "cancel" {
@@ -293,7 +350,15 @@ fn stop_here(state: &App, library: &Library, remove: bool) {
         let files: Vec<PathBuf> = going.iter().map(|(_, file, _)| file.clone()).collect();
         let label = format!("Removing {} from this computer…", home_sync::photographs(files.len()));
         let Ok(results) = busy(&state, &label, move || {
-            files.iter().map(|file| (std::fs::metadata(file).map_or(0, |meta| meta.len()), gio::File::for_path(file).trash(gio::Cancellable::NONE))).collect::<Vec<_>>()
+            files
+                .iter()
+                .map(|file| {
+                    (
+                        std::fs::metadata(file).map_or(0, |meta| meta.len()),
+                        gio::File::for_path(file).trash(gio::Cancellable::NONE),
+                    )
+                })
+                .collect::<Vec<_>>()
         })
         .await
         else {
@@ -323,12 +388,18 @@ fn stop_home(state: &App, library: &Library, trash: bool) {
     let (state, library) = (state.clone(), library.clone());
     glib::spawn_future_local(async move {
         tell_home(&state, &link);
-        match api::taken(&curl(sync::delete_library(&account.address, &link.library), account.header(), &Running::default()).await) {
+        match api::taken(
+            &curl(sync::delete_library(&account.address, &link.library), account.header(), &Running::default()).await,
+        ) {
             Ok(()) => {
                 home_sync::unlink(&state, library.id);
-                state.toast(&format!("\u{201c}{}\u{201d} moved to {NUMA_HOME}'s trash; this computer keeps its photographs", link.name));
+                state.toast(&format!(
+                    "\u{201c}{}\u{201d} moved to {NUMA_HOME}'s trash; this computer keeps its photographs",
+                    link.name
+                ));
             }
-            Err(Failure::Said(sentence)) => state.toast(&format!("{NUMA_HOME} kept \u{201c}{}\u{201d}, so it is still synced: {sentence}", link.name)),
+            Err(Failure::Said(sentence)) => state
+                .toast(&format!("{NUMA_HOME} kept \u{201c}{}\u{201d}, so it is still synced: {sentence}", link.name)),
             Err(failure) => state.toast(&said(failure, &account)),
         }
         redraw(&state);

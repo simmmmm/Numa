@@ -24,3 +24,6 @@ wgpu = { version = "30", default-features = false, features = ["metal", "wgsl", 
 numa-io = { path = "../numa-io" }
 env_logger.workspace = true
 image.workspace = true
+
+[lints]
+workspace = true

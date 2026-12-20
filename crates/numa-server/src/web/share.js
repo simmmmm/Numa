@@ -12,15 +12,15 @@ async function shareDialog(what) {
   try {
     const made = await api('shares', { method: 'POST', body: JSON.stringify({
       ...(what.album ? { album: what.album } : { ids: what.ids }), title: asked.title, watermark: asked.watermark, days: Number(asked.days) }) });
-    showLink(made.link, made.base);
+    showLink(made.link, made.base, S.linkOnce, made.outside);
   } catch (error) { toast(error.message); }
 }
 
-function showLink(link, base, text = S.linkOnce) {
+function showLink(link, base, text = S.linkOnce, outside = true) {
   const url = (base || location.origin) + link;
   const field = h('input', { type: 'text', readonly: true, value: url, 'aria-label': S.proofLink, onfocus: event => event.target.select() });
   const box = h('dialog', { class: 'ask', onclose: () => { box.remove(); if (route().path === '/proofs') render(); } }, h('form', { method: 'dialog' },
-    h('h2', {}, S.linkMade), h('p', { class: 'body' }, text), field,
+    h('h2', {}, S.linkMade), h('p', { class: 'body' }, text), outside === false && h('p', { class: 'caption' }, S.linkHomeOnly), field,
     h('div', { class: 'buttons' },
       h('button', { class: 'chip', type: 'submit' }, S.done),
       h('button', { class: 'primary', type: 'button', onclick: async () => {
@@ -48,7 +48,7 @@ async function proofsPage(main) {
   const links = share => share.open && [
     act(S.newLink, async () => {
       if (!await ask(S.newLinkQ, S.newLinkText, S.newLink)) return;
-      try { const made = await api(`shares/${share.id}/link`, { method: 'POST' }); showLink(made.link, made.base, share.kind === 'collect' ? S.collectLinkOnce : S.linkOnce); } catch (error) { toast(error.message); }
+      try { const made = await api(`shares/${share.id}/link`, { method: 'POST' }); showLink(made.link, made.base, share.kind === 'collect' ? S.collectLinkOnce : S.linkOnce, made.outside); } catch (error) { toast(error.message); }
     }),
     act(S.revoke, async () => {
       if (!await ask(phrase('revokeQ', { title: share.title }), S.revokeText, S.revoke)) return;
@@ -90,7 +90,7 @@ async function collectDialog(what) {
   if (!asked) return;
   try {
     const made = await api('collects', { method: 'POST', body: JSON.stringify({ title: asked.title, by: asked.by, count: Number(asked.count), days: Number(asked.days), album: what.album }) });
-    showLink(made.link, made.base, S.collectLinkOnce);
+    showLink(made.link, made.base, S.collectLinkOnce, made.outside);
   } catch (error) { toast(error.message); }
 }
 

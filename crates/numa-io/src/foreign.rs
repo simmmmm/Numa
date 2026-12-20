@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::presets::Preset;
+use numa_core::color::WhiteBalance;
 use numa_core::curve::Curve;
 use numa_core::document::{Basic, Document, EditParts};
 use numa_core::grading::{Grading, Range};
 use numa_core::mixer::Mixer;
-use numa_core::color::WhiteBalance;
-use crate::presets::Preset;
 
 #[derive(Debug)]
 pub struct Translated {
@@ -245,8 +245,7 @@ pub(crate) fn read_xmp(text: &str) -> Result<(Settings, Option<String>, bool), S
                 settings.entry(key).or_insert_with(|| parse_value(body));
             }
         } else if key.starts_with("ToneCurve") {
-            let numbers: Vec<f32> =
-                items.iter().flat_map(|item| item.split(',')).filter_map(finite).collect();
+            let numbers: Vec<f32> = items.iter().flat_map(|item| item.split(',')).filter_map(finite).collect();
             settings.insert(key, Value::List(numbers));
         }
     }
@@ -396,14 +395,10 @@ pub(crate) fn from_lightroom(settings: &Settings) -> Translated {
     if b.text("WhiteBalance").is_some_and(|v| v == "Custom") {
         if let Some(temperature) = b.number("Temperature") {
 
-            b.document.white_balance =
-                Some(WhiteBalance { temperature, tint: -b.number("Tint").unwrap_or(0.0) });
+            b.document.white_balance = Some(WhiteBalance { temperature, tint: -b.number("Tint").unwrap_or(0.0) });
             b.parts.white_balance = true;
         }
-        b.ignore_if(
-            "white balance for JPEGs",
-            b.nonzero(&["IncrementalTemperature", "IncrementalTint"]),
-        );
+        b.ignore_if("white balance for JPEGs", b.nonzero(&["IncrementalTemperature", "IncrementalTint"]));
     }
 
     for (key, set) in [
@@ -425,7 +420,13 @@ pub(crate) fn from_lightroom(settings: &Settings) -> Translated {
     b.ignore_if("lens vignetting", b.nonzero(&["VignetteAmount"]));
     b.ignore_if(
         "lens corrections",
-        b.nonzero(&["LensManualDistortionAmount", "PerspectiveVertical", "PerspectiveHorizontal", "DefringePurpleAmount", "DefringeGreenAmount"]),
+        b.nonzero(&[
+            "LensManualDistortionAmount",
+            "PerspectiveVertical",
+            "PerspectiveHorizontal",
+            "DefringePurpleAmount",
+            "DefringeGreenAmount",
+        ]),
     );
     b.finish()
 }
@@ -469,7 +470,12 @@ pub fn to_lightroom(document: &Document) -> String {
         settings.push((format!("GrayMixer{name}"), mixer.grey[band]));
     }
     let grading = document.grading();
-    for (which, range) in [("Shadow", grading.shadows), ("Midtone", grading.midtones), ("Highlight", grading.highlights), ("Global", grading.global)] {
+    for (which, range) in [
+        ("Shadow", grading.shadows),
+        ("Midtone", grading.midtones),
+        ("Highlight", grading.highlights),
+        ("Global", grading.global),
+    ] {
         settings.push((format!("ColorGrade{which}Hue"), range.hue));
         settings.push((format!("ColorGrade{which}Sat"), range.saturation));
         settings.push((format!("ColorGrade{which}Lum"), range.luminance));
@@ -534,7 +540,8 @@ fn lightroom_grading(b: &mut Builder) {
         blending: b.number("ColorGradeBlending").unwrap_or(50.0),
         balance: b.number("SplitToningBalance").unwrap_or(0.0),
     };
-    let graded = b.nonzero(&["ColorGradeShadowSat", "ColorGradeMidtoneSat", "ColorGradeHighlightSat", "ColorGradeGlobalSat"]);
+    let graded =
+        b.nonzero(&["ColorGradeShadowSat", "ColorGradeMidtoneSat", "ColorGradeHighlightSat", "ColorGradeGlobalSat"]);
     if !graded && b.nonzero(&["SplitToningShadowSaturation", "SplitToningHighlightSaturation"]) {
         grading.shadows.hue = b.number("SplitToningShadowHue").unwrap_or(0.0);
         grading.shadows.saturation = b.number("SplitToningShadowSaturation").unwrap_or(0.0);
@@ -551,7 +558,7 @@ fn lightroom_curves(b: &mut Builder) {
 
     let curve = |b: &Builder, key: &str| -> Option<Curve> {
         let Some(Value::List(numbers)) = b.settings.get(key) else { return None };
-        let points: Vec<[f32; 2]> = numbers.chunks_exact(2).map(|p| [p[0] / 255.0, p[1] / 255.0]).collect();
+        let points: Vec<[f32; 2]> = numbers.as_chunks::<2>().0.iter().map(|p| [p[0] / 255.0, p[1] / 255.0]).collect();
         (points.len() >= 2).then(|| Curve::new(points))
     };
     let mut curves = [
@@ -751,7 +758,10 @@ mod tests {
         let t = translate(text, "lrtemplate", "file").unwrap();
         assert_eq!(t.name, "Warm Film");
         let basic = t.preset.document.basic();
-        assert_eq!((basic.tone.exposure, basic.tone.contrast, basic.tone.highlights, basic.effects.grain), (0.35, -20.0, -100.0, 30.0));
+        assert_eq!(
+            (basic.tone.exposure, basic.tone.contrast, basic.tone.highlights, basic.effects.grain),
+            (0.35, -20.0, -100.0, 30.0)
+        );
         assert_eq!((basic.calibration.red_hue, basic.calibration.shadow_tint), (10.0, -5.0));
         let mixer = t.preset.document.mixer();
         assert_eq!((mixer.bands[4][0], mixer.bands[5][1]), (20.0, -15.0));
@@ -810,10 +820,15 @@ mod tests {
             b.tone.exposure = 0.7;
             b.presence.vibrance = 15.0;
         }));
-        document.set_mixer(Mixer { monochrome: true, grey: [0.0, 0.0, 0.0, 0.0, 0.0, -40.0, 0.0, 0.0], ..Mixer::default() });
+        document.set_mixer(Mixer {
+            monochrome: true,
+            grey: [0.0, 0.0, 0.0, 0.0, 0.0, -40.0, 0.0, 0.0],
+            ..Mixer::default()
+        });
         document.white_balance = Some(WhiteBalance { temperature: 5600.0, tint: -8.0 });
         let attributes = to_lightroom(&document);
-        let text = format!(r#"<x:xmpmeta><rdf:RDF><rdf:Description{attributes}></rdf:Description></rdf:RDF></x:xmpmeta>"#);
+        let text =
+            format!(r#"<x:xmpmeta><rdf:RDF><rdf:Description{attributes}></rdf:Description></rdf:RDF></x:xmpmeta>"#);
         let back = translate(&text, "xmp", "x").unwrap().preset.document;
         assert_eq!(back.basic().tone.exposure, 0.7);
         assert_eq!(back.basic().presence.vibrance, 15.0);
@@ -838,7 +853,12 @@ mod tests {
 
     #[test]
     fn a_file_with_nothing_numa_has_is_refused() {
-        assert!(translate("s = { title = \"x\", value = { settings = { CameraProfile = \"Foo\", }, }, }", "lrtemplate", "x").is_err());
+        assert!(translate(
+            "s = { title = \"x\", value = { settings = { CameraProfile = \"Foo\", }, }, }",
+            "lrtemplate",
+            "x"
+        )
+        .is_err());
         assert!(translate("<x:xmpmeta/>", "xmp", "x").is_err());
     }
 }

@@ -25,19 +25,16 @@ pub(crate) fn blur_rows(source: &Plane, radius: usize) -> Plane {
     }
     let window = (2 * radius + 1) as f32;
 
-    out.data
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, target)| {
-            let row = &source.data[y * width..(y + 1) * width];
-            let at = |x: isize| row[x.clamp(0, width as isize - 1) as usize];
+    out.data.par_chunks_mut(width).enumerate().for_each(|(y, target)| {
+        let row = &source.data[y * width..(y + 1) * width];
+        let at = |x: isize| row[x.clamp(0, width as isize - 1) as usize];
 
-            let mut sum: f32 = (-(radius as isize)..=radius as isize).map(at).sum();
-            for x in 0..width {
-                target[x] = sum / window;
-                sum += at(x as isize + radius as isize + 1) - at(x as isize - radius as isize);
-            }
-        });
+        let mut sum: f32 = (-(radius as isize)..=radius as isize).map(at).sum();
+        for x in 0..width {
+            target[x] = sum / window;
+            sum += at(x as isize + radius as isize + 1) - at(x as isize - radius as isize);
+        }
+    });
 
     out
 }
@@ -105,24 +102,21 @@ pub fn subsample(source: &Plane, factor: usize) -> Plane {
     let height = (source.height / factor).max(1);
     let mut out = Plane::filled(width, height);
 
-    out.data
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, row)| {
-            for (x, target) in row.iter_mut().enumerate() {
-                let mut sum = 0.0;
-                let mut count = 0.0;
-                for dy in 0..factor {
-                    let sy = (y * factor + dy).min(source.height - 1);
-                    for dx in 0..factor {
-                        let sx = (x * factor + dx).min(source.width - 1);
-                        sum += source.data[sy * source.width + sx];
-                        count += 1.0;
-                    }
+    out.data.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        for (x, target) in row.iter_mut().enumerate() {
+            let mut sum = 0.0;
+            let mut count = 0.0;
+            for dy in 0..factor {
+                let sy = (y * factor + dy).min(source.height - 1);
+                for dx in 0..factor {
+                    let sx = (x * factor + dx).min(source.width - 1);
+                    sum += source.data[sy * source.width + sx];
+                    count += 1.0;
                 }
-                *target = sum / count;
             }
-        });
+            *target = sum / count;
+        }
+    });
 
     out
 }
@@ -132,28 +126,23 @@ pub fn upsample(source: &Plane, width: usize, height: usize) -> Plane {
     let scale_x = source.width as f32 / width as f32;
     let scale_y = source.height as f32 / height as f32;
 
-    out.data
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let fy = ((y as f32 + 0.5) * scale_y - 0.5).max(0.0);
-            let y0 = (fy as usize).min(source.height - 1);
-            let y1 = (y0 + 1).min(source.height - 1);
-            let ty = fy - y0 as f32;
+    out.data.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let fy = ((y as f32 + 0.5) * scale_y - 0.5).max(0.0);
+        let y0 = (fy as usize).min(source.height - 1);
+        let y1 = (y0 + 1).min(source.height - 1);
+        let ty = fy - y0 as f32;
 
-            for (x, target) in row.iter_mut().enumerate() {
-                let fx = ((x as f32 + 0.5) * scale_x - 0.5).max(0.0);
-                let x0 = (fx as usize).min(source.width - 1);
-                let x1 = (x0 + 1).min(source.width - 1);
-                let tx = fx - x0 as f32;
+        for (x, target) in row.iter_mut().enumerate() {
+            let fx = ((x as f32 + 0.5) * scale_x - 0.5).max(0.0);
+            let x0 = (fx as usize).min(source.width - 1);
+            let x1 = (x0 + 1).min(source.width - 1);
+            let tx = fx - x0 as f32;
 
-                let top = source.data[y0 * source.width + x0] * (1.0 - tx)
-                    + source.data[y0 * source.width + x1] * tx;
-                let bottom = source.data[y1 * source.width + x0] * (1.0 - tx)
-                    + source.data[y1 * source.width + x1] * tx;
-                *target = top * (1.0 - ty) + bottom * ty;
-            }
-        });
+            let top = source.data[y0 * source.width + x0] * (1.0 - tx) + source.data[y0 * source.width + x1] * tx;
+            let bottom = source.data[y1 * source.width + x0] * (1.0 - tx) + source.data[y1 * source.width + x1] * tx;
+            *target = top * (1.0 - ty) + bottom * ty;
+        }
+    });
 
     out
 }
@@ -180,8 +169,7 @@ mod tests {
     #[test]
     fn the_strip_blur_is_the_column_blur_to_the_bit() {
         let (width, height) = (131usize, 37usize);
-        let data: Vec<f32> =
-            (0..width * height).map(|i| ((i * 7919) % 1000) as f32 / 999.0 + (i % 3) as f32).collect();
+        let data: Vec<f32> = (0..width * height).map(|i| ((i * 7919) % 1000) as f32 / 999.0 + (i % 3) as f32).collect();
         let plane = Plane::new(width, height, data);
         for radius in [0, 1, 3, 40, 100] {
             let strips = blur_columns(&plane, radius);
@@ -192,5 +180,4 @@ mod tests {
             );
         }
     }
-
 }

@@ -8,8 +8,8 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 pub const WORLD: u8 = 6;
 pub const DETAIL: u8 = 14;
 
-const AROUND: f64 = 1.0;
-const NEAR: f64 = 160.0 / 512.0;
+const REGION: u8 = 9;
+const EDGE: f64 = 1.0 / 16.0;
 
 const GAP: u64 = 256 << 10;
 const CHUNK: u64 = 64 << 20;
@@ -43,26 +43,29 @@ fn first(z: u8) -> u64 {
 
 pub fn wanted(positions: &[(f32, f32)]) -> BTreeSet<u64> {
     let mut ids: BTreeSet<u64> = (0..first(WORLD + 1)).collect();
-
-    let mut seen = HashSet::new();
-    for &(lat, lon) in positions {
-        if seen.insert(((lat * 1000.0) as i32, (lon * 1000.0) as i32)) {
-            ids.extend(around(lat, lon));
-        }
+    let regions: BTreeSet<(u32, u32)> = positions.iter().flat_map(|&(lat, lon)| regions(lat, lon)).collect();
+    for (x, y) in regions {
+        ids.extend(in_region(x, y));
     }
     ids
 }
 
-fn around(lat: f32, lon: f32) -> Vec<u64> {
+fn regions(lat: f32, lon: f32) -> Vec<(u32, u32)> {
     let (lat, lon) = (f64::from(lat).clamp(-85.0, 85.0), f64::from(lon));
-    let mut ids = Vec::new();
-    for z in WORLD + 1..=DETAIL {
-        let n = f64::from(1u32 << z);
-        let (x, y) = ((lon + 180.0) / 360.0 * n, (1.0 - lat.to_radians().tan().asinh() / PI) / 2.0 * n);
-        let reach = if z <= 12 { AROUND } else { NEAR };
-        let span = |at: f64| ((at - reach).floor().max(0.0) as u32)..=((at + reach).floor().min(n - 1.0) as u32);
-        for tx in span(x) {
-            ids.extend(span(y).map(|ty| tile_id(z, tx, ty)));
+    let n = f64::from(1u32 << REGION);
+    let x = (lon + 180.0) / 360.0 * n;
+    let y = (1.0 - lat.to_radians().tan().asinh() / PI) / 2.0 * n;
+    let span = |at: f64| [at - EDGE, at + EDGE].map(|at| at.floor().clamp(0.0, n - 1.0) as u32);
+    let (xs, ys) = (span(x), span(y));
+    xs.iter().flat_map(|&tx| ys.iter().map(move |&ty| (tx, ty))).collect()
+}
+
+fn in_region(x: u32, y: u32) -> Vec<u64> {
+    let mut ids: Vec<u64> = (WORLD + 1..REGION).map(|z| tile_id(z, x >> (REGION - z), y >> (REGION - z))).collect();
+    for z in REGION..=DETAIL {
+        let side = 1u32 << (z - REGION);
+        for tx in x * side..(x + 1) * side {
+            ids.extend((y * side..(y + 1) * side).map(|ty| tile_id(z, tx, ty)));
         }
     }
     ids
@@ -164,7 +167,9 @@ impl Archive {
                 for &id in ids {
                     match find(directory, id) {
                         Found::Tile(offset, length) => found.push((id, self.data + offset, length)),
-                        Found::Leaf(offset, length) => leaves.entry((self.leaves + offset, length)).or_default().push(id),
+                        Found::Leaf(offset, length) => {
+                            leaves.entry((self.leaves + offset, length)).or_default().push(id)
+                        }
                         Found::Absent => found.push((id, 0, 0)),
                     }
                 }
@@ -173,7 +178,11 @@ impl Archive {
                 return Ok(found);
             }
             let bytes = read(&leaves.keys().copied().collect::<Vec<_>>())?;
-            todo = bytes.iter().zip(leaves.into_values()).map(|(bytes, ids)| Ok((directory(bytes)?, ids))).collect::<Result<_, String>>()?;
+            todo = bytes
+                .iter()
+                .zip(leaves.into_values())
+                .map(|(bytes, ids)| Ok((directory(bytes)?, ids)))
+                .collect::<Result<_, String>>()?;
         }
         Err("the map's directories go deeper than a PMTiles file's".into())
     }
@@ -192,7 +201,12 @@ pub fn spans(wanted: &[(u64, u64)]) -> Vec<(u64, u64)> {
     spans
 }
 
-pub fn fetch(db: &mut Connection, ids: &[u64], read: &mut Reader, started: impl FnOnce(u64)) -> Result<(usize, u64), String> {
+pub fn fetch(
+    db: &mut Connection,
+    ids: &[u64],
+    read: &mut Reader,
+    started: impl FnOnce(u64),
+) -> Result<(usize, u64), String> {
     let archive = Archive::parse(&read(&[(0, 16384)])?.remove(0))?;
     let located = archive.locate(ids, read)?;
     let mut chunks: Vec<Vec<(u64, u64, u64)>> = vec![Vec::new()];
@@ -205,8 +219,10 @@ pub fn fetch(db: &mut Connection, ids: &[u64], read: &mut Reader, started: impl 
         size += entry.2;
         chunks.last_mut().expect("one at least").push(entry);
     }
-    let offsets = |chunk: &[(u64, u64, u64)]| chunk.iter().map(|&(_, offset, length)| (offset, length)).collect::<Vec<_>>();
-    let total: u64 = chunks.iter().map(|chunk| spans(&offsets(chunk)).iter().map(|(from, to)| to - from).sum::<u64>()).sum();
+    let offsets =
+        |chunk: &[(u64, u64, u64)]| chunk.iter().map(|&(_, offset, length)| (offset, length)).collect::<Vec<_>>();
+    let total: u64 =
+        chunks.iter().map(|chunk| spans(&offsets(chunk)).iter().map(|(from, to)| to - from).sum::<u64>()).sum();
     started(total);
     let mut tiles = 0;
     for chunk in &chunks {
@@ -216,7 +232,8 @@ pub fn fetch(db: &mut Connection, ids: &[u64], read: &mut Reader, started: impl 
             if !data.is_empty() && !data.starts_with(&[0x1f, 0x8b]) {
                 return Err("a tile of the map came back as something else".into());
             }
-            rows.execute("INSERT OR REPLACE INTO tiles (id, data) VALUES (?1, ?2)", params![id as i64, data]).map_err(|err| err.to_string())?;
+            rows.execute("INSERT OR REPLACE INTO tiles (id, data) VALUES (?1, ?2)", params![id as i64, data])
+                .map_err(|err| err.to_string())?;
         }
         rows.commit().map_err(|err| err.to_string())?;
         tiles += chunk.len();
@@ -364,7 +381,7 @@ fn cut_layer(layer: &[u8], dz: u8, dx: u32, dy: u32) -> Option<Vec<u8>> {
         }
     }
     let scale = 1u64 << dz;
-    if extent % scale != 0 {
+    if !extent.is_multiple_of(scale) {
         return None;
     }
     let part = extent / scale;
@@ -410,14 +427,21 @@ fn cut_feature(feature: &[u8], ox: i64, oy: i64) -> Option<Vec<u8>> {
 
 pub fn newest_of(list: &[u8]) -> Result<(String, String), String> {
     let builds: Vec<serde_json::Value> = serde_json::from_slice(list).map_err(|err| err.to_string())?;
-    let named = |key: &str| key.len() == 16 && key.ends_with(".pmtiles") && key[..8].bytes().all(|b| b.is_ascii_digit());
-    let builds = builds.iter().filter_map(|build| Some((build["key"].as_str().filter(|key| named(key))?, build["version"].as_str()?)));
+    let named =
+        |key: &str| key.len() == 16 && key.ends_with(".pmtiles") && key[..8].bytes().all(|b| b.is_ascii_digit());
+    let builds = builds
+        .iter()
+        .filter_map(|build| Some((build["key"].as_str().filter(|key| named(key))?, build["version"].as_str()?)));
     let (key, version) = builds.max_by_key(|(key, _)| *key).ok_or("Protomaps lists no build")?;
     Ok((key.to_string(), version.to_string()))
 }
 
 #[cfg(not(target_os = "ios"))]
-pub fn bring(dir: &Path, positions: &[(f32, f32)], mut started: impl FnMut(u64, &Path)) -> Result<(usize, u64), String> {
+pub fn bring(
+    dir: &Path,
+    positions: &[(f32, f32)],
+    mut started: impl FnMut(u64, &Path),
+) -> Result<(usize, u64), String> {
     std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     if positions.is_empty() || ready(&dir.join("tiles.db")) {
         return bring_once(dir, positions, &mut started);
@@ -429,7 +453,11 @@ pub fn bring(dir: &Path, positions: &[(f32, f32)], mut started: impl FnMut(u64, 
 }
 
 #[cfg(not(target_os = "ios"))]
-fn bring_once(dir: &Path, positions: &[(f32, f32)], started: &mut dyn FnMut(u64, &Path)) -> Result<(usize, u64), String> {
+fn bring_once(
+    dir: &Path,
+    positions: &[(f32, f32)],
+    started: &mut dyn FnMut(u64, &Path),
+) -> Result<(usize, u64), String> {
     let part = dir.join("tiles.part");
     let mut db = open(&dir.join("tiles.db"))?;
     let have = have(&db)?;
@@ -437,7 +465,10 @@ fn bring_once(dir: &Path, positions: &[(f32, f32)], started: &mut dyn FnMut(u64,
     if missing.is_empty() {
         return Ok((0, 0));
     }
-    let out = std::process::Command::new("curl").args(["--fail", "--location", "--silent", "--show-error", "--max-time", "60", BUILDS]).output().map_err(|err| format!("curl would not start: {err}"))?;
+    let out = std::process::Command::new("curl")
+        .args(["--fail", "--location", "--silent", "--show-error", "--max-time", "60", BUILDS])
+        .output()
+        .map_err(|err| format!("curl would not start: {err}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -454,13 +485,17 @@ fn bring_once(dir: &Path, positions: &[(f32, f32)], started: &mut dyn FnMut(u64,
     let _ = std::fs::remove_file(&part);
     let fetched = fetched?;
     for (key, value) in [("build", build.as_str()), ("version", version.as_str())] {
-        db.execute("INSERT OR REPLACE INTO about (key, value) VALUES (?1, ?2)", params![key, value]).map_err(|err| err.to_string())?;
+        db.execute("INSERT OR REPLACE INTO about (key, value) VALUES (?1, ?2)", params![key, value])
+            .map_err(|err| err.to_string())?;
     }
     Ok(fetched)
 }
 
 pub fn plainly(err: &str) -> String {
-    let curl = err.strip_prefix("curl: (").and_then(|rest| rest.split_once(')')).and_then(|(code, _)| code.parse::<u32>().ok());
+    let curl = err
+        .strip_prefix("curl: (")
+        .and_then(|rest| rest.split_once(')'))
+        .and_then(|(code, _)| code.parse::<u32>().ok());
     match curl {
         Some(5..=7) => "Could not reach the map's server. Check the internet connection.".into(),
         Some(28) => "The map's server stopped answering.".into(),
@@ -484,9 +519,14 @@ pub fn ranges<'a>(url: &'a str, part: &'a Path) -> impl FnMut(&[(u64, u64)]) -> 
                 if !config.is_empty() {
                     config.push_str("next\n");
                 }
-                config += &format!("url = \"{url}\"\nrange = \"{from}-{}\"\nmax-filesize = {}\nfail\nlocation\nsilent\nshow-error\n", to - 1, to - from);
+                config += &format!(
+                    "url = \"{url}\"\nrange = \"{from}-{}\"\nmax-filesize = {}\nfail\nlocation\nsilent\nshow-error\n",
+                    to - 1,
+                    to - from
+                );
             }
-            let out = std::fs::OpenOptions::new().create(true).append(true).open(part).map_err(|err| err.to_string())?;
+            let out =
+                std::fs::OpenOptions::new().create(true).append(true).open(part).map_err(|err| err.to_string())?;
             let mut curl = std::process::Command::new("curl")
                 .args(["--config", "-"])
                 .stdin(std::process::Stdio::piped())
@@ -529,15 +569,29 @@ mod tests {
 
     #[test]
     fn a_tile_is_numbered_along_the_hilbert_curve() {
-        assert_eq!([tile_id(0, 0, 0), tile_id(1, 0, 0), tile_id(1, 0, 1), tile_id(1, 1, 1), tile_id(1, 1, 0), tile_id(2, 0, 0)], [0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            [
+                tile_id(0, 0, 0),
+                tile_id(1, 0, 0),
+                tile_id(1, 0, 1),
+                tile_id(1, 1, 1),
+                tile_id(1, 1, 0),
+                tile_id(2, 0, 0)
+            ],
+            [0, 1, 2, 3, 4, 5]
+        );
 
         assert_eq!(tile_id(12, 3423, 1763), 19_078_479);
 
-        let lisbon = around(38.7223, -9.1393);
-        assert!(lisbon.contains(&tile_id(14, 7776, 6277)), "{lisbon:?}");
-        assert!(lisbon.len() < 80 && lisbon.iter().all(|&id| id >= first(7) && id < first(15)));
-        let ids = wanted(&[(38.7223, -9.1393), (38.7224, -9.1394)]);
-        assert_eq!(ids.len() as u64, first(7) + lisbon.len() as u64);
+        let lisbon = in_region(243, 196);
+        assert!(lisbon.contains(&tile_id(14, 7776, 6277)) && lisbon.contains(&tile_id(7, 60, 49)));
+        assert!(lisbon.len() == 2 + 1365 && lisbon.iter().all(|&id| id >= first(7) && id < first(15)));
+
+        assert_eq!(regions(38.7223, -9.1393), [(242, 196), (242, 196), (243, 196), (243, 196)]);
+        assert_eq!(regions(38.75, -9.0), [(243, 196); 4]);
+        let ids = wanted(&[(38.7223, -9.1393), (38.75, -9.05)]);
+
+        assert_eq!(ids.len() as u64, first(7) + 2 * lisbon.len() as u64 - 2);
     }
 
     fn gzipped(bytes: &[u8]) -> Vec<u8> {
@@ -598,8 +652,13 @@ mod tests {
         let moved = inside.iter().find(|(field, ..)| *field == 2).map(|(.., inner)| fields(inner).unwrap()).unwrap();
         let geometry = moved.iter().find(|(field, ..)| *field == 4).unwrap().3;
         let mut at = 0;
-        let values: Vec<u64> = std::iter::from_fn(|| (at < geometry.len()).then(|| varint64(geometry, &mut at).unwrap())).collect();
-        assert_eq!(values, [1 << 3 | 1, zag(100), zag(1074), 1 << 3 | 2, zag(10), zag(-5)], "only the first point moves");
+        let values: Vec<u64> =
+            std::iter::from_fn(|| (at < geometry.len()).then(|| varint64(geometry, &mut at).unwrap())).collect();
+        assert_eq!(
+            values,
+            [1 << 3 | 1, zag(100), zag(1074), 1 << 3 | 2, zag(10), zag(-5)],
+            "only the first point moves"
+        );
         assert!(cut(&tile, 13, 0, 0).is_none(), "an extent that does not divide is not cut");
     }
 
@@ -612,13 +671,23 @@ mod tests {
 
         let (world, sea, land) = (gzipped(b"world"), gzipped(b"sea"), gzipped(b"land"));
         let data = [world.clone(), sea.clone(), land.clone()].concat();
-        let leaf = packed(&[(1, 2, world.len() as u64, sea.len() as u64), (3, 1, (world.len() + sea.len()) as u64, land.len() as u64)]);
+        let leaf = packed(&[
+            (1, 2, world.len() as u64, sea.len() as u64),
+            (3, 1, (world.len() + sea.len()) as u64, land.len() as u64),
+        ]);
         let root = packed(&[(0, 1, 0, world.len() as u64), (1, 0, 0, leaf.len() as u64)]);
         let mut head = vec![0u8; 127];
         head[..7].copy_from_slice(b"PMTiles");
         head[7] = 3;
         let (leaves_at, data_at) = (16384u64, 16384 + leaf.len() as u64);
-        for (at, value) in [(8, 127u64), (16, root.len() as u64), (40, leaves_at), (48, leaf.len() as u64), (56, data_at), (64, data.len() as u64)] {
+        for (at, value) in [
+            (8, 127u64),
+            (16, root.len() as u64),
+            (40, leaves_at),
+            (48, leaf.len() as u64),
+            (56, data_at),
+            (64, data.len() as u64),
+        ] {
             head[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
         (head[97], head[98], head[99]) = (2, 2, 1);
@@ -655,9 +724,15 @@ mod tests {
     #[test]
     fn what_stopped_the_map_is_said_plainly() {
         assert!(plainly("curl: (6) Could not resolve host: build.protomaps.com").starts_with("Could not reach"));
-        assert_eq!(plainly("curl: (28) Operation timed out after 60001 milliseconds"), "The map's server stopped answering.");
+        assert_eq!(
+            plainly("curl: (28) Operation timed out after 60001 milliseconds"),
+            "The map's server stopped answering."
+        );
         assert_eq!(plainly("curl: (56) Recv failure: Connection reset by peer"), "The map's download broke off.");
         assert_eq!(plainly("No space left on device (os error 28)"), "The disk is full.");
-        assert_eq!(plainly("the map's server sent other than was asked"), "The map could not be brought: the map's server sent other than was asked.");
+        assert_eq!(
+            plainly("the map's server sent other than was asked"),
+            "The map could not be brought: the map's server sent other than was asked."
+        );
     }
 }

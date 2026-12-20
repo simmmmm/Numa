@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libwayland-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev \
       libepoxy-dev libgraphene-1.0-dev libfribidi-dev libdrm-dev libgbm-dev \
       libjpeg-dev libtiff-dev libgdk-pixbuf-2.0-dev libappstream-dev \
-      libvulkan-dev glslang-tools spirv-tools cmake \
+      libvulkan-dev glslang-tools spirv-tools cmake nasm \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip3 install --no-cache-dir "meson>=1.6" ninja packaging
@@ -78,3 +78,6 @@ RUN curl -sSfL https://download.gnome.org/sources/libshumate/1.7/libshumate-1.7.
  && rm -rf /tmp/shumate /tmp/shumate.tar.xz
 
 WORKDIR /src
+
+RUN apt-get update && apt-get install -y --no-install-recommends libgphoto2-6 \
+    && rm -rf /var/lib/apt/lists/*

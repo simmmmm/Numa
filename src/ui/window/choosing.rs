@@ -143,7 +143,10 @@ fn begin(state: &App, from: Option<i64>, over: bool) {
         let scale = state.libraries.scale.get();
         let owned: Vec<Photo> = photos.iter().map(|photo| (*photo).clone()).collect();
         let kept = kept(state, &library, &owned);
-        let twins = numa::io::analysis::twins(photos.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)), raw::is_raw);
+        let twins = numa::io::analysis::twins(
+            photos.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)),
+            raw::is_raw,
+        );
         let mut skip = std::collections::HashSet::new();
         let mut unusable = Vec::new();
         for (at, photo) in photos.iter().enumerate() {
@@ -177,7 +180,11 @@ fn begin(state: &App, from: Option<i64>, over: bool) {
         })
     };
     let undecided = undecided.filter(|_| !over);
-    let Some(first) = from.and_then(|at| starts.iter().copied().take_while(|start| *start <= at).last()).or(undecided).or(starts.first().copied()) else {
+    let Some(first) = from
+        .and_then(|at| starts.iter().copied().take_while(|start| *start <= at).last())
+        .or(undecided)
+        .or(starts.first().copied())
+    else {
         restore(state, saved, None);
         state.toast("Nothing to choose from here");
         return;
@@ -213,7 +220,10 @@ pub(super) fn next_moment(state: &App) {
     let next = {
         let run = this(state).run.borrow();
         let Some(run) = run.as_ref() else { return };
-        run.starts.iter().copied().find(|start| *start > at && burst_run(state, *start).start > burst_run(state, at).start)
+        run.starts
+            .iter()
+            .copied()
+            .find(|start| *start > at && burst_run(state, *start).start > burst_run(state, at).start)
     };
     match next {
         Some(start) => go_to(state, pick_of(state, start)),
@@ -240,7 +250,9 @@ pub(super) fn previous_moment(state: &App) {
 
 fn primary_words(state: &App, at: usize) -> &'static str {
     let in_burst = burst_run(state, at).filter(|index| !skips(state, *index)).count() > 1;
-    let on_pick = id_at(state, at).and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| photo.best_of_burst)).unwrap_or(false);
+    let on_pick = id_at(state, at)
+        .and_then(|id| state.grid.cards.borrow().get(&id).map(|photo| photo.best_of_burst))
+        .unwrap_or(false);
     match in_burst && on_pick {
         true => "Keep Numa\u{2019}s Pick",
         false => "Pick and Go On",
@@ -272,7 +284,8 @@ pub(super) fn build_steps(state: &App) -> gtk::Box {
         button.add_css_class("flat");
         button.set_valign(gtk::Align::Center);
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| match (running(&state), forward) {
                 (true, true) => next_moment(&state),
                 (true, false) => previous_moment(&state),
@@ -305,7 +318,8 @@ pub(super) fn build_primary(state: &App) -> gtk::Button {
     primary.set_tooltip_text(Some("Pick the ringed frame and go on to the next moment (Up or P)"));
     primary.set_visible(false);
     primary.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| pick_and_go_on(&state)
     ));
     primary
@@ -358,17 +372,19 @@ pub(super) fn build_card(state: &App) -> gtk::Box {
         row.add_suffix(button);
     }
     look.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| look_at_board(&state)
     ));
     trash.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| trash_unusable(&state)
     ));
     list.append(row);
     list.append(&build_copies(state));
     let rest = adw::ActionRow::new();
-    rest.set_title("The rest stays in the library, as passed");
+    rest.set_title("The rest stays in the folder, as passed");
     rest.set_subtitle("Nothing is deleted");
     list.append(&rest);
     inner.append(&list);
@@ -378,13 +394,15 @@ pub(super) fn build_card(state: &App) -> gtk::Box {
     let back = gtk::Button::with_label("Back to the Grid");
     back.set_tooltip_text(Some("Back to the grid as it was (Escape)"));
     back.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| close_loupe(&state)
     ));
     kit::primary(&choosing.show);
     choosing.show.set_tooltip_text(Some("The picks of this shoot, as a filter (Enter)"));
     choosing.show.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| show_picks(&state)
     ));
     buttons.append(&back);
@@ -403,7 +421,8 @@ fn build_copies(state: &App) -> adw::ActionRow {
     tidy.set_valign(gtk::Align::Center);
     copies.add_suffix(&tidy);
     tidy.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let library = this(&state).run.borrow().as_ref().map(|run| run.library);
             close_loupe(&state);
@@ -432,7 +451,7 @@ fn count_copies(state: &App, library: i64) {
                     1 => "1 exact copy".to_string(),
                     n => format!("{} exact copies", places::grouped(n as i64)),
                 });
-                copies.set_subtitle("Of frames already in your libraries");
+                copies.set_subtitle("Of frames already in your folders");
             }
         }
         copies.set_visible(true);
@@ -450,7 +469,8 @@ fn build_export(state: &App) -> gtk::Button {
     let export = this(state).export.clone();
     export.set_tooltip_text(Some("The picks of this shoot, out as files"));
     export.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             let jobs = export_ui::photo_jobs(&state, picks(&state));
             export_ui::export_dialog(&state, button, jobs);
@@ -463,7 +483,8 @@ fn build_home(state: &App) -> gtk::Button {
     let send = this(state).home.clone();
     send.set_tooltip_text(Some(&format!("The picks of this shoot to {}", home::NUMA_HOME)));
     send.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let jobs = export_ui::photo_jobs(&state, picks(&state));
             let settings = state.export.settings.borrow().clone();
@@ -484,7 +505,8 @@ fn end(state: &App) {
 
                 let numa = pick_in(state, &run.skip, start);
                 let picked = |at: &usize| photo(*at).is_some_and(|p| p.flag == Flag::Picked);
-                match (picked(&numa), burst_run(state, start).filter(|at| !run.skip.contains(at)).any(|at| picked(&at))) {
+                match (picked(&numa), burst_run(state, start).filter(|at| !run.skip.contains(at)).any(|at| picked(&at)))
+                {
                     (true, _) => taken += 1,
                     (false, true) => changed += 1,
                     _ => empty += 1,
@@ -501,7 +523,11 @@ fn end(state: &App) {
         run.ended = true;
     }
     let choosing = this(state);
-    choosing.card_title.set_text(&format!("{} picked from {}", places::grouped(picked as i64), places::grouped(photos as i64)));
+    choosing.card_title.set_text(&format!(
+        "{} picked from {}",
+        places::grouped(picked as i64),
+        places::grouped(photos as i64)
+    ));
     choosing.card_line.set_text(&format!(
         "Numa\u{2019}s pick taken on {} \u{b7} changed on {} \u{b7} nothing kept from {}",
         places::grouped(taken as i64),
@@ -553,7 +579,9 @@ pub(super) fn end_key(state: &App, key: gtk::gdk::Key) -> glib::Propagation {
 }
 
 fn look_at_board(state: &App) {
-    let Some((ids, library)) = this(state).run.borrow().as_ref().map(|run| (run.unusable.clone(), run.library)) else { return };
+    let Some((ids, library)) = this(state).run.borrow().as_ref().map(|run| (run.unusable.clone(), run.library)) else {
+        return;
+    };
     let settled: tidy::Settled = Rc::new(|state: &App| {
 
         if let Some(run) = this(state).run.borrow_mut().as_mut() {
@@ -583,7 +611,8 @@ fn trash_unusable(state: &App) {
     close_loupe(state);
     let (indices, first) = {
         let lazy = state.grid.lazy.borrow();
-        let indices: Vec<usize> = lazy.iter().enumerate().filter(|(_, card)| run.unusable.contains(&card.id)).map(|(at, _)| at).collect();
+        let indices: Vec<usize> =
+            lazy.iter().enumerate().filter(|(_, card)| run.unusable.contains(&card.id)).map(|(at, _)| at).collect();
         let first = indices.first().copied();
         (indices, first)
     };

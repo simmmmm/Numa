@@ -285,8 +285,13 @@ mod tests {
 
     #[test]
     fn copied_names_come_back_whole() {
-        let paths = ["/w/Ceremony/DSCF2210.RAF", "/w/Ceremony/DSCF2210.JPG", "/w/Portraits/Smith Wedding-001.jpg", "/w/Portraits/A7IV_0412.ARW"]
-            .map(PathBuf::from);
+        let paths = [
+            "/w/Ceremony/DSCF2210.RAF",
+            "/w/Ceremony/DSCF2210.JPG",
+            "/w/Portraits/Smith Wedding-001.jpg",
+            "/w/Portraits/A7IV_0412.ARW",
+        ]
+        .map(PathBuf::from);
         let names = file_names(paths.iter().map(PathBuf::as_path));
         assert_eq!(names, ["DSCF2210", "Smith Wedding-001", "A7IV_0412"]);
         let result = library().find(&names.join(", "));

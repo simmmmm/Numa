@@ -2,17 +2,10 @@ use super::*;
 use numa::io::picks;
 
 pub(super) fn install_client_actions(state: &App, window: &adw::ApplicationWindow) {
-    let paste = gio::SimpleAction::new("client-picks", None);
-    paste.connect_activate(glib::clone!(
-        #[strong] state,
-        #[weak] window,
-        move |_, _| client_picks_dialog(&state, &window)
-    ));
-    window.add_action(&paste);
-
     let copy = gio::SimpleAction::new("copy-names", None);
     copy.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| copy_names(&state)
     ));
     window.add_action(&copy);
@@ -66,25 +59,21 @@ impl MakeThem {
     }
 }
 
-fn photos_here(state: &App) -> Result<Vec<Photo>, String> {
-    if state.libraries.filter.borrow().spans_libraries() {
-        return state.catalog.photos_everywhere(&Filter::default());
-    }
-    match state.libraries.current.borrow().as_ref() {
-        Some(library) => state.catalog.photos(library.id, &Filter::default()),
-        None => Ok(Vec::new()),
-    }
-}
-
 fn export_templates(state: &App) -> Vec<String> {
-    let mut templates = vec![state.export.settings.borrow().template.clone(), export::ExportSettings::default().template];
+    let mut templates =
+        vec![state.export.settings.borrow().template.clone(), export::ExportSettings::default().template];
     let presets = state.catalog.recall::<Vec<(String, export::ExportSettings)>>(EXPORT_PRESETS).unwrap_or_default();
     templates.extend(presets.into_iter().map(|(_, settings)| settings.template));
     templates
 }
 
-fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow) {
-    let photos = match photos_here(state) {
+pub(super) fn of_album(state: &App, window: &adw::ApplicationWindow, album: &str) {
+    client_picks_dialog(state, window, album);
+}
+
+fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow, album: &str) {
+    let photos = match state.catalog.photos_everywhere(&Filter { album: Some(album.to_string()), ..Filter::default() })
+    {
         Ok(photos) => photos,
         Err(err) => {
             state.toast(&format!("Could not read the catalog: {err}"));
@@ -92,15 +81,14 @@ fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow) {
         }
     };
 
-    let before: Rc<HashMap<i64, (u8, Flag)>> = Rc::new(photos.iter().map(|photo| (photo.id, (photo.rating, photo.flag))).collect());
-    let index = picks::Index::new(photos.into_iter().map(|photo| (photo.id, photo.path)).collect(), &export_templates(state));
-    let nowhere = match state.libraries.filter.borrow().spans_libraries() {
-        true => "any library",
-        false => "this library",
-    };
+    let before: Rc<HashMap<i64, (u8, Flag)>> =
+        Rc::new(photos.iter().map(|photo| (photo.id, (photo.rating, photo.flag))).collect());
+    let index =
+        picks::Index::new(photos.into_iter().map(|photo| (photo.id, photo.path)).collect(), &export_templates(state));
+    let nowhere = "this album";
 
     let dialog = adw::Dialog::new();
-    dialog.set_title("Paste the Client's Picks");
+    dialog.set_title("Client's Picks");
     dialog.set_content_width(600);
 
     let intro = gtk::Label::new(Some(
@@ -108,6 +96,7 @@ fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow) {
          Names with or without extensions.",
     ));
     intro.set_wrap(true);
+    intro.add_css_class("body");
     intro.set_xalign(0.0);
     intro.add_css_class("dim-label");
 
@@ -149,14 +138,22 @@ fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow) {
 
     let result = Rc::new(RefCell::new(picks::Found::default()));
     let update = Rc::new(glib::clone!(
-        #[strong] result,
-        #[weak] text,
-        #[weak] found,
-        #[weak] missing,
-        #[weak] missing_names,
-        #[weak] make,
-        #[weak] album,
-        #[weak] mark,
+        #[strong]
+        result,
+        #[weak]
+        text,
+        #[weak]
+        found,
+        #[weak]
+        missing,
+        #[weak]
+        missing_names,
+        #[weak]
+        make,
+        #[weak]
+        album,
+        #[weak]
+        mark,
         move || {
             let buffer = text.buffer();
             let now = index.find(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false));
@@ -184,20 +181,26 @@ fn client_picks_dialog(state: &App, window: &adw::ApplicationWindow) {
     ));
     update();
     text.buffer().connect_changed(glib::clone!(
-        #[strong] update,
+        #[strong]
+        update,
         move |_| update()
     ));
     make.connect_selected_notify(glib::clone!(
-        #[strong] update,
+        #[strong]
+        update,
         move |_| update()
     ));
     album.connect_changed(move |_| update());
 
     mark.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[weak] make,
-        #[weak] album,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[weak]
+        make,
+        #[weak]
+        album,
         move |_| {
             let found = result.borrow();
             mark_found(&state, &found.ids, found.found, MakeThem::chosen(&make), album.text().trim(), &before);
@@ -236,6 +239,7 @@ fn result_rows() -> (adw::ActionRow, adw::ExpanderRow, gtk::Label) {
     missing.set_subtitle_lines(1);
     let names = gtk::Label::new(None);
     names.set_wrap(true);
+    names.add_css_class("body");
     names.set_selectable(true);
     names.set_xalign(0.0);
     names.set_margin_top(10);
@@ -275,7 +279,12 @@ fn mark_found(state: &App, ids: &[i64], frames: usize, how: MakeThem, album: &st
             (message, Box::new(move |state| was.iter().for_each(|(back, group)| apply_to_ids(state, group, *back))))
         }
         MakeThem::Album => {
-            let existing = state.catalog.albums().unwrap_or_default().into_iter().find(|(_, name)| name.eq_ignore_ascii_case(album));
+            let existing = state
+                .catalog
+                .albums()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(album));
             let (key, name, made) = match existing {
                 Some((key, name)) => (key, name, false),
                 None => match state.catalog.create_album(album) {
@@ -321,7 +330,8 @@ fn mark_found(state: &App, ids: &[i64], frames: usize, how: MakeThem, album: &st
     let toast = adw::Toast::new(&glib::markup_escape_text(&message));
     toast.set_button_label(Some("Undo"));
     toast.connect_button_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| undo(&state)
     ));
     state.toasts.add_toast(toast);

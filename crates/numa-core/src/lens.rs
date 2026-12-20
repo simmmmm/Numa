@@ -77,8 +77,7 @@ impl LensProfile {
 
     pub fn corrects_anything(&self) -> bool {
 
-        self.bends_anything()
-            || self.transmission.iter().any(|value| (value - 1.0).abs() > 1e-3)
+        self.bends_anything() || self.transmission.iter().any(|value| (value - 1.0).abs() > 1e-3)
     }
 
     pub fn gain(&self, radius: f32) -> f32 {
@@ -114,25 +113,21 @@ pub fn correct_vignetting(image: &mut LinearImage, profile: &LensProfile) {
 
     let (width, height) = (image.width as usize, image.height as usize);
     let centre = Centre::of(width, height);
-    image
-        .data
-        .par_chunks_mut(width * 3)
-        .enumerate()
-        .for_each(|(y, row)| {
+    image.data.par_chunks_mut(width * 3).enumerate().for_each(|(y, row)| {
 
-            for x in 0..width.div_ceil(2) {
-                let gain = centre.gain(profile, x, y);
-                let mirror = width - 1 - x;
-                for channel in &mut row[x * 3..x * 3 + 3] {
+        for x in 0..width.div_ceil(2) {
+            let gain = centre.gain(profile, x, y);
+            let mirror = width - 1 - x;
+            for channel in &mut row[x * 3..x * 3 + 3] {
+                *channel *= gain;
+            }
+            if mirror != x {
+                for channel in &mut row[mirror * 3..mirror * 3 + 3] {
                     *channel *= gain;
                 }
-                if mirror != x {
-                    for channel in &mut row[mirror * 3..mirror * 3 + 3] {
-                        *channel *= gain;
-                    }
-                }
             }
-        });
+        }
+    });
 }
 
 pub fn correct_geometry(image: &LinearImage, profile: &LensProfile) -> LinearImage {
@@ -155,7 +150,8 @@ pub fn correct_geometry(image: &LinearImage, profile: &LensProfile) -> LinearIma
             for x in 0..width {
                 let sources = centre.place(fit, x, y, scales_of[x.min(width - 1 - x)]);
                 for (channel, (sx, sy)) in sources.into_iter().enumerate() {
-                    row[x * 3 + channel] = bilinear(width, height, sx, sy, |x, y| image.data[(y * width + x) * 3 + channel]);
+                    row[x * 3 + channel] =
+                        bilinear(width, height, sx, sy, |x, y| image.data[(y * width + x) * 3 + channel]);
                 }
             }
         },
@@ -166,7 +162,7 @@ pub fn correct_geometry(image: &LinearImage, profile: &LensProfile) -> LinearIma
         width: image.width,
         height: image.height,
         data,
-        profile: image.profile.clone(),
+        profile: image.profile,
         clip: image.clip,
         rendering: image.rendering.clone(),
         film_mode: image.film_mode.clone(),

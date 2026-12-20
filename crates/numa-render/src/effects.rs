@@ -54,23 +54,20 @@ pub fn dehaze(data: &mut [f32], width: usize, height: usize, amount: f32) {
 
     let mut dark = vec![f32::MAX; grid_w * grid_h];
     let mut mean = vec![[0.0f32; 4]; grid_w * grid_h];
-    dark.par_chunks_mut(grid_w)
-        .zip(mean.par_chunks_mut(grid_w))
-        .enumerate()
-        .for_each(|(band, (dark, mean))| {
-            for y in band * cell..((band + 1) * cell).min(height) {
-                for x in 0..width {
-                    let index = (y * width + x) * 3;
-                    let pixel = [data[index], data[index + 1], data[index + 2]];
-                    let at = x / cell;
-                    dark[at] = dark[at].min(pixel[0].min(pixel[1]).min(pixel[2]));
-                    for channel in 0..3 {
-                        mean[at][channel] += pixel[channel];
-                    }
-                    mean[at][3] += 1.0;
+    dark.par_chunks_mut(grid_w).zip(mean.par_chunks_mut(grid_w)).enumerate().for_each(|(band, (dark, mean))| {
+        for y in band * cell..((band + 1) * cell).min(height) {
+            for x in 0..width {
+                let index = (y * width + x) * 3;
+                let pixel = [data[index], data[index + 1], data[index + 2]];
+                let at = x / cell;
+                dark[at] = dark[at].min(pixel[0].min(pixel[1]).min(pixel[2]));
+                for channel in 0..3 {
+                    mean[at][channel] += pixel[channel];
                 }
+                mean[at][3] += 1.0;
             }
-        });
+        }
+    });
 
     let mut order: Vec<usize> = (0..dark.len()).collect();
     order.sort_by(|a, b| dark[*b].total_cmp(&dark[*a]));
@@ -140,7 +137,8 @@ fn scatter(data: &mut [f32], width: usize, height: usize, amount: f32, lights: f
             .into_par_iter()
             .map(|at| {
                 let (sx, sy) = (at % small_w, at / small_w);
-                let (ys, xs) = (sy * FACTOR..((sy + 1) * FACTOR).min(height), sx * FACTOR..((sx + 1) * FACTOR).min(width));
+                let (ys, xs) =
+                    (sy * FACTOR..((sy + 1) * FACTOR).min(height), sx * FACTOR..((sx + 1) * FACTOR).min(width));
                 let count = (ys.len() * xs.len()).max(1) as f32;
                 let mut sum = [0.0f32; 3];
                 for y in ys {
@@ -225,13 +223,19 @@ pub fn light_sources(luminance: &[f32], width: usize, height: usize, radius: usi
 fn extreme(values: &[f32], width: usize, height: usize, radius: usize, pick: fn(f32, f32) -> f32) -> Vec<f32> {
     let rows: Vec<f32> = values
         .par_chunks(width)
-        .flat_map_iter(|row| (0..width).map(move |x| row[x.saturating_sub(radius)..(x + radius + 1).min(width)].iter().copied().fold(row[x], pick)))
+        .flat_map_iter(|row| {
+            (0..width).map(move |x| {
+                row[x.saturating_sub(radius)..(x + radius + 1).min(width)].iter().copied().fold(row[x], pick)
+            })
+        })
         .collect();
     (0..width * height)
         .into_par_iter()
         .map(|at| {
             let (x, y) = (at % width, at / width);
-            (y.saturating_sub(radius)..(y + radius + 1).min(height)).map(|row| rows[row * width + x]).fold(rows[at], pick)
+            (y.saturating_sub(radius)..(y + radius + 1).min(height))
+                .map(|row| rows[row * width + x])
+                .fold(rows[at], pick)
         })
         .collect()
 }
@@ -285,14 +289,7 @@ fn bilinear(values: &[f32], width: usize, height: usize, x: f32, y: f32) -> f32 
     top * (1.0 - fy) + bottom * fy
 }
 
-pub fn vignette(
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    region: [f32; 4],
-    frame: [f32; 2],
-    settings: [f32; 4],
-) {
+pub fn vignette(data: &mut [f32], width: usize, height: usize, region: [f32; 4], frame: [f32; 2], settings: [f32; 4]) {
     if width == 0 || height == 0 {
         return;
     }
@@ -498,7 +495,12 @@ mod tests {
         assert!(at(&white, 5, 5) > at(&before, 5, 5) * 1.05, "white mist left the blacks: {}", at(&white, 5, 5));
 
         for moved in [&black, &white] {
-            assert!((mean(moved) - mean(&before)).abs() < mean(&before) * 0.03, "{} against {}", mean(moved), mean(&before));
+            assert!(
+                (mean(moved) - mean(&before)).abs() < mean(&before) * 0.03,
+                "{} against {}",
+                mean(moved),
+                mean(&before)
+            );
         }
 
         let mut untouched = lamp();
@@ -513,7 +515,10 @@ mod tests {
             (0..w * h)
                 .map(|i| {
                     let (x, y) = (i % w, i / w);
-                    patches.iter().find(|([x0, y0, x1, y1], _)| (*x0..*x1).contains(&x) && (*y0..*y1).contains(&y)).map_or(ground, |patch| patch.1)
+                    patches
+                        .iter()
+                        .find(|([x0, y0, x1, y1], _)| (*x0..*x1).contains(&x) && (*y0..*y1).contains(&y))
+                        .map_or(ground, |patch| patch.1)
                 })
                 .collect()
         };
@@ -543,7 +548,12 @@ mod tests {
         let (mut plain, mut smart) = (lamp(), lamp());
         scatter(&mut plain, w, h, -100.0, 0.0);
         mist(&mut smart, w, h, -100.0);
-        assert!(at(&smart, 120, 90) > at(&plain, 120, 90) * 1.25, "{} against {}", at(&smart, 120, 90), at(&plain, 120, 90));
+        assert!(
+            at(&smart, 120, 90) > at(&plain, 120, 90) * 1.25,
+            "{} against {}",
+            at(&smart, 120, 90),
+            at(&plain, 120, 90)
+        );
 
         assert!((at(&smart, 120, 80) - at(&plain, 120, 80)).abs() < at(&plain, 120, 80) * 0.25);
     }

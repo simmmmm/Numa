@@ -18,7 +18,6 @@ pub(super) fn refresh_masks(state: &App) {
     refresh_mask_toolbar(state);
     name_selected_mask(state);
     state.masks.mask_list.set_visible(!masks.is_empty());
-    state.masks.mask_empty.set_visible(masks.is_empty());
 
     let current = selected.filter(|index| *index < masks.len());
 
@@ -39,13 +38,7 @@ pub(super) fn paint_power(button: &gtk::ToggleButton, on: bool) {
     }
 }
 
-fn append_mask_list_row(
-    state: &App,
-    masks: &[Mask],
-    selected: Option<usize>,
-    index: usize,
-    mask: &Mask,
-) {
+fn append_mask_list_row(state: &App, masks: &[Mask], selected: Option<usize>, index: usize, mask: &Mask) {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     line.add_css_class("list-line");
 
@@ -56,7 +49,8 @@ fn append_mask_list_row(
     shown.add_css_class("flat");
     shown.add_css_class("list-power");
     shown.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if !state.applying.get() {
                 set_mask_visible(&state, index, button.is_active());
@@ -91,7 +85,8 @@ fn append_mask_list_row(
     let actions = gio::SimpleActionGroup::new();
     let invert = gio::SimpleAction::new_stateful("invert", None, &mask.inverted.to_variant());
     invert.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, _| {
             let inverted = !action.state().and_then(|now| now.get::<bool>()).unwrap_or(false);
             action.set_state(&inverted.to_variant());
@@ -111,7 +106,8 @@ fn append_mask_list_row(
         let action = gio::SimpleAction::new(name, None);
         action.set_enabled(enabled);
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _| run(&state)
         ));
         actions.add_action(&action);
@@ -151,7 +147,8 @@ fn append_mask_list_row(
     let right = gtk::GestureClick::new();
     right.set_button(gtk::gdk::BUTTON_SECONDARY);
     right.connect_pressed(glib::clone!(
-        #[weak] more,
+        #[weak]
+        more,
         move |_, _, _, _| more.popup()
     ));
     row.add_controller(right);
@@ -335,18 +332,21 @@ pub(super) fn refresh_found(state: &App) {
         };
         let chosen = name.clone();
         chip.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| add_segment_mask(&state, shape.clone(), &chosen, inverted)
         ));
 
         let hover = gtk::EventControllerMotion::new();
         let classes = thing.classes.clone();
         hover.connect_enter(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _, _| preview_found(&state, &classes)
         ));
         hover.connect_leave(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| end_preview(&state)
         ));
         chip.add_controller(hover);
@@ -406,9 +406,10 @@ pub(super) fn fill_segment_masks(state: &App) {
     };
 
     let clicked = state.open.borrow().as_ref().is_some_and(|photo| {
-        photo.embedding.is_none() && missing.iter().any(|&index| {
-            photo.document.masks().get(index).is_some_and(|mask| !mask.points.is_empty())
-        })
+        photo.embedding.is_none()
+            && missing
+                .iter()
+                .any(|&index| photo.document.masks().get(index).is_some_and(|mask| !mask.points.is_empty()))
     });
     if clicked {
         ensure_embedding(state);
@@ -583,14 +584,7 @@ fn build_mask_map(state: &App, index: usize, edited: bool) {
             later = Some((mask.clone(), kept_as));
         }
         None => {
-            render::resolve_mask(
-                mask,
-                segmentation.as_deref(),
-                embedding.as_deref(),
-                frame.as_deref(),
-                width,
-                height,
-            );
+            render::resolve_mask(mask, segmentation.as_deref(), embedding.as_deref(), frame.as_deref(), width, height);
 
             let settled = embedding.as_ref().is_none_or(|embedding| {
                 !mask.points.iter().any(|point| point.enabled && embedding.owes_a_closer_look(point.at[0], point.at[1]))
@@ -738,11 +732,7 @@ pub(super) fn add_segment_mask(state: &App, shape: Shape, name: &str, inverted: 
         let Some(photo) = open.as_mut() else { return };
         let mut masks = photo.document.masks();
 
-        let existing = masks.iter().position(|mask| {
-            mask.shape == shape
-                && mask.inverted == inverted
-                && mask.is_idle()
-        });
+        let existing = masks.iter().position(|mask| mask.shape == shape && mask.inverted == inverted && mask.is_idle());
         if let Some(index) = existing {
             drop(open);
             select_mask(state, Some(index));
@@ -791,9 +781,7 @@ pub(super) fn paint_segment(state: &App, from: [f32; 2], to: [f32; 2], stroke: &
         stroke.draw_segment(Arc::make_mut(alpha), from, to);
     }
 
-    if let (Some(surface), Some(mask)) =
-        (state.mask_overlay.wash.borrow_mut().as_mut(), selected_mask(state))
-    {
+    if let (Some(surface), Some(mask)) = (state.mask_overlay.wash.borrow_mut().as_mut(), selected_mask(state)) {
         if let Some(alpha) = mask.map.0.as_ref() {
             let long = alpha.width.max(alpha.height) as f32;
             let radius = (stroke.radius * long).max(0.5) + 2.0;
@@ -821,11 +809,7 @@ pub(super) fn point_at(state: &App, u: f32, v: f32, subtract: bool) {
 
         let named = (!sam::is_installed())
             .then(|| {
-                photo
-                    .segmentation
-                    .as_ref()
-                    .map(|segmentation| segmentation.class_at(u, v))
-                    .and_then(segment::label)
+                photo.segmentation.as_ref().map(|segmentation| segmentation.class_at(u, v)).and_then(segment::label)
             })
             .flatten();
 
@@ -919,12 +903,11 @@ pub(super) fn add_mask_now(state: &App, kind: MaskKind) {
 pub(super) fn add_mask_reordering(state: &App, row: &gtk::ListBoxRow, index: usize) {
     let source = gtk::DragSource::new();
     source.set_actions(gtk::gdk::DragAction::MOVE);
-    source.connect_prepare(move |_, _, _| {
-        Some(gtk::gdk::ContentProvider::for_value(&(index as u32).to_value()))
-    });
+    source.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&(index as u32).to_value())));
 
     source.connect_drag_begin(glib::clone!(
-        #[weak] row,
+        #[weak]
+        row,
         move |source, _| {
             let paintable = gtk::WidgetPaintable::new(Some(&row));
             source.set_icon(Some(&paintable), 20, 20);
@@ -934,7 +917,8 @@ pub(super) fn add_mask_reordering(state: &App, row: &gtk::ListBoxRow, index: usi
 
     let target = gtk::DropTarget::new(glib::Type::U32, gtk::gdk::DragAction::MOVE);
     target.connect_drop(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, value, _, _| {
             let Ok(from) = value.get::<u32>() else { return false };
             move_mask(&state, from as usize, index);

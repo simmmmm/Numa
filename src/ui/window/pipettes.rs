@@ -94,11 +94,8 @@ pub(super) fn pick_band(state: &App, u: f32, v: f32) {
     let x = ((u.clamp(0.0, 1.0) * frame.width() as f32) as u32).min(frame.width() - 1);
     let y = ((v.clamp(0.0, 1.0) * frame.height() as f32) as u32).min(frame.height() - 1);
     let pixel = frame.get_pixel(x, y).0;
-    let [hue, saturation, value] = numa::core::profile::rgb_to_hsv([
-        pixel[0] as f32 / 255.0,
-        pixel[1] as f32 / 255.0,
-        pixel[2] as f32 / 255.0,
-    ]);
+    let [hue, saturation, value] =
+        numa::core::profile::rgb_to_hsv([pixel[0] as f32 / 255.0, pixel[1] as f32 / 255.0, pixel[2] as f32 / 255.0]);
 
     state.applying.set(true);
     state.colour.band_pipette.set_active(false);

@@ -34,7 +34,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     out_of_range.set_label("Out of Range");
     out_of_range.set_tooltip_text(Some("Hatch what this printer cannot reach"));
     out_of_range.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| request_render(&state)
     ));
     part.append(out_of_range);
@@ -42,7 +43,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let stop = gtk::Button::from_icon_name("window-close-symbolic");
     stop.set_tooltip_text(Some("Stop Proofing"));
     stop.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let proof = &state.editor_page.proof;
             proof.view.replace(None);
@@ -61,7 +63,8 @@ fn install_actions(state: &App) {
     let actions = &state.editor_page.actions;
     let start = gio::SimpleAction::new("proof", None);
     start.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             let proof = &state.editor_page.proof;
             if proof.view.borrow().is_none() && !rebuild(&state) {
@@ -76,9 +79,14 @@ fn install_actions(state: &App) {
     actions.add_action(&start);
 
     let (file, perceptual) = state.editor_page.proof.choice.borrow().clone();
-    let profile = gio::SimpleAction::new_stateful("proof-profile", Some(glib::VariantTy::STRING), &file.unwrap_or_default().to_variant());
+    let profile = gio::SimpleAction::new_stateful(
+        "proof-profile",
+        Some(glib::VariantTy::STRING),
+        &file.unwrap_or_default().to_variant(),
+    );
     profile.connect_change_state(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, value| {
             let Some(file) = value.and_then(|value| value.get::<String>()) else { return };
             action.set_state(&file.to_variant());
@@ -88,9 +96,14 @@ fn install_actions(state: &App) {
     ));
     actions.add_action(&profile);
 
-    let intent = gio::SimpleAction::new_stateful("proof-intent", Some(glib::VariantTy::STRING), &intent_name(perceptual).to_variant());
+    let intent = gio::SimpleAction::new_stateful(
+        "proof-intent",
+        Some(glib::VariantTy::STRING),
+        &intent_name(perceptual).to_variant(),
+    );
     intent.connect_change_state(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, value| {
             let Some(name) = value.and_then(|value| value.get::<String>()) else { return };
             action.set_state(&name.to_variant());
@@ -102,14 +115,19 @@ fn install_actions(state: &App) {
 
     let add = gio::SimpleAction::new("proof-add", None);
     add.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| add_profile(&state)
     ));
     actions.add_action(&add);
 }
 
 fn intent_name(perceptual: bool) -> &'static str {
-    if perceptual { "perceptual" } else { "relative" }
+    if perceptual {
+        "perceptual"
+    } else {
+        "relative"
+    }
 }
 
 fn chosen(state: &App) {
@@ -137,7 +155,9 @@ fn rebuild(state: &App) -> bool {
                 return false;
             }
             proof.choice.borrow_mut().0 = None;
-            if let Some(action) = state.editor_page.actions.lookup_action("proof-profile").and_downcast::<gio::SimpleAction>() {
+            if let Some(action) =
+                state.editor_page.actions.lookup_action("proof-profile").and_downcast::<gio::SimpleAction>()
+            {
                 action.set_state(&"".to_variant());
             }
             return rebuild(state);

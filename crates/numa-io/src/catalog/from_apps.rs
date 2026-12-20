@@ -24,7 +24,9 @@ impl Catalog {
         for &library in libraries {
             let open = self.library(library)?;
             let mut statement = open.conn.prepare("SELECT id, path FROM photos").map_err(text)?;
-            for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).map_err(text)? {
+            for row in
+                statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).map_err(text)?
+            {
                 let (local, path) = row.map_err(text)?;
                 ids.insert(open.absolute(&path), global_id(library, local));
             }
@@ -52,7 +54,9 @@ impl Catalog {
             open.connected()?;
             let tx = open.conn.unchecked_transaction().map_err(text)?;
             for (local, flag) in rows {
-                took.flags += tx.execute("UPDATE photos SET flag = ?1 WHERE id = ?2 AND flag = 0", params![flag.to_i64(), local]).map_err(text)?;
+                took.flags += tx
+                    .execute("UPDATE photos SET flag = ?1 WHERE id = ?2 AND flag = 0", params![flag.to_i64(), local])
+                    .map_err(text)?;
             }
             tx.commit().map_err(text)?;
         }
@@ -83,7 +87,9 @@ mod tests {
 
     #[test]
     fn a_catalogue_marks_the_photographs_and_never_over_numa() {
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let dir = std::env::temp_dir().join(format!("numa-from-apps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("Japan");
@@ -130,7 +136,11 @@ mod tests {
 
         let again = catalog.take_catalogue(&[library.id], &read).unwrap();
         assert_eq!((again.marks.photos, again.flags), (0, 0), "twice changes nothing");
-        assert_eq!(catalog.albums().unwrap().iter().filter(|(_, name)| name == "Best").count(), 1, "one album, not two");
+        assert_eq!(
+            catalog.albums().unwrap().iter().filter(|(_, name)| name == "Best").count(),
+            1,
+            "one album, not two"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

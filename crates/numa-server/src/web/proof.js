@@ -113,8 +113,32 @@ const sight = new IntersectionObserver(entries => entries.forEach(entry => {
   draw(canvas, Number(entry.target.dataset.n), 640).catch(() => {});
 }), { rootMargin: '400px' });
 
+async function askPassword(unlock, then) {
+
+  const invite = await fetch(unlock).then(answer => answer.ok ? answer.json() : null).catch(() => null);
+  const field = h('input', { type: 'password', name: 'password', required: true, autocomplete: 'current-password', 'aria-label': S.linkPassword, placeholder: S.linkPassword });
+  const said = h('p', { class: 'caption', role: 'alert' });
+  const form = h('form', { class: 'pass' }, field, h('button', { type: 'submit' }, S.linkOpen), said);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    said.textContent = '';
+    const answer = await fetch(unlock, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: field.value }) }).catch(() => null);
+    if (answer?.ok) return then();
+    said.textContent = answer?.status === 429 ? S.linkWait : S.linkWrong;
+    field.select();
+  });
+  document.title = invite?.title || S.linkAsks;
+  main.className = 'closed invite';
+  main.replaceChildren(h('img', { class: 'mark', src: '/icon.svg', alt: '' }),
+    invite ? h('p', { class: 'invited' }, phrase('proofInvite', { by: invite.by })) : null,
+    h('h1', {}, invite?.title || S.linkAsks),
+    h('p', { class: 'caption' }, invite ? phrase('linkAsksOf', { by: invite.by }) : ''), form);
+  field.focus();
+}
+
 async function start() {
   const answer = await fetch(`/api/v1/s/${token}`).catch(() => null);
+  if (answer?.status === 401) return askPassword(`/api/v1/s/${token}/pass`, () => { main.className = ''; start(); });
   if (!answer?.ok) {
     document.title = S.proofClosed;
     main.replaceChildren(h('h1', {}, S.proofClosed), h('p', { class: 'body' }, S.proofClosedText));

@@ -15,6 +15,7 @@ finish-args:
   - --filesystem=host
   - --system-talk-name=org.freedesktop.ColorManager
   - --device=all
+  - --talk-name=org.gtk.vfs.*
 
 modules:
   - name: libgphoto2

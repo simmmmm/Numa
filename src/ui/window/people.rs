@@ -3,25 +3,12 @@ use numa::io::catalog::StoredFace;
 
 pub(super) fn show_people(state: &App) {
 
-    if first_time(state, "explained-faces") {
-        mark_seen(state, "explained-faces");
-        if let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() {
-            let alert = adw::AlertDialog::new(
-                Some("Faces stay on this computer"),
-                Some(
-                    "Numa finds and recognises faces with models that run here. Nothing is \
-                     uploaded, and nothing leaves this computer.\n\nThe names you give are kept \
-                     in the library's own .numa folder — so they travel with the folder when it \
-                     is copied or shared.",
-                ),
-            );
-            alert.add_response("ok", "Continue");
-            alert.present(Some(&window));
-        }
-    }
     fill_people(state, true);
     state.stack.set_visible_child_name("people");
 }
+
+const PRIVATE: &str = "Numa finds faces with models that run on this computer; nothing is uploaded. \
+                       The names stay in each folder's .numa folder and travel with it.";
 
 struct Faces {
 
@@ -38,7 +25,10 @@ fn read_faces(state: &App) -> Faces {
     for library in state.libraries.all.borrow().iter() {
         let Ok(faces) = state.catalog.faces(library.id) else { continue };
         aside += state.catalog.ignored_count(library.id).unwrap_or(0);
-        let names = faces.iter().map(|face| cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string())).collect();
+        let names = faces
+            .iter()
+            .map(|face| cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string()))
+            .collect();
         each.push((faces, names));
     }
     Faces { each, aside }
@@ -64,10 +54,7 @@ pub(super) fn fill_people(state: &App, fetch: bool) {
         return;
     }
     if names.is_empty() && groups.is_empty() {
-        let empty = adw::StatusPage::new();
-        empty.set_title("No People Yet");
-        empty.set_description(Some("People show here once Analyse has found the faces in the photographs."));
-        column.append(&empty);
+        column.append(&empty_page(numa::io::pages::Page::People, |_| {}));
         return;
     }
     let mut wanted: Vec<StoredFace> = Vec::new();
@@ -82,7 +69,8 @@ pub(super) fn fill_people(state: &App, fetch: bool) {
     back.set_sensitive(read.aside > 0);
     back.set_tooltip_text(Some("Faces set aside as nobody to name are asked about again"));
     back.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             for library in state.libraries.all.borrow().iter() {
                 if let Err(err) = state.catalog.unignore_all(library.id) {
@@ -94,19 +82,27 @@ pub(super) fn fill_people(state: &App, fetch: bool) {
     ));
     top.append(&back);
     column.append(&top);
+    let private = gtk::Label::new(Some(PRIVATE));
+    private.set_xalign(0.0);
+    private.set_wrap(true);
+    private.set_margin_bottom(16);
+    private.add_css_class("caption");
+    private.add_css_class("dim-label");
+    column.append(&private);
     if !names.is_empty() {
-        let flow = gtk::FlowBox::new();
-        flow.set_selection_mode(gtk::SelectionMode::None);
-        flow.set_homogeneous(true);
-        flow.set_column_spacing(12);
-        flow.set_row_spacing(12);
-        flow.set_max_children_per_line(12);
+        let flow = folders::card_flow();
         for name in &names {
 
             let theirs: Vec<&StoredFace> = read
                 .each
                 .iter()
-                .flat_map(|(faces, who)| faces.iter().zip(who).filter(|(_, who)| who.as_deref().is_some_and(|who| who.eq_ignore_ascii_case(name))).map(|(face, _)| face))
+                .flat_map(|(faces, who)| {
+                    faces
+                        .iter()
+                        .zip(who)
+                        .filter(|(_, who)| who.as_deref().is_some_and(|who| who.eq_ignore_ascii_case(name)))
+                        .map(|(face, _)| face)
+                })
                 .collect();
             let face = theirs.iter().find(|face| face.portrait.is_some()).or(theirs.first()).copied();
             if let Some(face) = face.filter(|face| face.portrait.is_none()) {
@@ -149,15 +145,15 @@ fn picture(face: Option<&StoredFace>, size: i32) -> gtk::Image {
 
 fn person(state: &App, name: &str, face: Option<&StoredFace>) -> gtk::Button {
     let count = places::row(state, &Place::Person(name.to_string())).count;
+
     let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    inside.set_margin_top(12);
-    inside.set_margin_bottom(12);
-    let picture = picture(face, 120);
+    inside.set_size_request(folder_card::TILE as i32, -1);
+    let picture = picture(face, folder_card::TILE as i32);
     picture.set_halign(gtk::Align::Center);
-    picture.set_margin_bottom(4);
     let title = gtk::Label::new(Some(name));
     title.add_css_class("heading");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_max_width_chars(folder_card::NAME_CHARS);
     let caption = gtk::Label::new(Some(&places::photos(count as usize)));
     caption.add_css_class("caption");
     caption.add_css_class("dim-label");
@@ -166,11 +162,14 @@ fn person(state: &App, name: &str, face: Option<&StoredFace>) -> gtk::Button {
     inside.append(&caption);
     let button = gtk::Button::new();
     button.add_css_class("flat");
+    button.add_css_class("folder-card");
     button.set_child(Some(&inside));
     let name = name.to_string();
     button.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] name,
+        #[strong]
+        state,
+        #[strong]
+        name,
         move |_| show_place(&state, Place::Person(name.clone()))
     ));
     person_menu(state, &button, name);
@@ -178,45 +177,54 @@ fn person(state: &App, name: &str, face: Option<&StoredFace>) -> gtk::Button {
 }
 
 fn person_menu(state: &App, button: &gtk::Button, name: String) {
-    right_click(button, glib::clone!(
-        #[strong] state,
-        #[weak] button,
-        move |x, y| {
-            let model = gio::Menu::new();
-            model.append(Some("Rename…"), Some("person.rename"));
-            model.append(Some("Forget Name"), Some("person.forget"));
-            let actions = gio::SimpleActionGroup::new();
-            let rename = gio::SimpleAction::new("rename", None);
-            rename.connect_activate(glib::clone!(
-                #[strong] state,
-                #[strong] name,
-                move |_, _| rename_person(&state, &name)
-            ));
+    right_click(
+        button,
+        glib::clone!(
+            #[strong]
+            state,
+            #[weak]
+            button,
+            move |x, y| {
+                let model = gio::Menu::new();
+                model.append(Some("Rename…"), Some("person.rename"));
+                model.append(Some("Forget Name"), Some("person.forget"));
+                let actions = gio::SimpleActionGroup::new();
+                let rename = gio::SimpleAction::new("rename", None);
+                rename.connect_activate(glib::clone!(
+                    #[strong]
+                    state,
+                    #[strong]
+                    name,
+                    move |_, _| rename_person(&state, &name)
+                ));
 
-            let forget = gio::SimpleAction::new("forget", None);
-            forget.connect_activate(glib::clone!(
-                #[strong] state,
-                #[strong] name,
-                move |_, _| match state.catalog.rename_person(&name, "") {
-                    Ok(()) => renamed(&state),
-                    Err(err) => state.toast(&format!("Could not forget the name: {err}")),
-                }
-            ));
-            actions.add_action(&rename);
-            actions.add_action(&forget);
-            button.insert_action_group("person", Some(&actions));
-            let popover = gtk::PopoverMenu::from_model(Some(&model));
-            popover.set_parent(&button);
-            popover.set_has_arrow(false);
-            popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            popover.connect_closed(|popover| {
-                let popover = popover.clone();
-                glib::idle_add_local_once(move || popover.unparent());
-            });
-            pass_right_clicks(&popover);
-            popover.popup();
-        }
-    ));
+                let forget = gio::SimpleAction::new("forget", None);
+                forget.connect_activate(glib::clone!(
+                    #[strong]
+                    state,
+                    #[strong]
+                    name,
+                    move |_, _| match state.catalog.rename_person(&name, "") {
+                        Ok(()) => renamed(&state),
+                        Err(err) => state.toast(&format!("Could not forget the name: {err}")),
+                    }
+                ));
+                actions.add_action(&rename);
+                actions.add_action(&forget);
+                button.insert_action_group("person", Some(&actions));
+                let popover = gtk::PopoverMenu::from_model(Some(&model));
+                popover.set_parent(&button);
+                popover.set_has_arrow(false);
+                popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                popover.connect_closed(|popover| {
+                    let popover = popover.clone();
+                    glib::idle_add_local_once(move || popover.unparent());
+                });
+                pass_right_clicks(&popover);
+                popover.popup();
+            }
+        ),
+    );
 }
 
 fn rename_person(state: &App, name: &str) {
@@ -286,18 +294,23 @@ fn name_row(state: &App, members: &[StoredFace], photos: usize) -> gtk::Box {
     let nobody = gtk::Button::with_label("Nobody");
     nobody.set_valign(gtk::Align::End);
     nobody.set_tooltip_text(Some("Nobody to name — stop asking about these faces"));
-    let faces_of: Vec<(i64, [f32; cull::people::LENGTH])> = members.iter().map(|face| (face.photo_id, face.embedding)).collect();
+    let faces_of: Vec<(i64, [f32; cull::people::LENGTH])> =
+        members.iter().map(|face| (face.photo_id, face.embedding)).collect();
     nobody.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] faces_of,
+        #[strong]
+        state,
+        #[strong]
+        faces_of,
         move |_| match state.catalog.ignore_faces(&faces_of) {
             Ok(()) => fill_people(&state, false),
             Err(err) => state.toast(&format!("Could not set them aside: {err}")),
         }
     ));
     let name_them = glib::clone!(
-        #[strong] state,
-        #[weak] field,
+        #[strong]
+        state,
+        #[weak]
+        field,
         move || {
             let text = field.text().trim().to_string();
             if text.is_empty() {
@@ -313,7 +326,8 @@ fn name_row(state: &App, members: &[StoredFace], photos: usize) -> gtk::Box {
         }
     );
     field.connect_activate(glib::clone!(
-        #[strong] name_them,
+        #[strong]
+        name_them,
         move |_| name_them()
     ));
     name.connect_clicked(move |_| name_them());
@@ -337,10 +351,8 @@ fn fetch_portraits(state: &App, wanted: Vec<StoredFace>) {
     for face in wanted {
         by_photo.entry(face.photo_id).or_default().push(face);
     }
-    let work: Vec<(PathBuf, Vec<StoredFace>)> = by_photo
-        .into_iter()
-        .filter_map(|(photo, faces)| Some((paths.get(&photo)?.clone(), faces)))
-        .collect();
+    let work: Vec<(PathBuf, Vec<StoredFace>)> =
+        by_photo.into_iter().filter_map(|(photo, faces)| Some((paths.get(&photo)?.clone(), faces))).collect();
 
     let state = state.clone();
     glib::spawn_future_local(async move {
@@ -348,20 +360,22 @@ fn fetch_portraits(state: &App, wanted: Vec<StoredFace>) {
             use rayon::prelude::*;
             work.par_iter()
                 .flat_map_iter(|(path, faces)| {
-                    let Ok(image) = raw::load_scaled(path, FACE_EDGE) else { return Vec::new() };
+                    let Ok((full, image)) = numa::io::analysis::face_frames(path) else { return Vec::new() };
+                    let scale = full.width() as f32 / image.width() as f32;
                     let detected = cull::faces::detect(&image).unwrap_or_default();
                     faces
                         .iter()
                         .filter_map(|stored| {
                             let best = detected
                                 .iter()
-                                .filter_map(|face| Some((face, cull::people::embed(&image, face)?)))
+                                .filter_map(|face| Some((face, cull::people::embed(&full, face, scale)?)))
                                 .max_by(|a, b| {
                                     cull::people::likeness(&a.1, &stored.embedding)
                                         .total_cmp(&cull::people::likeness(&b.1, &stored.embedding))
                                 })?;
-                            (cull::people::likeness(&best.1, &stored.embedding) >= 0.9)
-                                .then(|| cull::people::portrait_jpeg(&image, best.0))
+
+                            (cull::people::likeness(&best.1, &stored.embedding) >= 0.7)
+                                .then(|| cull::people::portrait_jpeg(&full, best.0, scale))
                                 .flatten()
                                 .map(|jpeg| (stored.id, jpeg))
                         })
@@ -402,34 +416,12 @@ pub(super) fn set_hidden(state: &App, hide: bool) {
 
 fn no_face_model(state: &App) -> adw::StatusPage {
     let files = downloads::not_yet_here(numa::io::models::files_of(&FACE_MODEL));
-    let page = adw::StatusPage::new();
-    page.set_icon_name(Some("system-users-symbolic"));
-    page.set_title("People Needs the Face Model");
-    page.set_description(Some("Numa finds and recognises faces on this computer, with a model that is not part of the download."));
-    let get = primary_button(&format!("Download Face Model ({} MB)", downloads::megabytes(&files).max(1)));
-    get.add_css_class("pill");
-    get.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |button| {
-            button.set_sensitive(false);
-            downloads::download_additional(&state, files.clone());
-        }
-    ));
-    let hide = gtk::Button::with_label("Hide People");
-    hide.add_css_class("flat");
-    hide.set_tooltip_text(Some("Preferences shows it again"));
-    hide.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| {
+    let state = state.clone();
+    empty_page(numa::io::pages::Page::PeopleNoModel, move |action| match action {
+        numa::io::pages::Action::HidePeople => {
             set_hidden(&state, true);
             today::show(&state);
         }
-    ));
-    let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    buttons.set_halign(gtk::Align::Center);
-    buttons.append(&get);
-    buttons.append(&hide);
-    page.set_child(Some(&buttons));
-    page.set_vexpand(true);
-    page
+        _ => downloads::download_additional(&state, files.clone()),
+    })
 }

@@ -13,7 +13,13 @@ pub fn second_dir(root: &Path) -> PathBuf {
     root.join(".numa-receipts")
 }
 
-pub fn write(root: &Path, dir: &Path, stamp: &str, header: &[String], files: &[(u128, PathBuf)]) -> io::Result<PathBuf> {
+pub fn write(
+    root: &Path,
+    dir: &Path,
+    stamp: &str,
+    header: &[String],
+    files: &[(u128, PathBuf)],
+) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let mut path = dir.join(format!("{stamp}.xxh128"));
     let mut suffix = 2;
@@ -49,15 +55,13 @@ pub fn write_all(files: &[Entry], second_root: Option<&Path>, stamp: &str, heade
         written.push(write(root, &library_dir(root), stamp, header, &here));
     }
     if let Some(root) = second_root {
-        let there: Vec<(u128, PathBuf)> = files.iter().filter_map(|(hash, _, _, second)| Some((*hash, second.clone()?))).collect();
+        let there: Vec<(u128, PathBuf)> =
+            files.iter().filter_map(|(hash, _, _, second)| Some((*hash, second.clone()?))).collect();
         if !there.is_empty() {
             written.push(write(root, &second_dir(root), stamp, header, &there));
         }
     }
-    written
-        .into_iter()
-        .filter_map(|result| result.map_err(|err| log::warn!("receipt: {err}")).ok())
-        .collect()
+    written.into_iter().filter_map(|result| result.map_err(|err| log::warn!("receipt: {err}")).ok()).collect()
 }
 
 pub fn read(receipt: &Path, root: &Path) -> Vec<(u128, PathBuf)> {
@@ -145,11 +149,14 @@ mod tests {
         }
         assert_eq!(read(&receipt, &root), files);
         assert_eq!(all(&root), vec![receipt.clone()]);
-        assert_eq!(write(&root, &library_dir(&root), "2026-10-04-1530", &[], &[]).unwrap().file_name().unwrap(), "2026-10-04-1530-2.xxh128");
+        assert_eq!(
+            write(&root, &library_dir(&root), "2026-10-04-1530", &[], &[]).unwrap().file_name().unwrap(),
+            "2026-10-04-1530-2.xxh128"
+        );
 
         std::fs::write(root.join("b.RAF"), b"bitrot").unwrap();
         std::fs::remove_file(root.join("c.RAF")).unwrap();
-        let (read, differ) = recheck(&[root.clone()], &AtomicBool::new(false));
+        let (read, differ) = recheck(std::slice::from_ref(&root), &AtomicBool::new(false));
         assert_eq!((read, differ), (2, vec![root.join("b.RAF")]));
         std::fs::remove_dir_all(&root).unwrap();
     }

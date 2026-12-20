@@ -7,7 +7,9 @@ pub fn sharper_in_burst(photos: &[Photo], id: i64) -> Option<(&Photo, usize, usi
 }
 
 pub fn burst_of(photos: &[Photo], id: i64) -> Vec<&Photo> {
-    let Some(burst) = photos.iter().find(|photo| photo.id == id).and_then(|photo| photo.burst) else { return Vec::new() };
+    let Some(burst) = photos.iter().find(|photo| photo.id == id).and_then(|photo| photo.burst) else {
+        return Vec::new();
+    };
     let mut members: Vec<&Photo> = photos.iter().filter(|photo| photo.burst == Some(burst)).collect();
     members.sort_by_key(|photo| (photo.taken.unwrap_or(photo.mtime), photo.id));
     members

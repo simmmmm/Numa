@@ -17,6 +17,8 @@ const HOP_HEIGHT: f64 = 0.04;
 
 const NEIGHBOURS: &str = "loupe_neighbours";
 
+const FOCUS: &str = "loupe_focus";
+
 const AF_POINT: f64 = 0.06;
 const AF_ZONE: f64 = 0.2;
 
@@ -43,7 +45,8 @@ pub(super) fn build_loupe(state: &App) -> gtk::Revealer {
 
     reveal.set_visible(false);
     reveal.connect_child_revealed_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |reveal| {
             if !reveal.reveals_child() {
                 reveal.set_visible(false);
@@ -74,7 +77,8 @@ fn build_stage(state: &App) -> gtk::Overlay {
 
         let click = gtk::GestureClick::new();
         click.connect_released(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _, _, _| step_loupe(&state, forward)
         ));
         side.add_controller(click);
@@ -107,22 +111,16 @@ fn build_stage(state: &App) -> gtk::Overlay {
     leaving.set_visible(false);
     stage.add_overlay(leaving);
 
-    let framed = &state.loupe.picked_frame;
-    framed.add_css_class("photo-mark");
-    framed.set_can_target(false);
-    framed.set_draw_func(glib::clone!(
-        #[strong] state,
-        move |area, cr, _, _| draw_picked(&state, area, cr)
-    ));
-    stage.add_overlay(framed);
-
     stage.add_overlay(&choosing::build_card(state));
     stage.add_overlay(&unusable::build(state));
 
     stage.add_overlay(&home_fetch::loupe_pill(state));
 
+    stage.add_overlay(&tidy::loupe_tick(state));
+
     stage.connect_get_child_position(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |stage, child| place(&state, stage, child)
     ));
     stage
@@ -133,6 +131,7 @@ fn place(state: &App, stage: &gtk::Overlay, child: &gtk::Widget) -> Option<gtk::
     if child.has_css_class("loupe-group")
         || child.has_css_class("photo-pill")
         || child.has_css_class("set-card")
+        || child.has_css_class("loupe-tick")
     {
         return None;
     }
@@ -140,10 +139,12 @@ fn place(state: &App, stage: &gtk::Overlay, child: &gtk::Widget) -> Option<gtk::
         let nothing = gtk::gdk::Rectangle::new(0, 0, 0, 0);
         let Some((x, y, side)) = af_box(state).filter(|_| !loupe_group::active(state)) else { return Some(nothing) };
         let half = side / 2.0;
-        return Some(gtk::gdk::Rectangle::new((x - half).round() as i32, (y - half).round() as i32, side.round() as i32, side.round() as i32));
-    }
-    if child == state.loupe.picked_frame.upcast_ref::<gtk::Widget>() {
-        return Some(gtk::gdk::Rectangle::new(0, 0, width, height));
+        return Some(gtk::gdk::Rectangle::new(
+            (x - half).round() as i32,
+            (y - half).round() as i32,
+            side.round() as i32,
+            side.round() as i32,
+        ));
     }
     if child == state.loupe.leaving.upcast_ref::<gtk::Widget>() && state.loupe.leaving_pick.get() {
         let (x, y, w, h) = picked_leaving(state, width, height);
@@ -194,53 +195,6 @@ fn picked_leaving(state: &App, width: i32, height: i32) -> (f64, f64, f64, f64) 
     (to.0 * s, to.1 * s, w + (to.2 - w) * s, h + (to.3 - h) * s)
 }
 
-fn contained(aspect: f64, (x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
-    if aspect <= 0.0 || w <= 0.0 || h <= 0.0 {
-        return (x, y, w, h);
-    }
-    let (fw, fh) = if w / h > aspect { (h * aspect, h) } else { (w, w / aspect) };
-    (x + (w - fw) / 2.0, y + (h - fh) / 2.0, fw, fh)
-}
-
-fn draw_picked(state: &App, area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
-    let Some(at) = state.loupe.at.get() else { return };
-
-    if loupe_group::active(state) {
-        return;
-    }
-    let (width, height) = (area.width(), area.height());
-    let picked = |at: Option<usize>| at.is_some_and(|at| flag_at(state, at) == Flag::Picked);
-
-    let mut boxes = Vec::new();
-
-    if state.loupe.neighbours.get() && !loupe_zoom::zoomed(state) && !choosing::running(state) {
-        for (previous, near) in [(true, beside(state, at, -1)), (false, beside(state, at, 1))] {
-
-            let arriving = previous && state.loupe.leaving_pick.get() && state.loupe.leaving.is_visible();
-            if picked(near) && !arriving {
-                if let Some(slot) = side_rect(state, width, height, previous) {
-                    boxes.push((slot.x() as f64, slot.y() as f64, slot.width() as f64, slot.height() as f64));
-                }
-            }
-        }
-    }
-    if state.loupe.leaving_pick.get() && state.loupe.leaving.is_visible() {
-        let aspect = state.loupe.leaving.paintable().map_or(0.0, |frame| frame.intrinsic_aspect_ratio());
-        boxes.push(contained(aspect, picked_leaving(state, width, height)));
-    }
-
-    let accent = area.color();
-    for (x, y, w, h) in boxes {
-        cr.rectangle(x + 2.0, y + 2.0, w - 4.0, h - 4.0);
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.45);
-        cr.set_line_width(6.0);
-        let _ = cr.stroke_preserve();
-        cr.set_source_rgba(accent.red() as f64, accent.green() as f64, accent.blue() as f64, 1.0);
-        cr.set_line_width(3.0);
-        let _ = cr.stroke();
-    }
-}
-
 pub(super) fn af_here(state: &App) -> Option<raw::AfPoint> {
     let at = state.loupe.at.get()?;
     if state.grid.lazy.borrow().get(at).is_some_and(|card| card.edited) {
@@ -251,6 +205,9 @@ pub(super) fn af_here(state: &App) -> Option<raw::AfPoint> {
 }
 
 fn af_box(state: &App) -> Option<(f64, f64, f64)> {
+    if !state.loupe.focus.get() {
+        return None;
+    }
     let point = af_here(state)?;
     let (x, y, width, height) = loupe_zoom::on_stage(state, point.x as f64, point.y as f64)?;
     let side = width.max(height) * if point.zone { AF_ZONE } else { AF_POINT };
@@ -277,6 +234,12 @@ fn read_af(state: &App, at: usize) {
     });
 }
 
+fn set_focus_point(state: &App, shown: bool) {
+    state.loupe.focus.set(shown);
+    state.loupe.stage.queue_allocate();
+    let _ = state.catalog.set_setting(FOCUS, if shown { "on" } else { "off" });
+}
+
 pub(super) fn toggle_neighbours(state: &App) {
     let shown = !state.loupe.neighbours.get();
     state.loupe.neighbours.set(shown);
@@ -299,7 +262,8 @@ fn slide_away(state: &App, frame: gtk::gdk::Paintable, up: bool) {
     state.loupe.leaving_pick.set(up);
 
     let target = adw::CallbackAnimationTarget::new(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |value| {
             state.loupe.slide.set(value);
             let opacity = match state.loupe.leaving_pick.get() {
@@ -309,21 +273,20 @@ fn slide_away(state: &App, frame: gtk::gdk::Paintable, up: bool) {
             };
             state.loupe.leaving.set_opacity(opacity);
             state.loupe.stage.queue_allocate();
-            state.loupe.picked_frame.queue_draw();
         }
     ));
     let duration = if up { PICK_MS } else { SLIDE_MS };
     let animation = adw::TimedAnimation::new(&state.loupe.stage, 0.0, 1.0, duration, target);
     animation.set_easing(if up { adw::Easing::Linear } else { adw::Easing::EaseInCubic });
     animation.connect_done(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             state.loupe.leaving.set_visible(false);
             state.loupe.leaving.set_paintable(gtk::gdk::Paintable::NONE);
             state.loupe.slide.set(0.0);
             state.loupe.leaving_pick.set(false);
             state.loupe.stage.queue_allocate();
-            state.loupe.picked_frame.queue_draw();
         }
     ));
     animation.play();
@@ -363,7 +326,8 @@ fn build_more(state: &App) -> gtk::MenuButton {
     let add = |name: &str, run: fn(&App)| {
         let action = gio::SimpleAction::new(name, None);
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _| run(&state)
         ));
         group.add_action(&action);
@@ -377,6 +341,20 @@ fn build_more(state: &App) -> gtk::MenuButton {
     add("reject-rest", reject_rest);
     add("undo", undo_mark);
     add("neighbours", toggle_neighbours);
+
+    let on = state.catalog.setting(FOCUS).as_deref() == Some("on");
+    state.loupe.focus.set(on);
+    let focus = gio::SimpleAction::new_stateful("focus", None, &on.to_variant());
+    focus.connect_change_state(glib::clone!(
+        #[strong]
+        state,
+        move |action, value| {
+            let Some(shown) = value.and_then(|value| value.get::<bool>()) else { return };
+            action.set_state(&shown.to_variant());
+            set_focus_point(&state, shown);
+        }
+    ));
+    group.add_action(&focus);
     add("page-back", |state| {
         loupe_group::page(state, false);
     });
@@ -388,20 +366,20 @@ fn build_more(state: &App) -> gtk::MenuButton {
         let part = gio::Menu::new();
         for (label, action, accel) in items {
             let item = gio::MenuItem::new(Some(label), Some(&format!("loupe.{action}")));
-            item.set_attribute_value("accel", Some(&accel.to_variant()));
+            if !accel.is_empty() {
+                item.set_attribute_value("accel", Some(&accel.to_variant()));
+            }
             part.append_item(&item);
         }
         menu.append_section(None, &part);
     };
     section(&[("Edit", "edit", "Return"), ("Back to the Grid", "grid", "space")]);
-    section(&[
-        ("Reject the Rest", "reject-rest", "<Shift>Down"),
-        ("Undo the Last Mark", "undo", "BackSpace"),
-    ]);
+    section(&[("Reject the Rest", "reject-rest", "<Shift>Down"), ("Undo the Last Mark", "undo", "BackSpace")]);
     section(&[
         ("Compare the Burst", "compare", "c"),
         ("1:1 and Back", "one-to-one", "z"),
         ("Show the Neighbours", "neighbours", "f"),
+        ("Focus Point", "focus", ""),
         ("Previous Page of Frames", "page-back", "Page_Up"),
         ("Next Page of Frames", "page-on", "Page_Down"),
     ]);
@@ -429,21 +407,33 @@ pub(super) fn build_loupe_rating(state: &App) -> gtk::Box {
             n => format!("{n} Stars ({n}), again to clear"),
         }));
         star.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| rate_in_loupe(&state, value)
         ));
         stars.append(star);
     }
     row.append(&stars);
     for (button, icon, tip, flag) in [
-        (&state.loupe.pick, "emoji-flags-symbolic", "Pick, again to clear \u{00b7} P or Up picks and moves on", Flag::Picked),
-        (&state.loupe.reject, "window-close-symbolic", "Reject, again to clear \u{00b7} X or Down rejects and moves on", Flag::Rejected),
+        (
+            &state.loupe.pick,
+            "emoji-flags-symbolic",
+            "Pick, again to clear \u{00b7} P or Up picks and moves on",
+            Flag::Picked,
+        ),
+        (
+            &state.loupe.reject,
+            "window-close-symbolic",
+            "Reject, again to clear \u{00b7} X or Down rejects and moves on",
+            Flag::Rejected,
+        ),
     ] {
         button.set_icon_name(icon);
         button.add_css_class("flat");
         button.set_tooltip_text(Some(tip));
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| flag_in_loupe(&state, flag)
         ));
         row.append(button);
@@ -470,7 +460,7 @@ fn build_target(state: &App) -> gtk::MenuButton {
     row.append(&gtk::Label::new(Some("Aim for")));
     row.append(&spin);
     row.append(&gtk::Label::new(Some("picks")));
-    let hint = gtk::Label::new(Some("For this library \u{2014} 0 for no target"));
+    let hint = gtk::Label::new(Some("For this folder \u{2014} 0 for no target"));
     hint.add_css_class("dim-label");
     hint.add_css_class("caption");
     let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -480,15 +470,18 @@ fn build_target(state: &App) -> gtk::MenuButton {
     popover.set_child(Some(&content));
 
     popover.connect_show(glib::clone!(
-        #[strong] state,
-        #[strong] spin,
+        #[strong]
+        state,
+        #[strong]
+        spin,
         move |_| {
             let target = loupe_library(&state).and_then(|library| state.catalog.cull_target(library));
             spin.set_value(target.unwrap_or(0) as f64);
         }
     ));
     spin.connect_value_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |spin| {
             let Some(library) = loupe_library(&state) else { return };
             let target = spin.value() as u32;
@@ -502,7 +495,7 @@ fn build_target(state: &App) -> gtk::MenuButton {
     let button = state.loupe.target.clone();
     button.add_css_class("flat");
     button.set_popover(Some(&popover));
-    button.set_tooltip_text(Some("Picked in this library \u{2014} press to set how many you are aiming for"));
+    button.set_tooltip_text(Some("Picked in this folder \u{2014} press to set how many you are aiming for"));
     button
 }
 
@@ -553,9 +546,20 @@ pub(super) fn open_loupe(state: &App) {
     let selected = state.grid.wall.selected();
     let cursor = state.grid.wall.cursor().filter(|cursor| selected.contains(cursor));
     if std::env::var_os("NUMA_STRIP_CHECK").is_some() {
-        let name = |at: usize| state.grid.lazy.borrow().get(at).and_then(|card| card.path.file_name().map(|name| name.to_string_lossy().into_owned()));
+        let name = |at: usize| {
+            state
+                .grid
+                .lazy
+                .borrow()
+                .get(at)
+                .and_then(|card| card.path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        };
         let chosen: Vec<_> = selected.iter().filter_map(|at| name(*at)).collect();
-        eprintln!("loupe-open selected={chosen:?} held={} cursor={:?}", state.grid.wall.held().len(), state.grid.wall.cursor().and_then(name));
+        eprintln!(
+            "loupe-open selected={chosen:?} held={} cursor={:?}",
+            state.grid.wall.held().len(),
+            state.grid.wall.cursor().and_then(name)
+        );
     }
     let Some(at) = cursor.or(selected.first().copied()) else {
         state.toast("Select a photo first");
@@ -583,7 +587,12 @@ pub(super) fn show_loupe(state: &App, at: usize) {
         LOUPE_OPENED_AT.with(|opened| opened.set(value));
     }
     if std::env::var_os("NUMA_STRIP_CHECK").is_some() && state.loupe.at.get().is_none() {
-        let name = state.grid.lazy.borrow().get(at).and_then(|card| card.path.file_name().map(|name| name.to_string_lossy().into_owned()));
+        let name = state
+            .grid
+            .lazy
+            .borrow()
+            .get(at)
+            .and_then(|card| card.path.file_name().map(|name| name.to_string_lossy().into_owned()));
         eprintln!("loupe-shows {name:?}");
     }
 
@@ -597,6 +606,8 @@ pub(super) fn show_loupe(state: &App, at: usize) {
 
     let centre = loupe_zoom::centre(state);
     state.loupe.at.set(Some(at));
+
+    live_view::loupe_opened();
     feel::loupe_asked();
 
     home_fetch::paint_loupe(state);
@@ -622,18 +633,21 @@ pub(super) fn show_loupe(state: &App, at: usize) {
     loupe_zoom::stepped(state, centre);
     read_af(state, at);
     filmstrip::into_loupe(state);
+    tidy::paint_tick(state);
 }
 
 fn wanted(state: &App) -> Vec<usize> {
     let Some(at) = state.loupe.at.get() else { return Vec::new() };
 
-    let mut wanted: Vec<usize> = [beside(state, at, -1), Some(at), beside(state, at, 1), beside(state, at, 2)].into_iter().flatten().collect();
+    let mut wanted: Vec<usize> =
+        [beside(state, at, -1), Some(at), beside(state, at, 1), beside(state, at, 2)].into_iter().flatten().collect();
     wanted.extend(loupe_group::wanted(state));
     wanted
 }
 
 fn hold(state: &App, index: usize) {
-    let Some((id, path, mtime)) = state.grid.lazy.borrow().get(index).map(|card| (card.id, card.path.clone(), card.mtime))
+    let Some((id, path, mtime)) =
+        state.grid.lazy.borrow().get(index).map(|card| (card.id, card.path.clone(), card.mtime))
     else {
         return;
     };
@@ -660,7 +674,8 @@ fn hold(state: &App, index: usize) {
         LOUPE_EDGE,
         edits.clone(),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
                 let near = near(&state);
                 if !near {
@@ -670,7 +685,8 @@ fn hold(state: &App, index: usize) {
             }
         ),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |texture| {
                 state.loupe.asked.borrow_mut().remove(&id);
                 if near(&state) {
@@ -684,12 +700,19 @@ fn hold(state: &App, index: usize) {
     if let Some(edits) = edits.filter(|edits| !numa::io::thumbs::is_cached(&path, mtime, LOUPE_EDGE, Some(edits))) {
         if numa::io::thumbs::is_cached(&path, mtime, GRID_THUMB_EDGE, Some(&edits)) {
             let state = state.clone();
-            thumbnail::load_thumbnail_first(&path, mtime, GRID_THUMB_EDGE, Some(edits), || true, move |texture| {
-                if near(&state) && !state.loupe.textures.borrow().contains_key(&id) {
-                    state.loupe.textures.borrow_mut().insert(id, texture);
-                    paint(&state);
-                }
-            });
+            thumbnail::load_thumbnail_first(
+                &path,
+                mtime,
+                GRID_THUMB_EDGE,
+                Some(edits),
+                || true,
+                move |texture| {
+                    if near(&state) && !state.loupe.textures.borrow().contains_key(&id) {
+                        state.loupe.textures.borrow_mut().insert(id, texture);
+                        paint(&state);
+                    }
+                },
+            );
         }
     }
 }
@@ -705,7 +728,8 @@ pub(super) fn reload_frame(state: &App, id: i64) {
 pub(super) fn paint(state: &App) {
     let Some(at) = state.loupe.at.get() else { return };
     let textures = state.loupe.textures.borrow();
-    let texture = |index: Option<usize>| index.and_then(|index| id_at(state, index)).and_then(|id| textures.get(&id).cloned());
+    let texture =
+        |index: Option<usize>| index.and_then(|index| id_at(state, index)).and_then(|id| textures.get(&id).cloned());
     for (picture, index) in [
         (&state.loupe.picture, Some(at)),
         (&state.loupe.previous, beside(state, at, -1)),
@@ -765,11 +789,15 @@ pub(super) fn loupe_key(state: &App, key: gtk::gdk::Key, modifiers: gtk::gdk::Mo
         gtk::gdk::Key::Page_Down if loupe_group::page(state, true) => {}
         gtk::gdk::Key::Left | gtk::gdk::Key::Page_Up => step_loupe(state, false),
         gtk::gdk::Key::Right | gtk::gdk::Key::Page_Down => step_loupe(state, true),
+
+        gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter if tidy::is_looking() => tidy::toggle_in_loupe(state),
         gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => edit_in_loupe(state),
 
         gtk::gdk::Key::Up | gtk::gdk::Key::p | gtk::gdk::Key::P if !ctrl => cull(state, Flag::Picked),
         gtk::gdk::Key::Down | gtk::gdk::Key::x | gtk::gdk::Key::X if !ctrl => cull(state, Flag::Rejected),
-        gtk::gdk::Key::z | gtk::gdk::Key::Z if !ctrl && loupe_group::comparing(state) => loupe_group::toggle_zoom(state),
+        gtk::gdk::Key::z | gtk::gdk::Key::Z if !ctrl && loupe_group::comparing(state) => {
+            loupe_group::toggle_zoom(state)
+        }
         gtk::gdk::Key::z | gtk::gdk::Key::Z if !ctrl => loupe_zoom::one_to_one_here(state),
         gtk::gdk::Key::BackSpace => undo_mark(state),
         gtk::gdk::Key::f | gtk::gdk::Key::F => toggle_neighbours(state),
@@ -809,6 +837,8 @@ pub(super) fn close_loupe(state: &App) {
 
     state.loupe.reveal.set_reveal_child(false);
 
+    live_view::loupe_closed(state);
+
     let back_to_grid = state.stack.visible_child_name().as_deref() == Some("library");
 
     let selection = std::mem::take(&mut state.loupe.few.borrow_mut().selection);
@@ -820,7 +850,8 @@ pub(super) fn close_loupe(state: &App) {
     if was_open && back_to_grid && !among.is_empty() {
         let (indices, cursor) = {
             let lazy = state.grid.lazy.borrow();
-            let indices: Vec<usize> = lazy.iter().enumerate().filter(|(_, card)| among.contains(&card.id)).map(|(index, _)| index).collect();
+            let indices: Vec<usize> =
+                lazy.iter().enumerate().filter(|(_, card)| among.contains(&card.id)).map(|(index, _)| index).collect();
             (indices, looked_at.and_then(|id| lazy.iter().position(|card| card.id == id)))
         };
         if let Some(cursor) = cursor.or(indices.first().copied()) {
@@ -839,7 +870,9 @@ pub(super) fn close_loupe(state: &App) {
             let at = looked.and_then(|id| state.grid.lazy.borrow().iter().position(|card| card.id == id));
             let value = state.grid.wall.vadjustment().map_or(f64::NAN, |adjustment| adjustment.value());
             let place = at.and_then(|at| state.grid.wall.card_view(at));
-            let inside = place.is_some_and(|(top, bottom, view_top, view_bottom)| top >= view_top - 0.5 && bottom <= view_bottom + 0.5);
+            let inside = place.is_some_and(|(top, bottom, view_top, view_bottom)| {
+                top >= view_top - 0.5 && bottom <= view_bottom + 0.5
+            });
             let selected = at.is_some_and(|at| state.grid.wall.selected() == vec![at]);
             let opened = LOUPE_OPENED_AT.with(Cell::get);
             eprintln!("grid-return at={at:?} inside={inside} selected={selected} value={value:.0} opened_value={opened:.0} place={place:?}");
@@ -847,7 +880,7 @@ pub(super) fn close_loupe(state: &App) {
     }
     if was_open {
         state.loupe.group.plain.set(false);
-        tidy::back_from_loupe(state, back_to_grid);
+        tidy::back_from_loupe(state, back_to_grid, looked_at);
         album_page::back_from_loupe(state, back_to_grid);
     }
 }
@@ -863,7 +896,8 @@ fn cull(state: &App, flag: Flag) {
     refresh_loupe_bar(state);
 
     if choosing::running(state) {
-        let frame = state.loupe.picture.paintable().filter(|_| !loupe_zoom::zoomed(state) && !loupe_group::active(state));
+        let frame =
+            state.loupe.picture.paintable().filter(|_| !loupe_zoom::zoomed(state) && !loupe_group::active(state));
         match (flag, beside(state, at, 1)) {
             (Flag::Picked, _) => choosing::next_moment(state),
             (_, Some(_)) => step_loupe(state, true),
@@ -1029,7 +1063,8 @@ thread_local! {
 }
 
 fn decide(state: &App, id: i64, action: &str, dwell_ms: Option<i64>) {
-    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    let at =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
     let first = DECIDED.with_borrow_mut(|pending| {
         pending.push((id, at, action.to_string(), dwell_ms));
         pending.len() == 1
@@ -1072,10 +1107,15 @@ pub(super) fn step_burst(state: &App, forward: bool) {
     let there = burst_run(state, next);
     let on_selection = !state.loupe.few.borrow().selection.is_empty();
 
-    go_to(state, match on_selection {
-        true => next,
-        false => best_in(state, there.clone()).filter(|index| in_reach(state, *index)).unwrap_or(there.clone().find(|index| in_reach(state, *index)).unwrap_or(next)),
-    });
+    go_to(
+        state,
+        match on_selection {
+            true => next,
+            false => best_in(state, there.clone())
+                .filter(|index| in_reach(state, *index))
+                .unwrap_or(there.clone().find(|index| in_reach(state, *index)).unwrap_or(next)),
+        },
+    );
 }
 
 pub(super) fn reject_rest(state: &App) {
@@ -1119,7 +1159,11 @@ fn refresh_burst(state: &App, at: usize) {
     if loupe_group::active(state) {
         let kept = {
             let cards = state.grid.cards.borrow();
-            run.clone().filter(|index| id_at(state, *index).and_then(|id| cards.get(&id)).is_some_and(|photo| photo.flag == Flag::Picked)).count()
+            run.clone()
+                .filter(|index| {
+                    id_at(state, *index).and_then(|id| cards.get(&id)).is_some_and(|photo| photo.flag == Flag::Picked)
+                })
+                .count()
         };
         state.loupe.burst.set_text(&format!("Burst of {} \u{b7} {kept} kept", run.len()));
         return;
@@ -1177,7 +1221,8 @@ pub(super) fn echo_note(state: &App, at: usize) -> Option<String> {
 }
 
 pub(super) fn refresh_loupe_bar(state: &App) {
-    state.loupe.picked_frame.queue_draw();
+
+    show_shot(state);
     let Some(at) = state.loupe.at.get() else { return };
     band::refresh(state);
     choosing::refresh(state);
@@ -1200,7 +1245,7 @@ pub(super) fn refresh_loupe_bar(state: &App) {
     refresh_burst(state, at);
 
     for (index, star) in state.loupe.stars.iter().enumerate() {
-        let filled = index as u8 + 1 <= rating;
+        let filled = (index as u8) < rating;
         star.set_icon_name(if filled { "starred-symbolic" } else { "non-starred-symbolic" });
         match filled {
             true => star.add_css_class("rated"),
@@ -1232,10 +1277,9 @@ pub(super) fn refresh_loupe_bar(state: &App) {
             false => row.remove_css_class("rejected"),
         }
     }
-    for (button, on, class) in [
-        (&state.loupe.pick, flag == Flag::Picked, "rated"),
-        (&state.loupe.reject, flag == Flag::Rejected, "rejected"),
-    ] {
+    for (button, on, class) in
+        [(&state.loupe.pick, flag == Flag::Picked, "rated"), (&state.loupe.reject, flag == Flag::Rejected, "rejected")]
+    {
         match on {
             true => button.add_css_class(class),
             false => button.remove_css_class(class),
@@ -1258,11 +1302,11 @@ pub(super) struct State {
 
     pub(super) neighbours: Rc<Cell<bool>>,
 
+    pub(super) focus: Rc<Cell<bool>>,
+
     pub(super) slide: Rc<Cell<f64>>,
 
     pub(super) leaving_pick: Rc<Cell<bool>>,
-
-    pub(super) picked_frame: gtk::DrawingArea,
     pub(super) animation: Rc<RefCell<Option<adw::TimedAnimation>>>,
 
     pub(super) textures: Rc<RefCell<std::collections::HashMap<i64, gtk::gdk::Texture>>>,
@@ -1308,9 +1352,9 @@ impl State {
             next: gtk::Picture::new(),
             leaving: gtk::Picture::new(),
             neighbours: Rc::new(Cell::new(false)),
+            focus: Rc::new(Cell::new(false)),
             slide: Rc::new(Cell::new(0.0)),
             leaving_pick: Rc::new(Cell::new(false)),
-            picked_frame: gtk::DrawingArea::new(),
             animation: Rc::new(RefCell::new(None)),
             textures: Rc::new(RefCell::new(std::collections::HashMap::new())),
             asked: Rc::default(),

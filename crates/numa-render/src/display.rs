@@ -63,7 +63,7 @@ impl Display {
 
 #[inline]
 fn nearest_step(value: f32) -> usize {
-    let scaled = value.max(0.0).min(1.0) * (STEPS - 1) as f32;
+    let scaled = value.clamp(0.0, 1.0) * (STEPS - 1) as f32;
     let whole = scaled as i32;
     (whole + i32::from(scaled - whole as f32 >= 0.5)) as usize
 }
@@ -102,10 +102,34 @@ impl Curve {
             }
             Curve::Parametric(kind, [g, a, b, c, d, e, f]) => match kind {
                 0 => code.powf(*g),
-                1 => if code >= -b / a { (a * code + b).powf(*g) } else { 0.0 },
-                2 => if code >= -b / a { (a * code + b).powf(*g) + c } else { *c },
-                3 => if code >= *d { (a * code + b).powf(*g) } else { c * code },
-                _ => if code >= *d { (a * code + b).powf(*g) + e } else { c * code + f },
+                1 => {
+                    if code >= -b / a {
+                        (a * code + b).powf(*g)
+                    } else {
+                        0.0
+                    }
+                }
+                2 => {
+                    if code >= -b / a {
+                        (a * code + b).powf(*g) + c
+                    } else {
+                        *c
+                    }
+                }
+                3 => {
+                    if code >= *d {
+                        (a * code + b).powf(*g)
+                    } else {
+                        c * code
+                    }
+                }
+                _ => {
+                    if code >= *d {
+                        (a * code + b).powf(*g) + e
+                    } else {
+                        c * code + f
+                    }
+                }
             },
         }
     }
@@ -157,11 +181,9 @@ impl<'a> Tags<'a> {
     }
 
     fn tag(&self, name: &[u8; 4]) -> Result<&'a [u8], String> {
-        let &(_, at, size) = self
-            .table
-            .iter()
-            .find(|(tag, _, _)| tag == name)
-            .ok_or_else(|| format!("no {} — a profile made of lookup tables, which this does not read", String::from_utf8_lossy(name)))?;
+        let &(_, at, size) = self.table.iter().find(|(tag, _, _)| tag == name).ok_or_else(|| {
+            format!("no {} — a profile made of lookup tables, which this does not read", String::from_utf8_lossy(name))
+        })?;
         self.bytes.get(at..at + size).ok_or_else(|| format!("{} runs off the end", String::from_utf8_lossy(name)))
     }
 
@@ -191,7 +213,8 @@ impl<'a> Tags<'a> {
             }
             Some(b"para") => {
                 let kind = short(8).ok_or_else(broken)?;
-                let count = [1, 3, 4, 5, 7].get(kind as usize).copied().ok_or("a parametric curve of an unknown kind")?;
+                let count =
+                    [1, 3, 4, 5, 7].get(kind as usize).copied().ok_or("a parametric curve of an unknown kind")?;
                 let mut numbers = [0.0; 7];
                 for (index, number) in numbers.iter_mut().enumerate().take(count) {
                     *number = u32_at(tag, 12 + index * 4).ok_or_else(broken)? as i32 as f32 / 65536.0;
@@ -213,7 +236,8 @@ impl<'a> Tags<'a> {
 
                 let (length, at) = (u32_at(tag, 20).unwrap_or(0) as usize, u32_at(tag, 24).unwrap_or(0) as usize);
                 tag.get(at..at + length).map(|utf16| {
-                    let units: Vec<u16> = utf16.chunks_exact(2).map(|two| u16::from_be_bytes([two[0], two[1]])).collect();
+                    let units: Vec<u16> =
+                        utf16.chunks_exact(2).map(|two| u16::from_be_bytes([two[0], two[1]])).collect();
                     String::from_utf16_lossy(&units)
                 })
             }

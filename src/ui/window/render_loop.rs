@@ -27,7 +27,10 @@ pub(super) fn sync_document(state: &App) {
     if let Some(index) = state.mask_overlay.selected_mask.get() {
 
         if state.mask_overlay.sliders_hold.get() != Some(index) {
-            log::warn!("the sliders hold {:?} while mask {index} is selected: not written", state.mask_overlay.sliders_hold.get());
+            log::warn!(
+                "the sliders hold {:?} while mask {index} is selected: not written",
+                state.mask_overlay.sliders_hold.get()
+            );
             drop(open);
             let state = state.clone();
             glib::idle_add_local_once(move || select_mask(&state, Some(index)));
@@ -108,7 +111,8 @@ pub(super) fn timing() -> bool {
 pub(super) fn since_start_ms() -> f64 {
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let started = stat.rsplit(')').next().and_then(|rest| rest.split_whitespace().nth(19)?.parse::<f64>().ok());
-    let uptime = std::fs::read_to_string("/proc/uptime").ok().and_then(|up| up.split_whitespace().next()?.parse::<f64>().ok());
+    let uptime =
+        std::fs::read_to_string("/proc/uptime").ok().and_then(|up| up.split_whitespace().next()?.parse::<f64>().ok());
     match (started, uptime) {
         (Some(ticks), Some(up)) => (up - ticks / 100.0) * 1000.0,
         _ => 0.0,
@@ -121,7 +125,8 @@ pub(super) fn time_scrolling(widget: &impl IsA<gtk::Widget>, adjustment: &gtk::A
     }
     fn main_thread_ms() -> f64 {
         let stat = std::fs::read_to_string("/proc/thread-self/stat").unwrap_or_default();
-        let fields: Vec<f64> = stat.rsplit(')').next().unwrap_or("").split_whitespace().filter_map(|f| f.parse().ok()).collect();
+        let fields: Vec<f64> =
+            stat.rsplit(')').next().unwrap_or("").split_whitespace().filter_map(|f| f.parse().ok()).collect();
         fields.get(11).zip(fields.get(12)).map_or(0.0, |(user, sys)| (user + sys) * 10.0)
     }
     let moved = Rc::new(Cell::new(std::time::Instant::now()));
@@ -171,10 +176,17 @@ pub(super) fn buffers(state: &App) -> String {
             }
         };
         let linear = |image: &LinearImage| image.width as usize * image.height as usize * 3 * 4;
-        note("proxy", linear(&*photo.proxy));
-        note("working", linear(&*photo.working));
+        note("proxy", linear(&photo.proxy));
+        note("working", linear(&photo.working));
         note("draft", photo.draft.as_deref().map_or(0, linear));
-        note("full", photo.full_working.as_deref().zip(photo.full_working_key.as_ref()).map_or(0, |(frame, (_, held))| held.bytes(frame)));
+        note(
+            "full",
+            photo
+                .full_working
+                .as_deref()
+                .zip(photo.full_working_key.as_ref())
+                .map_or(0, |(frame, (_, held))| held.bytes(frame)),
+        );
         note("tile", photo.view.as_ref().map_or(0, |view| linear(&view.image)));
         note("mask frame", photo.mask_frame.as_ref().map_or(0, |frame| frame.len()));
         note("denoised", photo.inputs.denoised.as_ref().map_or(0, |frame| frame.len() * 2));
@@ -223,9 +235,7 @@ pub(super) fn region_to_render(
         .then_some(wanted)
         .flatten()
 
-        .filter(|rect| {
-            render::spots_within(document, *rect, [frame_width as f32, frame_height as f32])
-        })
+        .filter(|rect| render::spots_within(document, *rect, [frame_width as f32, frame_height as f32]))
         .unwrap_or([0.0, 0.0, 1.0, 1.0])
 }
 

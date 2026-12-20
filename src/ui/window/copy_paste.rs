@@ -19,12 +19,16 @@ pub(super) fn preset_picker(state: &App, window: &adw::ApplicationWindow) {
     dialog.set_content_width(460);
     dialog.set_content_height(560);
 
-    let column = preset_browser(state, glib::clone!(
-        #[weak] dialog,
-        move || {
-            dialog.close();
-        }
-    ));
+    let column = preset_browser(
+        state,
+        glib::clone!(
+            #[weak]
+            dialog,
+            move || {
+                dialog.close();
+            }
+        ),
+    );
     column.set_margin_start(12);
     column.set_margin_end(12);
     column.set_margin_bottom(12);
@@ -58,9 +62,12 @@ pub(super) fn save_preset_dialog(state: &App, window: &adw::ApplicationWindow, s
 
     let save = primary_button("Save");
     save.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
-        #[weak] name,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
+        #[weak]
+        name,
         move |_| {
             let parts = chosen();
             if !parts.any() {
@@ -140,7 +147,8 @@ fn info_switch(state: &App, group: &adw::PreferencesGroup) -> gtk::Switch {
 }
 
 fn paste_info(state: &App) {
-    let info = state.copy_paste.info.borrow().clone().filter(|info| state.copy_paste.paste_info.get() && !info.is_empty());
+    let info =
+        state.copy_paste.info.borrow().clone().filter(|info| state.copy_paste.paste_info.get() && !info.is_empty());
     let Some(info) = info else { return };
     let ids: Vec<i64> = match state.stack.visible_child_name().as_deref() == Some("editor") {
         true => audit::open_id(state).into_iter().collect(),
@@ -188,8 +196,10 @@ pub(super) fn paste_settings(state: &App, window: &adw::ApplicationWindow, ask: 
 
     let apply = primary_button("Paste");
     apply.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] dialog,
+        #[strong]
+        state,
+        #[weak]
+        dialog,
         move |_| {
             state.copy_paste.parts.set(chosen());
             state.copy_paste.paste_info.set(with_info.is_active());
@@ -208,7 +218,11 @@ pub(super) fn paste_settings(state: &App, window: &adw::ApplicationWindow, ask: 
 
 pub(super) fn parts_checklist(group: &adw::PreferencesGroup, parts: EditParts) -> impl Fn() -> EditParts {
     let rows: Vec<(gtk::Switch, fn(&mut EditParts, bool))> = [
-        ("White balance", parts.white_balance, (|p: &mut EditParts, on| p.white_balance = on) as fn(&mut EditParts, bool)),
+        (
+            "White balance",
+            parts.white_balance,
+            (|p: &mut EditParts, on| p.white_balance = on) as fn(&mut EditParts, bool),
+        ),
         ("Tone", parts.tone, |p: &mut EditParts, on| p.tone = on),
         ("Colour", parts.colour, |p: &mut EditParts, on| p.colour = on),
         ("Tone curve", parts.curve, |p: &mut EditParts, on| p.curve = on),
@@ -246,7 +260,13 @@ pub(super) fn apply_clipboard(state: &App) {
     apply_edit(state, &source, parts, "Pasted onto", None);
 }
 
-pub(super) fn apply_edit(state: &App, source: &Document, parts: EditParts, done: &str, preset: Option<(&str, numa::io::presets::Notes)>) {
+pub(super) fn apply_edit(
+    state: &App,
+    source: &Document,
+    parts: EditParts,
+    done: &str,
+    preset: Option<(&str, numa::io::presets::Notes)>,
+) {
     if !parts.any() {
         state.toast("Nothing selected to apply");
         return;
@@ -313,8 +333,11 @@ pub(super) fn apply_edit(state: &App, source: &Document, parts: EditParts, done:
 
 pub(super) fn reload_open_document(state: &App) {
     let loaded = state.open.borrow().as_ref().map(|photo| {
-        (photo.document.basic(), photo.document.white_balance.unwrap_or(photo.as_shot),
-         photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0)))
+        (
+            photo.document.basic(),
+            photo.document.white_balance.unwrap_or(photo.as_shot),
+            photo.document.crop().unwrap_or(([0.0, 0.0, 1.0, 1.0], 0.0)),
+        )
     });
     let Some((basic, balance, (_, angle))) = loaded else { return };
 

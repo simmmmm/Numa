@@ -16,7 +16,12 @@ pub(super) fn left_on_card(marks: &Marks) -> usize {
     marks.borrow().values().filter(|(_, flag)| *flag == Flag::Rejected).count()
 }
 
-pub(super) fn look_group(dialog: &adw::Dialog, card: &Card, marks: &Marks, changed: Rc<dyn Fn()>) -> adw::PreferencesGroup {
+pub(super) fn look_group(
+    dialog: &adw::Dialog,
+    card: &Card,
+    marks: &Marks,
+    changed: Rc<dyn Fn()>,
+) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Look First");
     let left = gtk::Label::new(None);
@@ -36,10 +41,14 @@ pub(super) fn look_group(dialog: &adw::Dialog, card: &Card, marks: &Marks, chang
     scroller.set_child(Some(&strip));
 
     let refresh: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong] marks,
-        #[strong] frames,
-        #[strong] tiles,
-        #[weak] left,
+        #[strong]
+        marks,
+        #[strong]
+        frames,
+        #[strong]
+        tiles,
+        #[weak]
+        left,
         move || {
             let marks = marks.borrow();
             for ((at, _), (overlay, _, badge)) in frames.iter().zip(tiles.iter()) {
@@ -70,20 +79,26 @@ pub(super) fn look_group(dialog: &adw::Dialog, card: &Card, marks: &Marks, chang
     look.set_valign(gtk::Align::Center);
     look.set_tooltip_text(Some("← → to step · X leaves a frame on the card · P picks · 0–5 rate"));
     let open: Rc<dyn Fn(usize)> = Rc::new(glib::clone!(
-        #[strong] frames,
-        #[strong] marks,
-        #[strong] refresh,
-        #[weak] dialog,
+        #[strong]
+        frames,
+        #[strong]
+        marks,
+        #[strong]
+        refresh,
+        #[weak]
+        dialog,
         move |from: usize| viewer(&dialog, frames.clone(), from, marks.clone(), refresh.clone())
     ));
     look.connect_clicked(glib::clone!(
-        #[strong] open,
+        #[strong]
+        open,
         move |_| open(0)
     ));
     for (index, (overlay, _, _)) in tiles.iter().enumerate() {
         let click = gtk::GestureClick::new();
         click.connect_released(glib::clone!(
-            #[strong] open,
+            #[strong]
+            open,
             move |_, _, _, _| open(index)
         ));
         overlay.add_controller(click);
@@ -95,6 +110,7 @@ pub(super) fn look_group(dialog: &adw::Dialog, card: &Card, marks: &Marks, chang
     caption.set_xalign(0.0);
     caption.set_hexpand(true);
     caption.set_wrap(true);
+    caption.add_css_class("body");
     let foot = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     foot.append(&caption);
     foot.append(&look);
@@ -178,13 +194,20 @@ fn viewer(parent: &adw::Dialog, frames: Rc<Vec<(usize, PathBuf)>>, from: usize, 
     let turn = Rc::new(Cell::new(0u64));
     let cache: Rc<RefCell<HashMap<usize, gtk::gdk::Texture>>> = Rc::default();
     let show: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[strong] frames,
-        #[strong] marks,
-        #[strong] at,
-        #[strong] turn,
-        #[strong] cache,
-        #[weak] picture,
-        #[weak] caption,
+        #[strong]
+        frames,
+        #[strong]
+        marks,
+        #[strong]
+        at,
+        #[strong]
+        turn,
+        #[strong]
+        cache,
+        #[weak]
+        picture,
+        #[weak]
+        caption,
         move || {
             let index = at.get();
             let Some((frame, path)) = frames.get(index) else { return };
@@ -209,14 +232,16 @@ fn viewer(parent: &adw::Dialog, frames: Rc<Vec<(usize, PathBuf)>>, from: usize, 
                 picture.set_paintable(Some(texture));
             }
             turn.set(turn.get() + 1);
-            let (turn, mine, cache, frames, picture) = (turn.clone(), turn.get(), cache.clone(), frames.clone(), picture.clone());
+            let (turn, mine, cache, frames, picture) =
+                (turn.clone(), turn.get(), cache.clone(), frames.clone(), picture.clone());
             glib::spawn_future_local(async move {
                 for want in wanted {
                     if cache.borrow().contains_key(&want) {
                         continue;
                     }
                     let path = frames[want].1.clone();
-                    let image = gio::spawn_blocking(move || raw::load_thumbnail(&path, LOOK_EDGE).ok()).await.ok().flatten();
+                    let image =
+                        gio::spawn_blocking(move || raw::load_thumbnail(&path, LOOK_EDGE).ok()).await.ok().flatten();
                     if turn.get() != mine {
                         return;
                     }
@@ -236,11 +261,16 @@ fn viewer(parent: &adw::Dialog, frames: Rc<Vec<(usize, PathBuf)>>, from: usize, 
 
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] frames,
-        #[strong] marks,
-        #[strong] at,
-        #[strong] show,
-        #[strong] changed,
+        #[strong]
+        frames,
+        #[strong]
+        marks,
+        #[strong]
+        at,
+        #[strong]
+        show,
+        #[strong]
+        changed,
         move |_, key, _, _| {
             let index = at.get();
             let Some(frame) = frames.get(index).map(|(frame, _)| *frame) else { return glib::Propagation::Proceed };
@@ -249,7 +279,8 @@ fn viewer(parent: &adw::Dialog, frames: Rc<Vec<(usize, PathBuf)>>, from: usize, 
                 changed();
                 show();
             };
-            let flip = |flag: Flag| move |mark: &mut (u8, Flag)| mark.1 = if mark.1 == flag { Flag::None } else { flag };
+            let flip =
+                |flag: Flag| move |mark: &mut (u8, Flag)| mark.1 = if mark.1 == flag { Flag::None } else { flag };
             let stars = |key: gtk::gdk::Key| key.to_unicode().and_then(|c| c.to_digit(10)).filter(|digit| *digit <= 5);
             match key {
                 gtk::gdk::Key::Left | gtk::gdk::Key::Page_Up if index > 0 => {

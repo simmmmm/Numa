@@ -35,14 +35,22 @@ mod tests {
         for channel in 0..3 {
             let (limit, threshold) = (LIMIT[channel] as f64, THRESHOLD[channel] as f64);
             let power = POWER as f64;
-            let scale = (limit - threshold) / (((1.0 - threshold) / (limit - threshold)).powf(-power) - 1.0).powf(1.0 / power);
+            let scale =
+                (limit - threshold) / (((1.0 - threshold) / (limit - threshold)).powf(-power) - 1.0).powf(1.0 / power);
             assert!((scale - SCALE[channel] as f64).abs() < 1e-6, "channel {channel}: {scale}");
         }
     }
 
     #[test]
     fn inside_stays_to_the_bit() {
-        for rgb in [[0.18, 0.18, 0.18], [0.9, 0.5, 0.2], [0.21, 0.6, 0.95], [1e-4, 2e-4, 1.2e-4], [0.0, 0.0, 0.0], [-0.1, -0.2, -0.05]] {
+        for rgb in [
+            [0.18, 0.18, 0.18],
+            [0.9, 0.5, 0.2],
+            [0.21, 0.6, 0.95],
+            [1e-4, 2e-4, 1.2e-4],
+            [0.0, 0.0, 0.0],
+            [-0.1, -0.2, -0.05],
+        ] {
             assert_eq!(compress(rgb).map(f32::to_bits), rgb.map(f32::to_bits), "{rgb:?}");
         }
     }

@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::Signed;
+use crate::manage::relative;
 use crate::store::Account;
 use crate::{Fail, Server};
 
@@ -42,10 +43,6 @@ pub fn may_read(server: &Server) -> bool {
     server.store.has_accounts() && !server.store.settings_under(KEY).iter().any(|(_, step)| step == STEPS[0])
 }
 
-fn relative(server: &Server, folder: &FilePath) -> String {
-    folder.strip_prefix(&server.home.photos).unwrap_or(folder).to_string_lossy().into_owned()
-}
-
 fn admin(me: &Account) -> Result<(), Fail> {
     match me.admin {
         true => Ok(()),
@@ -57,13 +54,14 @@ fn library(server: &Server, folder: &str) -> Result<PathBuf, Fail> {
     let folder = server.home.photos.join(crate::send::folder_in(folder)?);
     match crate::home::found_under(&server.home.photos).contains(&folder) {
         true => Ok(folder),
-        false => Err(Fail(StatusCode::NOT_FOUND, "There is no such library in the photos folder.".into())),
+        false => Err(Fail(StatusCode::NOT_FOUND, "There is no such folder in the photos folder.".into())),
     }
 }
 
 pub async fn libraries(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
     admin(&me)?;
-    let made: HashSet<String> = server.store.setting(MADE).and_then(|made| serde_json::from_str(&made).ok()).unwrap_or_default();
+    let made: HashSet<String> =
+        server.store.setting(MADE).and_then(|made| serde_json::from_str(&made).ok()).unwrap_or_default();
     let out = server.store.left_out();
     let rows: Vec<Value> = crate::home::found_under(&server.home.photos)
         .into_iter()
@@ -81,7 +79,11 @@ pub struct Folder {
     folder: String,
 }
 
-pub async fn count(State(server): State<Arc<Server>>, Signed(me): Signed, Query(asked): Query<Folder>) -> Result<Json<Value>, Fail> {
+pub async fn count(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(asked): Query<Folder>,
+) -> Result<Json<Value>, Fail> {
     admin(&me)?;
     let folder = library(&server, &asked.folder)?;
     let read = tokio::task::spawn_blocking(move || counted(&folder)).await.map_err(Fail::internal)?;
@@ -90,16 +92,28 @@ pub async fn count(State(server): State<Arc<Server>>, Signed(me): Signed, Query(
 
 fn counted(folder: &FilePath) -> Value {
     let scan = numa_io::catalog::scan(folder, &Default::default());
-    let twins = numa_io::analysis::twins(scan.files.iter().enumerate().map(|(n, (path, _, stamp))| (n as i64, path.as_path(), stamp.taken)), numa_io::raw::is_raw);
-    let mut photos: Vec<(&PathBuf, Option<i64>)> =
-        scan.files.iter().enumerate().filter(|(n, _)| !twins.contains_key(&(*n as i64))).map(|(_, (path, _, stamp))| (path, stamp.taken)).collect();
+    let twins = numa_io::analysis::twins(
+        scan.files.iter().enumerate().map(|(n, (path, _, stamp))| (n as i64, path.as_path(), stamp.taken)),
+        numa_io::raw::is_raw,
+    );
+    let mut photos: Vec<(&PathBuf, Option<i64>)> = scan
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| !twins.contains_key(&(*n as i64)))
+        .map(|(_, (path, _, stamp))| (path, stamp.taken))
+        .collect();
     photos.sort_by_key(|(path, taken)| (taken.is_none(), *taken, (*path).clone()));
     let taken: Vec<i64> = photos.iter().filter_map(|(_, taken)| *taken).collect();
     let n = photos.len();
 
     let mut show: Vec<usize> = vec![0, n / 2, n.saturating_sub(1)];
     show.dedup();
-    let show: Vec<String> = show.into_iter().filter_map(|at| photos.get(at)).map(|(path, _)| path.strip_prefix(folder).unwrap_or(path).to_string_lossy().into_owned()).collect();
+    let show: Vec<String> = show
+        .into_iter()
+        .filter_map(|at| photos.get(at))
+        .map(|(path, _)| path.strip_prefix(folder).unwrap_or(path).to_string_lossy().into_owned())
+        .collect();
     json!({
         "photos": n, "first": taken.first(), "last": taken.last(), "show": show,
         "seconds": (n as f64 * CORE_SECONDS / crate::jobs::half_the_cores() as f64).round(),
@@ -112,7 +126,11 @@ pub struct Shown {
     file: String,
 }
 
-pub async fn thumb(State(server): State<Arc<Server>>, Signed(me): Signed, Query(asked): Query<Shown>) -> Result<Response, Fail> {
+pub async fn thumb(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(asked): Query<Shown>,
+) -> Result<Response, Fail> {
     admin(&me)?;
     let path = library(&server, &asked.folder)?.join(crate::send::folder_in(&asked.file)?);
     if !path.is_file() {
@@ -128,7 +146,11 @@ pub struct Moved {
     out: Option<Vec<String>>,
 }
 
-pub async fn moved(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Moved>) -> Result<StatusCode, Fail> {
+pub async fn moved(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Moved>,
+) -> Result<StatusCode, Fail> {
     admin(&me)?;
     if step(&server, &me.name).is_none() {
         return Err(Fail(StatusCode::CONFLICT, "Numa Home is already set up.".into()));
@@ -158,7 +180,10 @@ pub struct Address {
 
 pub async fn qr(Signed(_): Signed, Query(asked): Query<Address>) -> Result<Response, Fail> {
     let address = asked.address.trim();
-    if !(address.starts_with("http://") || address.starts_with("https://")) || address.len() > 300 || address.chars().any(char::is_control) {
+    if !(address.starts_with("http://") || address.starts_with("https://"))
+        || address.len() > 300
+        || address.chars().any(char::is_control)
+    {
         return Err(Fail::bad("An address starts with http:// or https://."));
     }
     let code = qrcode::QrCode::new(address.as_bytes()).map_err(Fail::internal)?;
@@ -168,7 +193,8 @@ pub async fn qr(Signed(_): Signed, Query(asked): Query<Address>) -> Result<Respo
         .dark_color(qrcode::render::svg::Color("#000000"))
         .light_color(qrcode::render::svg::Color("#ffffff"))
         .build();
-    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "private, max-age=3600")], svg).into_response())
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "private, max-age=3600")], svg)
+        .into_response())
 }
 
 #[cfg(test)]

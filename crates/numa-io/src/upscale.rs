@@ -13,7 +13,10 @@ pub fn is_installed() -> bool {
     numa_core::paths::model_file(&[MODEL]).is_some()
 }
 
-pub fn double<T: Channel>(frame: &Frame<T>, mut progress: impl FnMut(usize, usize) -> bool) -> Result<Option<Frame<T>>, String>
+pub fn double<T: Channel>(
+    frame: &Frame<T>,
+    mut progress: impl FnMut(usize, usize) -> bool,
+) -> Result<Option<Frame<T>>, String>
 where
     image::Rgb<T>: image::Pixel<Subpixel = T>,
 {
@@ -43,7 +46,8 @@ where
                 }
             }
         }
-        let tensor = ndarray::Array4::from_shape_vec((1, 3, TILE, TILE), input).map_err(|err| err.to_string())?.into_dyn();
+        let tensor =
+            ndarray::Array4::from_shape_vec((1, 3, TILE, TILE), input).map_err(|err| err.to_string())?.into_dyn();
         let outputs = model.run(vec![tensor.into()]).map_err(|err| err.to_string())?;
         let output: Vec<f32> = outputs.into_iter().next().ok_or("the model gave no output")?.iter().copied().collect();
         if output.len() != 3 * out_edge * out_edge {
@@ -63,7 +67,13 @@ where
     }
     progress(total, total);
 
-    let pixels = sum.chunks_exact(3).zip(&weight).flat_map(|(pixel, weight)| pixel.iter().map(move |value| T::from_unit(value / weight))).collect();
+    let pixels = sum
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(&weight)
+        .flat_map(|(pixel, weight)| pixel.iter().map(move |value| T::from_unit(value / weight)))
+        .collect();
     Ok(Frame::from_raw(2 * width as u32, 2 * height as u32, pixels))
 }
 
@@ -71,7 +81,8 @@ fn origins(length: usize) -> Vec<usize> {
     if length <= TILE {
         return vec![0];
     }
-    let mut starts: Vec<usize> = (0..).map(|index| index * (TILE - OVERLAP)).take_while(|start| start + TILE < length).collect();
+    let mut starts: Vec<usize> =
+        (0..).map(|index| index * (TILE - OVERLAP)).take_while(|start| start + TILE < length).collect();
     starts.push(length - TILE);
     starts
 }

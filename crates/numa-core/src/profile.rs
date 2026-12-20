@@ -115,13 +115,8 @@ pub fn prophoto_hue_of_srgb(degrees: f32) -> f32 {
 
     let sixths = degrees.rem_euclid(360.0) / 60.0;
     let encoded = hsv_to_rgb([sixths, 1.0, 1.0]);
-    let linear = encoded.map(|value| {
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    });
+    let linear =
+        encoded.map(|value| if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) });
 
     let to_prophoto = multiply_matrix(&XYZ_D50_TO_PROPHOTO, &SRGB_TO_XYZ_D50);
     let wide = multiply(&to_prophoto, linear).map(|value| value.max(0.0));
@@ -211,13 +206,7 @@ impl Table {
                 .entries
                 .iter()
                 .zip(second.iter())
-                .map(|(a, b)| {
-                    [
-                        a[0] + (b[0] - a[0]) * mix,
-                        a[1] + (b[1] - a[1]) * mix,
-                        a[2] + (b[2] - a[2]) * mix,
-                    ]
-                })
+                .map(|(a, b)| [a[0] + (b[0] - a[0]) * mix, a[1] + (b[1] - a[1]) * mix, a[2] + (b[2] - a[2]) * mix])
                 .collect(),
             _ => source.entries.clone(),
         };
@@ -253,16 +242,14 @@ impl Table {
         let hue0 = (hue_floor as isize).rem_euclid(self.hue_divisions as isize) as usize;
         let hue1 = (hue0 + 1) % self.hue_divisions;
 
-        let saturation = (hsv[1] * (self.sat_divisions - 1) as f32)
-            .clamp(0.0, (self.sat_divisions - 1) as f32);
+        let saturation = (hsv[1] * (self.sat_divisions - 1) as f32).clamp(0.0, (self.sat_divisions - 1) as f32);
         let sat0 = floor_of(saturation) as usize;
         let sat1 = (sat0 + 1).min(self.sat_divisions - 1);
         let sat_fraction = saturation - sat0 as f32;
 
         let (val0, val1, val_fraction) = if self.val_divisions > 1 {
             let encoded = self.value_encoding.encode(hsv[2]);
-            let value = (encoded * (self.val_divisions - 1) as f32)
-                .clamp(0.0, (self.val_divisions - 1) as f32);
+            let value = (encoded * (self.val_divisions - 1) as f32).clamp(0.0, (self.val_divisions - 1) as f32);
             let floor = floor_of(value) as usize;
             (floor, (floor + 1).min(self.val_divisions - 1), value - floor as f32)
         } else {
@@ -270,11 +257,7 @@ impl Table {
         };
 
         let blend = |a: [f32; 3], b: [f32; 3], t: f32| {
-            [
-                a[0] + (b[0] - a[0]) * t,
-                a[1] + (b[1] - a[1]) * t,
-                a[2] + (b[2] - a[2]) * t,
-            ]
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
         };
 
         let plane = |value: usize| {
@@ -630,13 +613,11 @@ mod tests {
     #[test]
     fn srgb_hues_move_when_seen_in_prophoto() {
 
-        for (srgb, prophoto) in [(0.0, 9.5), (30.0, 26.2), (60.0, 68.1), (120.0, 103.1),
-                                 (180.0, 189.5), (240.0, 248.1), (300.0, 283.1)] {
+        for (srgb, prophoto) in
+            [(0.0, 9.5), (30.0, 26.2), (60.0, 68.1), (120.0, 103.1), (180.0, 189.5), (240.0, 248.1), (300.0, 283.1)]
+        {
             let got = prophoto_hue_of_srgb(srgb);
-            assert!(
-                (got - prophoto).abs() < 1.0,
-                "sRGB {srgb} should land near {prophoto} in ProPhoto, got {got}"
-            );
+            assert!((got - prophoto).abs() < 1.0, "sRGB {srgb} should land near {prophoto} in ProPhoto, got {got}");
         }
 
         assert!((prophoto_hue_of_srgb(360.0) - prophoto_hue_of_srgb(0.0)).abs() < 1e-3);
@@ -649,7 +630,7 @@ mod tests {
     #[test]
     fn floor_and_sixths_are_the_library_ones() {
         let same = |a: f32, b: f32| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan());
-        let mut check = |x: f32| {
+        let check = |x: f32| {
             assert!(same(floor_of(x), x.floor()), "floor {x:e}");
             assert!(same(sixths(x), x.rem_euclid(6.0)), "sixths {x:e}");
         };
@@ -666,7 +647,18 @@ mod tests {
             }
             check(at);
         }
-        for x in [0.0, -0.0, 6.0, -6.0, 8_388_608.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::MIN_POSITIVE, -f32::MIN_POSITIVE] {
+        for x in [
+            0.0,
+            -0.0,
+            6.0,
+            -6.0,
+            8_388_608.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+        ] {
             check(x);
         }
     }
@@ -684,20 +676,12 @@ mod tests {
 
     #[test]
     fn hsv_round_trips() {
-        for rgb in [
-            [0.5, 0.2, 0.1],
-            [0.1, 0.9, 0.3],
-            [0.2, 0.2, 0.8],
-            [0.4, 0.4, 0.4],
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-        ] {
+        for rgb in
+            [[0.5, 0.2, 0.1], [0.1, 0.9, 0.3], [0.2, 0.2, 0.8], [0.4, 0.4, 0.4], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+        {
             let back = hsv_to_rgb(rgb_to_hsv(rgb));
             for channel in 0..3 {
-                assert!(
-                    (back[channel] - rgb[channel]).abs() < 1e-5,
-                    "{rgb:?} came back as {back:?}"
-                );
+                assert!((back[channel] - rgb[channel]).abs() < 1e-5, "{rgb:?} came back as {back:?}");
             }
         }
     }
@@ -752,10 +736,7 @@ mod tests {
 
         let near_seam = wrapping.lookup([5.9, 1.0, 1.0])[0];
         let just_past = wrapping.lookup([0.1, 1.0, 1.0])[0];
-        assert!(
-            (near_seam - just_past).abs() < 15.0,
-            "the seam is a discontinuity: {near_seam} vs {just_past}"
-        );
+        assert!((near_seam - just_past).abs() < 15.0, "the seam is a discontinuity: {near_seam} vs {just_past}");
     }
 
     #[test]
@@ -811,10 +792,7 @@ mod tests {
         for colour in [[0.5, 0.2, 0.1], [0.18, 0.18, 0.18], [0.02, 0.05, 0.9]] {
             let out = identity.apply(colour);
             for channel in 0..3 {
-                assert!(
-                    (out[channel] - colour[channel]).abs() < 1e-4,
-                    "{colour:?} came back as {out:?}"
-                );
+                assert!((out[channel] - colour[channel]).abs() < 1e-4, "{colour:?} came back as {out:?}");
             }
         }
     }
@@ -838,14 +816,8 @@ mod tests {
             let difference = (rgb_to_hsv(a)[0] - rgb_to_hsv(b)[0]).rem_euclid(6.0);
             difference.min(6.0 - difference)
         };
-        assert!(
-            hue_shift(dark, [0.02, 0.004, 0.004]) > 0.5,
-            "the dark row should have moved this pixel's hue"
-        );
-        assert!(
-            hue_shift(bright, [0.9, 0.18, 0.18]) < 0.2,
-            "the bright row should have left it alone"
-        );
+        assert!(hue_shift(dark, [0.02, 0.004, 0.004]) > 0.5, "the dark row should have moved this pixel's hue");
+        assert!(hue_shift(bright, [0.9, 0.18, 0.18]) < 0.2, "the bright row should have left it alone");
     }
 
     #[test]

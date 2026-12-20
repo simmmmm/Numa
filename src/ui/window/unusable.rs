@@ -18,7 +18,10 @@ pub(super) fn show(state: &App, ids: &[i64], library: i64, back: Rc<dyn Fn(&App)
     let (photos, twins) = {
         let cards = state.grid.cards.borrow();
         let every: Vec<&Photo> = cards.values().collect();
-        let paired = numa::io::analysis::twins(every.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)), raw::is_raw);
+        let paired = numa::io::analysis::twins(
+            every.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)),
+            raw::is_raw,
+        );
         let mut twins: HashMap<i64, Vec<(i64, PathBuf)>> = HashMap::new();
         for photo in every.iter().filter(|photo| paired.contains_key(&photo.id)) {
             twins.entry(paired[&photo.id]).or_default().push((photo.id, photo.path.clone()));
@@ -47,8 +50,10 @@ pub(super) fn show(state: &App, ids: &[i64], library: i64, back: Rc<dyn Fn(&App)
     to_set.add_css_class("flat");
     to_set.set_tooltip_text(Some("Back to the set (Escape)"));
     to_set.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] back,
+        #[strong]
+        state,
+        #[strong]
+        back,
         move |_| back(&state)
     ));
     let title = gtk::Label::new(Some(&format!("{} unusable", places::grouped(count as i64))));

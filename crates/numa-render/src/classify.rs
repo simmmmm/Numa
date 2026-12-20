@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use image::{imageops, RgbImage};
 
+use crate::segment::Segmentation;
 use numa_core::mask::Alpha;
 use numa_infer::Model;
-use crate::segment::Segmentation;
 
 const ANIMAL: u16 = 126;
 
@@ -84,10 +84,7 @@ fn groups(model: &Model, photo: &RgbImage, region: &Alpha) -> Option<Vec<Guess>>
     let probability = probabilities(model, &crop(photo, region)?)?;
     let mut groups: Vec<Guess> = GROUPS
         .iter()
-        .map(|(name, ranges)| Guess {
-            name,
-            confidence: ranges.iter().flat_map(|(a, b)| &probability[*a..=*b]).sum(),
-        })
+        .map(|(name, ranges)| Guess { name, confidence: ranges.iter().flat_map(|(a, b)| &probability[*a..=*b]).sum() })
         .collect();
     groups.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     Some(groups)
@@ -112,9 +109,7 @@ fn crop(photo: &RgbImage, region: &Alpha) -> Option<RgbImage> {
     let scale_y = photo.height() as f32 / region.height as f32;
     let (x0, x1) = (left as f32 * scale_x, (right + 1) as f32 * scale_x);
     let (y0, y1) = (top as f32 * scale_y, (bottom + 1) as f32 * scale_y);
-    let side = ((x1 - x0).max(y1 - y0) * (1.0 + 2.0 * PAD))
-        .min(photo.width().min(photo.height()) as f32)
-        .max(1.0);
+    let side = ((x1 - x0).max(y1 - y0) * (1.0 + 2.0 * PAD)).min(photo.width().min(photo.height()) as f32).max(1.0);
     let place = |centre: f32, limit: u32| (centre - side / 2.0).clamp(0.0, limit as f32 - side) as u32;
     let (x, y) = (place((x0 + x1) / 2.0, photo.width()), place((y0 + y1) / 2.0, photo.height()));
     Some(imageops::crop_imm(photo, x, y, side as u32, side as u32).to_image())
@@ -188,7 +183,9 @@ mod tests {
     fn classifiers_on_frames() {
         let Ok(frames) = std::env::var("FRAMES") else { return };
         let labels: Vec<String> = std::env::var("LABELS")
-            .map(|p| std::fs::read_to_string(p).unwrap().lines().map(|l| l.split(',').next().unwrap().to_string()).collect())
+            .map(|p| {
+                std::fs::read_to_string(p).unwrap().lines().map(|l| l.split(',').next().unwrap().to_string()).collect()
+            })
             .unwrap_or_default();
         let dir = numa_core::paths::models_dir();
         let models: Vec<(&str, Model)> = [
@@ -210,9 +207,9 @@ mod tests {
             let animal: f32 = found.present().iter().filter(|(c, _)| *c == ANIMAL).map(|(_, s)| s).sum();
             let person: f32 = found.present().iter().filter(|(c, _)| *c == 12).map(|(_, s)| s).sum();
 
-            let forced = std::env::var("MATTE").is_ok().then(|| {
-                crate::matte::subject(photo, photo.width() as usize / 4, photo.height() as usize / 4)
-            });
+            let forced = std::env::var("MATTE")
+                .is_ok()
+                .then(|| crate::matte::subject(photo, photo.width() as usize / 4, photo.height() as usize / 4));
             let Some(region) = forced.unwrap_or_else(|| region(&found)) else {
                 println!("{name}: no chip to name (animal {:.2} %, person {:.2} %)", animal * 100.0, person * 100.0);
                 continue;

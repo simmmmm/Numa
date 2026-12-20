@@ -73,7 +73,11 @@ impl Catalog {
 
     pub fn label(&self, photo_id: i64) -> Result<Label, String> {
         let (open, local) = self.photo(photo_id)?;
-        let value: Option<i64> = open.conn.query_row("SELECT label FROM labels WHERE photo_id = ?1", [local], |row| row.get(0)).optional().map_err(text)?;
+        let value: Option<i64> = open
+            .conn
+            .query_row("SELECT label FROM labels WHERE photo_id = ?1", [local], |row| row.get(0))
+            .optional()
+            .map_err(text)?;
         Ok(value.map_or(Label::None, Label::from_i64))
     }
 
@@ -102,7 +106,9 @@ impl Catalog {
     pub fn labels(&self, library_id: i64) -> Result<HashMap<i64, Label>, String> {
         let open = self.library(library_id)?;
         let mut statement = open.conn.prepare("SELECT photo_id, label FROM labels").map_err(text)?;
-        let rows = statement.query_map([], |row| Ok((global_id(library_id, row.get(0)?), Label::from_i64(row.get(1)?)))).map_err(text)?;
+        let rows = statement
+            .query_map([], |row| Ok((global_id(library_id, row.get(0)?), Label::from_i64(row.get(1)?))))
+            .map_err(text)?;
         rows.collect::<Result<_, _>>().map_err(text)
     }
 
@@ -164,7 +170,11 @@ mod tests {
     #[test]
     fn a_label_is_kept_filtered_and_sorted() {
         let (catalog, library, dir) = catalog_with("kept", &["A.JPG", "B.JPG", "C.JPG"]);
-        let (a, b, c) = (id_of(&catalog, &library, "A.JPG"), id_of(&catalog, &library, "B.JPG"), id_of(&catalog, &library, "C.JPG"));
+        let (a, b, c) = (
+            id_of(&catalog, &library, "A.JPG"),
+            id_of(&catalog, &library, "B.JPG"),
+            id_of(&catalog, &library, "C.JPG"),
+        );
         catalog.set_label(b, Label::Blue).unwrap();
         catalog.set_labels(&[a, c], Label::Red).unwrap();
         catalog.set_label(c, Label::None).unwrap();
@@ -182,8 +192,13 @@ mod tests {
         assert_eq!(sorted.iter().map(|photo| photo.id).collect::<Vec<_>>(), [a, b, c], "red, then blue, then none");
         let mut again = sorted.clone();
         again.sort_by(|x, y| Sort::Label.compare(false, x, y));
-        assert_eq!(again.iter().map(|photo| photo.id).collect::<Vec<_>>(), [a, b, c], "the same order across libraries");
-        let backwards = catalog.photos(library.id, &Filter { sort: Sort::Label, reversed: true, ..Filter::default() }).unwrap();
+        assert_eq!(
+            again.iter().map(|photo| photo.id).collect::<Vec<_>>(),
+            [a, b, c],
+            "the same order across libraries"
+        );
+        let backwards =
+            catalog.photos(library.id, &Filter { sort: Sort::Label, reversed: true, ..Filter::default() }).unwrap();
         assert_eq!(backwards.first().map(|photo| photo.id), Some(c));
         std::fs::remove_dir_all(&dir).unwrap();
     }

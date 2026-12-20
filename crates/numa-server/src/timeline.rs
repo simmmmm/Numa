@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 
 use crate::auth::Signed;
 use crate::grants::Level;
-use crate::store::Account;
 use crate::home::when;
+use crate::store::Account;
 use crate::{Fail, Server};
 
 #[derive(Deserialize, Default)]
@@ -56,11 +56,33 @@ impl Wanted {
     }
 
     fn plain(&self) -> Option<String> {
-        let elsewhere = [&self.person, &self.album, &self.q, &self.thing, &self.by, &self.camera, &self.place, &self.region, &self.chapter, &self.keyword];
+        let elsewhere = [
+            &self.person,
+            &self.album,
+            &self.q,
+            &self.thing,
+            &self.by,
+            &self.camera,
+            &self.place,
+            &self.region,
+            &self.chapter,
+            &self.keyword,
+        ];
         if elsewhere.iter().any(|filter| given(filter).is_some()) {
             return None;
         }
-        Some(format!("{:?}", (self.library, given(&self.flag), self.rating, given(&self.label), given(&self.date), given(&self.sort), given(&self.reversed))))
+        Some(format!(
+            "{:?}",
+            (
+                self.library,
+                given(&self.flag),
+                self.rating,
+                given(&self.label),
+                given(&self.date),
+                given(&self.sort),
+                given(&self.reversed)
+            )
+        ))
     }
 
     fn sorted(&self) -> Option<Sort> {
@@ -88,9 +110,29 @@ pub async fn libraries(State(server): State<Arc<Server>>, Signed(me): Signed) ->
     libraries.sort_by_cached_key(|library| std::cmp::Reverse(server.home.newest(library.id)));
     let rows = libraries.into_iter().map(|library| {
 
-        json!({ "id": library.id, "name": library.label(), "count": server.home.count(library.id), "mine": library.path == mine, "level": me.sight.library(library.id) })
+        let card = card(&server, library.id);
+        json!({ "id": library.id, "name": library.label(), "count": server.home.count(library.id), "mine": library.path == mine, "level": me.sight.library(library.id), "card": shown(&card) })
     });
     Json(rows.collect())
+}
+
+fn card(server: &Server, library: i64) -> Arc<numa_io::folder_card::Card> {
+    static CARDS: std::sync::Mutex<(u64, Option<HashMap<i64, Arc<numa_io::folder_card::Card>>>)> =
+        std::sync::Mutex::new((0, None));
+    let turn = server.home.turn();
+    let mut cards = CARDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cards.0 != turn || cards.1.is_none() {
+        *cards = (turn, Some(HashMap::new()));
+    }
+    let kept = cards.1.get_or_insert_with(HashMap::new);
+    kept.entry(library).or_insert_with(|| Arc::new(server.home.card(library))).clone()
+}
+
+fn shown(card: &numa_io::folder_card::Card) -> Value {
+    json!({
+        "year": card.year(), "last": card.last, "mosaic": card.mosaic.iter().map(|shot| shot.id).collect::<Vec<_>>(),
+        "facts": card.facts(card.year()), "factsAlone": card.facts(None),
+    })
 }
 
 async fn listed(server: &Arc<Server>, me: &Account, wanted: &Wanted) -> Result<Arc<Listed>, Fail> {
@@ -106,7 +148,11 @@ async fn listed(server: &Arc<Server>, me: &Account, wanted: &Wanted) -> Result<A
     Ok(listed)
 }
 
-pub async fn months(State(server): State<Arc<Server>>, Signed(me): Signed, Query(wanted): Query<Wanted>) -> Result<Json<Vec<Value>>, Fail> {
+pub async fn months(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(wanted): Query<Wanted>,
+) -> Result<Json<Vec<Value>>, Fail> {
     let listed = listed(&server, &me, &wanted).await?;
 
     let rows = listed.months.iter().map(|(month, run)| {
@@ -119,7 +165,8 @@ pub async fn months(State(server): State<Arc<Server>>, Signed(me): Signed, Query
             }
         }
         libraries.sort_by_key(|library| std::cmp::Reverse(library.1));
-        let libraries: Vec<Value> = libraries.into_iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
+        let libraries: Vec<Value> =
+            libraries.into_iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
         json!({ "month": month, "count": run.len(), "libraries": libraries })
     });
     Ok(Json(rows.collect()))
@@ -131,15 +178,19 @@ pub async fn month(
     Path(month): Path<String>,
     Query(wanted): Query<Wanted>,
 ) -> Result<Json<Vec<Value>>, Fail> {
-    let shaped = month == EVERYTHING || month.len() == 7 && month.as_bytes()[4] == b'-' && month.chars().enumerate().all(|(at, c)| at == 4 || c.is_ascii_digit());
+    let shaped = month == EVERYTHING
+        || month.len() == 7
+            && month.as_bytes()[4] == b'-'
+            && month.chars().enumerate().all(|(at, c)| at == 4 || c.is_ascii_digit());
     if !shaped {
         return Err(Fail::bad("A month is written 2026-03."));
     }
     let photos = listed(&server, &me, &wanted).await?.month(&month);
     let marks = Marks::of(&server, &photos);
-    let rows = tokio::task::spawn_blocking(move || photos.iter().map(|photo| marks.shaped(photo)).collect::<Vec<Value>>())
-    .await
-    .map_err(Fail::internal)?;
+    let rows =
+        tokio::task::spawn_blocking(move || photos.iter().map(|photo| marks.shaped(photo)).collect::<Vec<Value>>())
+            .await
+            .map_err(Fail::internal)?;
     Ok(Json(rows))
 }
 
@@ -156,10 +207,17 @@ impl Marks {
 
     pub(crate) fn shaped(&self, photo: &Photo) -> Value {
         let aspect = photo.aspect.or_else(|| {
-            numa_io::thumbs::cached_size(&photo.path, photo.mtime, numa_io::thumbs::LIBRARY_EDGE).map(|(w, h)| w as f32 / h as f32)
+            numa_io::thumbs::cached_size(&photo.path, photo.mtime, numa_io::thumbs::LIBRARY_EDGE)
+                .map(|(w, h)| w as f32 / h as f32)
         });
         let video = numa_io::video::is_video(&photo.path);
-        let aspect = aspect.or_else(|| video.then(|| numa_io::video::probe(&photo.path)).flatten().and_then(|film| film.size).map(|(w, h)| w as f32 / h as f32));
+        let aspect = aspect.or_else(|| {
+            video
+                .then(|| numa_io::video::probe(&photo.path))
+                .flatten()
+                .and_then(|film| film.size)
+                .map(|(w, h)| w as f32 / h as f32)
+        });
         let mut row = self.tile(photo);
         row["aspect"] = json!(aspect.unwrap_or(1.5));
         row
@@ -192,7 +250,7 @@ pub(crate) async fn chosen(server: &Arc<Server>, me: &Account, wanted: &Wanted) 
     if let Some(only) = wanted.library {
         libraries.retain(|library| library.id == only);
         if libraries.is_empty() {
-            return Err(Fail(StatusCode::NOT_FOUND, "There is no such library.".into()));
+            return Err(Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()));
         }
     }
     let ids: Vec<i64> = libraries.iter().map(|library| library.id).collect();
@@ -220,7 +278,12 @@ fn order(a: i64, b: i64, oldest_first: bool) -> std::cmp::Ordering {
 
 type Test = (&'static str, Box<dyn Fn(&Photo) -> bool + Send + Sync>);
 
-async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wanted: &Wanted) -> Result<Vec<Test>, Fail> {
+async fn tests(
+    server: &Arc<Server>,
+    libraries: &[Library],
+    photos: &[Photo],
+    wanted: &Wanted,
+) -> Result<Vec<Test>, Fail> {
     let ids: Vec<i64> = libraries.iter().map(|library| library.id).collect();
     let mut tests: Vec<Test> = Vec::new();
     if let Some(only) = wanted.library {
@@ -239,12 +302,18 @@ async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wa
     if let Some(by) = given(&wanted.by) {
         let owners = crate::by::owners(server, libraries).await?;
         let nobody = by.eq_ignore_ascii_case(crate::by::UNKNOWN);
-        tests.push(("by", Box::new(move |photo: &Photo| owners.get(&photo.id).map_or(nobody, |owner| owner.eq_ignore_ascii_case(&by)))));
+        tests.push((
+            "by",
+            Box::new(move |photo: &Photo| {
+                owners.get(&photo.id).map_or(nobody, |owner| owner.eq_ignore_ascii_case(&by))
+            }),
+        ));
     }
     if let Some(thing) = given(&wanted.thing) {
         let at = words::THINGS.iter().position(|known| known.eq_ignore_ascii_case(&thing));
         let at = at.ok_or_else(|| Fail(StatusCode::NOT_FOUND, "Numa does not look for that thing.".into()))?;
-        let keep: HashSet<i64> = saw(server, libraries, photos).into_iter().filter(|(_, saw)| saw.contains(&at)).map(|(id, _)| id).collect();
+        let keep: HashSet<i64> =
+            saw(server, libraries, photos).into_iter().filter(|(_, saw)| saw.contains(&at)).map(|(id, _)| id).collect();
         tests.push(("thing", Box::new(move |photo: &Photo| keep.contains(&photo.id))));
     }
     if let Some(q) = given(&wanted.q) {
@@ -262,22 +331,33 @@ async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wa
         tests.push(("label", Box::new(move |photo: &Photo| photo.label == label)));
     }
     if let Some(keyword) = given(&wanted.keyword) {
-        let keep: HashSet<i64> = infos(server, &ids).await?.into_iter().filter(|(_, info)| info.filed_under(&keyword)).map(|(id, _)| id).collect();
+        let keep: HashSet<i64> = infos(server, &ids)
+            .await?
+            .into_iter()
+            .filter(|(_, info)| info.filed_under(&keyword))
+            .map(|(id, _)| id)
+            .collect();
         tests.push(("keyword", Box::new(move |photo: &Photo| keep.contains(&photo.id))));
     }
     if let (Some(chapter), Some(album)) = (given(&wanted.chapter), given(&wanted.album)) {
         let of_chapter = server.home.ask(move |catalog| catalog.chapter_of(&album).unwrap_or_default()).await?;
-        tests.push(("chapter", Box::new(move |photo: &Photo| match chapter.as_str() {
-            "none" => !of_chapter.contains_key(&photo.id),
-            key => of_chapter.get(&photo.id).is_some_and(|have| have == key),
-        })));
+        tests.push((
+            "chapter",
+            Box::new(move |photo: &Photo| match chapter.as_str() {
+                "none" => !of_chapter.contains_key(&photo.id),
+                key => of_chapter.get(&photo.id).is_some_and(|have| have == key),
+            }),
+        ));
     }
     if let Some(date) = given(&wanted.date) {
         tests.push(("date", Box::new(move |photo: &Photo| numa_io::import::day(when(photo), 0).starts_with(&date))));
     }
     if let Some(camera) = given(&wanted.camera) {
         let names = cameras(server, &ids).await?;
-        tests.push(("camera", Box::new(move |photo: &Photo| names.get(&photo.id).is_some_and(|name| name.eq_ignore_ascii_case(&camera)))));
+        tests.push((
+            "camera",
+            Box::new(move |photo: &Photo| names.get(&photo.id).is_some_and(|name| name.eq_ignore_ascii_case(&camera))),
+        ));
     }
     if let Some(place) = given(&wanted.place) {
         let keep = crate::map::taken_in(server, photos, &place, false);
@@ -292,19 +372,38 @@ async fn tests(server: &Arc<Server>, libraries: &[Library], photos: &[Photo], wa
 
 async fn infos(server: &Server, libraries: &[i64]) -> Result<HashMap<i64, numa_io::catalog::Info>, Fail> {
     let ids = libraries.to_vec();
-    let infos = server.home.ask(move |catalog| ids.iter().filter_map(|&id| catalog.infos(id).ok()).flatten().map(|(id, (info, _))| (id, info)).collect()).await?;
+    let infos = server
+        .home
+        .ask(move |catalog| {
+            ids.iter().filter_map(|&id| catalog.infos(id).ok()).flatten().map(|(id, (info, _))| (id, info)).collect()
+        })
+        .await?;
     Ok(infos)
 }
 
 async fn cameras(server: &Server, libraries: &[i64]) -> Result<HashMap<i64, String>, Fail> {
     let ids = libraries.to_vec();
-    let bodies = server.home.ask(move |catalog| ids.iter().filter_map(|&id| catalog.bodies(id).ok()).flatten().collect::<Vec<(i64, String)>>()).await?;
-    Ok(bodies.into_iter().filter(|(_, key)| !key.is_empty()).map(|(id, key)| (id, numa_io::clocks::camera_name(&key, &[]))).collect())
+    let bodies = server
+        .home
+        .ask(move |catalog| {
+            ids.iter().filter_map(|&id| catalog.bodies(id).ok()).flatten().collect::<Vec<(i64, String)>>()
+        })
+        .await?;
+    Ok(bodies
+        .into_iter()
+        .filter(|(_, key)| !key.is_empty())
+        .map(|(id, key)| (id, numa_io::clocks::camera_name(&key, &[])))
+        .collect())
 }
 
 fn saw(server: &Server, libraries: &[Library], photos: &[Photo]) -> HashMap<i64, Vec<usize>> {
     let indexes = indexes(server, libraries);
-    photos.iter().filter_map(|photo| Some((photo.id, indexes.get(&library_of(photo.id))?.saw(&photo.path, photo.mtime)?.to_vec()))).collect()
+    photos
+        .iter()
+        .filter_map(|photo| {
+            Some((photo.id, indexes.get(&library_of(photo.id))?.saw(&photo.path, photo.mtime)?.to_vec()))
+        })
+        .collect()
 }
 
 fn in_person(catalog: &numa_io::catalog::Catalog, libraries: &[i64], person: &str) -> HashSet<i64> {
@@ -314,7 +413,11 @@ fn in_person(catalog: &numa_io::catalog::Catalog, libraries: &[i64], person: &st
 
 fn in_album(catalog: &numa_io::catalog::Catalog, libraries: &[i64], album: &str) -> HashSet<i64> {
     let filter = Filter { album: Some(album.to_string()), ..Filter::default() };
-    libraries.iter().flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default()).map(|photo| photo.id).collect()
+    libraries
+        .iter()
+        .flat_map(|&library| catalog.photos(library, &filter).unwrap_or_default())
+        .map(|photo| photo.id)
+        .collect()
 }
 
 pub async fn people(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
@@ -322,7 +425,9 @@ pub async fn people(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
     let shown = server.home.shown(&me, &libraries);
     let found = server
         .home
-        .ask(move |catalog| libraries.iter().flat_map(|&library| catalog.people(library).unwrap_or_default()).collect::<Vec<_>>())
+        .ask(move |catalog| {
+            libraries.iter().flat_map(|&library| catalog.people(library).unwrap_or_default()).collect::<Vec<_>>()
+        })
         .await?;
     let mut everyone: Vec<(String, HashSet<i64>)> = Vec::new();
     for (name, ids) in found {
@@ -340,12 +445,17 @@ pub async fn people(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
         })
         .collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
-    Ok(Json(rows.into_iter().map(|(name, count, portrait)| json!({ "name": name, "count": count, "portrait": portrait })).collect()))
+    Ok(Json(
+        rows.into_iter()
+            .map(|(name, count, portrait)| json!({ "name": name, "count": count, "portrait": portrait }))
+            .collect(),
+    ))
 }
 
 pub async fn albums(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
     let libraries: Vec<i64> = server.home.reach(&me).iter().map(|library| library.id).collect();
-    let shown: HashMap<i64, i64> = server.home.shown(&me, &libraries).iter().map(|photo| (photo.id, when(photo))).collect();
+    let shown: HashMap<i64, i64> =
+        server.home.shown(&me, &libraries).iter().map(|photo| (photo.id, when(photo))).collect();
     let (albums, kinds) = server
         .home
         .ask(move |catalog| {
@@ -353,7 +463,14 @@ pub async fn albums(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
 
             let albums = albums
                 .into_iter()
-                .map(|(key, name)| (in_album(catalog, &libraries, &key), catalog.chapters(&key).map_or(0, |chapters| chapters.len()), key, name))
+                .map(|(key, name)| {
+                    (
+                        in_album(catalog, &libraries, &key),
+                        catalog.chapters(&key).map_or(0, |chapters| chapters.len()),
+                        key,
+                        name,
+                    )
+                })
                 .collect::<Vec<_>>();
             (albums, catalog.album_kinds().unwrap_or_default())
         })
@@ -364,7 +481,8 @@ pub async fn albums(State(server): State<Arc<Server>>, Signed(me): Signed) -> Re
         let owner = server.store.album_owner(&key);
         let mine = owner.as_deref().is_some_and(|owner| owner.eq_ignore_ascii_case(&me.name));
 
-        if times.is_empty() && !((me.admin || mine) && server.home.album(&key).await?.is_empty()) {
+        let person = crate::shared::is_person(&server.store, &me, &key, false);
+        if times.is_empty() && !person && !((me.admin || mine) && server.home.album(&key).await?.is_empty()) {
             continue;
         }
 
@@ -395,17 +513,39 @@ pub(crate) async fn seen(server: &Arc<Server>, me: &Account, key: &str) -> Resul
 
     let owner = server.store.album_owner(key);
     let owns = owner.as_deref().is_some_and(|owner| owner.eq_ignore_ascii_case(&me.name));
-    if !known.await? || !me.admin && !owns && !ids.iter().any(|id| me.sight.level(*id) >= Level::View) {
+    if !known.await?
+        || !me.admin
+            && !owns
+            && !crate::shared::is_person(&server.store, me, key, false)
+            && !ids.iter().any(|id| me.sight.level(*id) >= Level::View || me.sight.blurred.contains(id))
+    {
         return Err(Fail(StatusCode::NOT_FOUND, "There is no such album.".into()));
     }
     match me.admin || owns || owner.is_none() && ids.iter().all(|id| me.sight.level(*id) == Level::Edit) {
         true => Ok(()),
-        false if owner.is_some() => Err(Fail(StatusCode::FORBIDDEN, "Only the album's owner changes this album.".into())),
-        false => Err(Fail(StatusCode::FORBIDDEN, "Only someone who may edit every photograph in it changes this album.".into())),
+        false if owner.is_some() => {
+            Err(Fail(StatusCode::FORBIDDEN, "Only the album's owner changes this album.".into()))
+        }
+        false => Err(Fail(
+            StatusCode::FORBIDDEN,
+            "Only someone who may edit every photograph in it changes this album.".into(),
+        )),
     }
 }
 
-pub async fn rename_album(State(server): State<Arc<Server>>, Signed(me): Signed, Path(key): Path<String>, Json(renamed): Json<Renamed>) -> Result<Json<Value>, Fail> {
+pub(crate) async fn writes_days(server: &Arc<Server>, me: &Account, key: &str) -> Result<(), Fail> {
+    match seen(server, me, key).await {
+        Err(Fail(StatusCode::FORBIDDEN, _)) if crate::shared::is_person(&server.store, me, key, true) => Ok(()),
+        said => said,
+    }
+}
+
+pub async fn rename_album(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(key): Path<String>,
+    Json(renamed): Json<Renamed>,
+) -> Result<Json<Value>, Fail> {
     seen(&server, &me, &key).await?;
     let (name, at) = (renamed.name.trim().to_string(), key.clone());
     server.home.ask(move |catalog| catalog.rename_album(&at, &name)).await?.map_err(Fail::bad)?;
@@ -413,12 +553,15 @@ pub async fn rename_album(State(server): State<Arc<Server>>, Signed(me): Signed,
     Ok(Json(json!({ "key": key, "name": renamed.name.trim() })))
 }
 
-pub async fn delete_album(State(server): State<Arc<Server>>, Signed(me): Signed, Path(key): Path<String>) -> Result<Json<Value>, Fail> {
+pub async fn delete_album(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(key): Path<String>,
+) -> Result<Json<Value>, Fail> {
     seen(&server, &me, &key).await?;
     let gone = key.clone();
 
-    let were = server.home.album(&key).await?;
-    server.home.ask(move |catalog| catalog.delete_album(&key)).await?.map_err(Fail::bad)?;
+    let were = crate::album::delete_kept(&server, &me, &key).await?;
     server.store.forget_album(&gone);
     server.home.forget_albums();
     crate::album_sync::gone(&server.store, &gone);
@@ -428,11 +571,17 @@ pub async fn delete_album(State(server): State<Arc<Server>>, Signed(me): Signed,
     Ok(Json(json!({ "deleted": true })))
 }
 
-pub async fn search(State(server): State<Arc<Server>>, Signed(me): Signed, Query(wanted): Query<Wanted>) -> Result<Json<Vec<Value>>, Fail> {
+pub async fn search(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(wanted): Query<Wanted>,
+) -> Result<Json<Vec<Value>>, Fail> {
     let q = given(&wanted.q).ok_or_else(|| Fail::bad("Say what to look for."))?;
     let found = found(&server, server.home.reach(&me), q).await?;
-    let kept: HashMap<i64, Photo> = chosen(&server, &me, &Wanted { q: None, ..wanted }).await?.into_iter().map(|photo| (photo.id, photo)).collect();
-    let photos: Vec<(&Photo, f32)> = found.into_iter().filter_map(|(id, score)| Some((kept.get(&id)?, score))).collect();
+    let kept: HashMap<i64, Photo> =
+        chosen(&server, &me, &Wanted { q: None, ..wanted }).await?.into_iter().map(|photo| (photo.id, photo)).collect();
+    let photos: Vec<(&Photo, f32)> =
+        found.into_iter().filter_map(|(id, score)| Some((kept.get(&id)?, score))).collect();
     let marks = Marks::of(&server, photos.iter().map(|(photo, _)| *photo));
     Ok(Json(
         photos
@@ -458,7 +607,13 @@ async fn found(server: &Arc<Server>, libraries: Vec<Library>, q: String) -> Resu
     let (asked, within) = (rest.clone(), ids.clone());
     let captions: HashMap<i64, String> = server
         .home
-        .ask(move |catalog| within.iter().flat_map(|library| catalog.captions(*library).unwrap_or_default()).map(|(id, (caption, _))| (id, caption)).collect())
+        .ask(move |catalog| {
+            within
+                .iter()
+                .flat_map(|library| catalog.captions(*library).unwrap_or_default())
+                .map(|(id, (caption, _))| (id, caption))
+                .collect()
+        })
         .await?;
     let said: Vec<(i64, f32)> = photos
         .iter()
@@ -502,14 +657,21 @@ pub fn indexes<'a>(server: &'a Server, libraries: &[Library]) -> MutexGuard<'a, 
     indexes
 }
 
-pub async fn filters(State(server): State<Arc<Server>>, Signed(me): Signed, Query(wanted): Query<Wanted>) -> Result<Json<Value>, Fail> {
+pub async fn filters(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(wanted): Query<Wanted>,
+) -> Result<Json<Value>, Fail> {
     let libraries = server.home.reach(&me);
     let ids: Vec<i64> = libraries.iter().map(|library| library.id).collect();
     let photos = server.home.shown(&me, &ids);
     let tests = tests(&server, &libraries, &photos, &wanted).await?;
     let people = {
         let ids = ids.clone();
-        server.home.ask(move |catalog| ids.iter().flat_map(|&id| catalog.people(id).unwrap_or_default()).collect::<Vec<_>>()).await?
+        server
+            .home
+            .ask(move |catalog| ids.iter().flat_map(|&id| catalog.people(id).unwrap_or_default()).collect::<Vec<_>>())
+            .await?
     };
     let mut named: HashMap<i64, Vec<String>> = HashMap::new();
     for (name, photos) in people {
@@ -585,12 +747,14 @@ pub async fn in_step(
     use axum::response::IntoResponse;
     let now = crate::store::now();
     let library = server.home.libraries(&me).into_iter().find(|library| library.id == id);
-    let library = library.ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such library.".into()))?;
+    let library = library.ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()))?;
     let behind = asked.rules.is_some_and(|rules| rules < numa_io::home::sync::RULES);
     let since = if behind { 0 } else { asked.since.unwrap_or(0) };
     let updated = server.store.updated();
     let videos = asked.videos == Some(1);
     let photos = server.home.files(id);
+
+    let times = server.home.ask(move |catalog| catalog.times(id)).await?.map_err(Fail::internal)?;
     let mut rows = tokio::task::spawn_blocking(move || {
         photos
             .iter()
@@ -608,6 +772,7 @@ pub async fn in_step(
                         "rating": photo.rating,
                         "flag": crate::photos::flag_name(photo.flag),
                         "label": photo.label.name(),
+                        "time": numa_io::catalog::SetTime::text(times.get(&photo.id)),
                         "edited": photo.edited,
                         "updated": changed,
                     })
@@ -653,7 +818,8 @@ mod tests {
     #[test]
     fn a_still_without_a_shape_is_not_read_as_a_video() {
 
-        let boxed = |kind: &[u8], content: &[u8]| [&((content.len() + 8) as u32).to_be_bytes()[..], kind, content].concat();
+        let boxed =
+            |kind: &[u8], content: &[u8]| [&((content.len() + 8) as u32).to_be_bytes()[..], kind, content].concat();
         let mut tkhd = vec![0u8; 84];
         tkhd[40..44].copy_from_slice(&0x0001_0000u32.to_be_bytes());
         tkhd[76..80].copy_from_slice(&(1000u32 << 16).to_be_bytes());

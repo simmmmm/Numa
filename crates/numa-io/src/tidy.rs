@@ -4,6 +4,9 @@ use numa_cull::Scale;
 
 use crate::catalog::{library_of, Flag, Library, Photo};
 
+#[cfg(any(test, feature = "fixture"))]
+pub mod fixture;
+
 pub const RUN: usize = 3;
 
 pub const PER_CARD: usize = 6;
@@ -42,7 +45,11 @@ pub fn hash_file(photo: &Photo) -> Hash {
     }
 }
 
-pub fn copies(photos: impl IntoIterator<Item = Photo>, known: &mut Known, mut hash: impl FnMut(&Photo, u64) -> Hash) -> (Vec<Vec<i64>>, usize) {
+pub fn copies(
+    photos: impl IntoIterator<Item = Photo>,
+    known: &mut Known,
+    mut hash: impl FnMut(&Photo, u64) -> Hash,
+) -> (Vec<Vec<i64>>, usize) {
     let mut by_size: HashMap<u64, Vec<Photo>> = HashMap::new();
     for photo in photos {
         if let Ok(meta) = std::fs::metadata(&photo.path) {
@@ -53,7 +60,10 @@ pub fn copies(photos: impl IntoIterator<Item = Photo>, known: &mut Known, mut ha
     for (size, photos) in by_size.into_iter().filter(|(_, photos)| photos.len() > 1) {
         for photo in photos {
             let path = photo.path.to_string_lossy().into_owned();
-            let cached = known.get(&path).filter(|(mtime, was, _)| *mtime == photo.mtime && *was == size).map(|(.., hash)| hash.clone());
+            let cached = known
+                .get(&path)
+                .filter(|(mtime, was, _)| *mtime == photo.mtime && *was == size)
+                .map(|(.., hash)| hash.clone());
             let hash = match cached {
                 Some(hash) => hash,
                 None => match hash(&photo, size) {
@@ -77,6 +87,7 @@ pub fn copies(photos: impl IntoIterator<Item = Photo>, known: &mut Known, mut ha
     (groups, pending)
 }
 
+#[derive(Clone)]
 pub struct Card {
     pub key: String,
     pub kind: &'static str,
@@ -97,6 +108,19 @@ pub fn cared(photo: &Photo) -> bool {
 
 pub fn going(card: &Card, keep: &[i64]) -> Vec<i64> {
     card.photos.iter().filter(|photo| !keep.contains(&photo.id) && !cared(photo)).map(|photo| photo.id).collect()
+}
+
+pub fn keep_albums(catalog: &crate::catalog::Catalog, card: &Card, going: &[i64]) {
+    let stays: Vec<i64> = card.photos.iter().map(|photo| photo.id).filter(|id| !going.contains(id)).collect();
+    if card.kind != "copies" || stays.is_empty() || going.is_empty() {
+        return;
+    }
+    let names: HashSet<String> = catalog.albums_of(going).unwrap_or_default().into_values().flatten().collect();
+    for (key, _) in catalog.albums().unwrap_or_default().into_iter().filter(|(_, name)| names.contains(name)) {
+        if let Err(err) = catalog.set_in_album(&key, &stays, true) {
+            log::warn!("tidy: {err}");
+        }
+    }
 }
 
 pub fn settle_for(card: &Card, keep: &[i64], library: impl Fn(i64) -> Option<Library>) -> Vec<String> {
@@ -137,14 +161,20 @@ fn sharp(photo: &Photo) -> f32 {
 pub fn best_frame(run: &[Photo]) -> Option<&Photo> {
     run.iter().max_by(|a, b| {
         let key = |photo: &Photo| (photo.eyes_closed != Some(true), photo.best_of_burst);
-        key(a).cmp(&key(b)).then(a.suggested.unwrap_or(0.0).total_cmp(&b.suggested.unwrap_or(0.0))).then(sharp(a).total_cmp(&sharp(b)))
+        key(a)
+            .cmp(&key(b))
+            .then(a.suggested.unwrap_or(0.0).total_cmp(&b.suggested.unwrap_or(0.0)))
+            .then(sharp(a).total_cmp(&sharp(b)))
     })
 }
 
 pub fn burst_why(best: &Photo, run: &[Photo]) -> String {
     let mut parts = Vec::new();
     if best.best_of_burst {
-        parts.push(if best.face_sharpness.is_some() { "the sharpest face of the run" } else { "the sharpest of the run" }.to_string());
+        parts.push(
+            if best.face_sharpness.is_some() { "the sharpest face of the run" } else { "the sharpest of the run" }
+                .to_string(),
+        );
     }
     if best.eyes_closed != Some(true) && run.iter().any(|photo| photo.eyes_closed == Some(true)) {
         parts.push("eyes open".into());
@@ -158,10 +188,19 @@ pub fn burst_why(best: &Photo, run: &[Photo]) -> String {
     }
 }
 
-pub fn best_copy<'a>(photos: &'a [Photo], archive: impl Fn(&Photo) -> bool) -> (&'a Photo, &'static str) {
+pub fn best_copy(photos: &[Photo], archive: impl Fn(&Photo) -> bool) -> (&Photo, &'static str) {
     let best = photos
         .iter()
-        .max_by_key(|photo| (photo.edited, photo.rating, photo.flag == Flag::Picked, archive(photo), std::cmp::Reverse(photo.path.as_os_str().len()), std::cmp::Reverse(photo.id)))
+        .max_by_key(|photo| {
+            (
+                photo.edited,
+                photo.rating,
+                photo.flag == Flag::Picked,
+                archive(photo),
+                std::cmp::Reverse(photo.path.as_os_str().len()),
+                std::cmp::Reverse(photo.id),
+            )
+        })
         .expect("a copy");
     let why = if best.edited && photos.iter().any(|photo| !photo.edited) {
         "Keeps the one with edits"
@@ -195,7 +234,8 @@ pub fn unusable(photo: &Photo, scale: &Scale) -> Option<String> {
 }
 
 pub fn own(photos: &[Photo], mine: Option<&HashSet<i64>>, least: usize) -> Option<Vec<Photo>> {
-    let kept: Vec<Photo> = photos.iter().filter(|photo| mine.is_none_or(|mine| mine.contains(&photo.id))).cloned().collect();
+    let kept: Vec<Photo> =
+        photos.iter().filter(|photo| mine.is_none_or(|mine| mine.contains(&photo.id))).cloned().collect();
     (kept.len() >= least).then_some(kept)
 }
 
@@ -218,13 +258,26 @@ fn keeping(best: i64, photos: &[Photo]) -> Vec<i64> {
     keep
 }
 
-pub fn cards(shelf: &impl Shelf, ours: &[Library], copies: &[Vec<Photo>], settled: &HashSet<String>, mine: Option<&HashSet<i64>>, only: Option<i64>) -> Vec<Card> {
+pub fn cards(
+    shelf: &impl Shelf,
+    ours: &[Library],
+    copies: &[Vec<Photo>],
+    settled: &HashSet<String>,
+    mine: Option<&HashSet<i64>>,
+    only: Option<i64>,
+) -> Vec<Card> {
     let ids: HashSet<i64> = ours.iter().map(|library| library.id).collect();
     let mut cards = Vec::new();
 
     let kept = |library: &Library, photo: &Photo| settled.contains(&kept_key(library, photo));
+
+    let mut copied = HashSet::new();
     for all in copies {
-        let left: Vec<Photo> = all.iter().filter(|photo| !shelf.library(library_of(photo.id)).is_some_and(|library| kept(&library, photo))).cloned().collect();
+        let left: Vec<Photo> = all
+            .iter()
+            .filter(|photo| !shelf.library(library_of(photo.id)).is_some_and(|library| kept(&library, photo)))
+            .cloned()
+            .collect();
         let Some(photos) = own(&left, mine, 2) else { continue };
         let here = |photo: &Photo| only.is_none_or(|only| library_of(photo.id) == only);
         if photos.iter().any(|photo| !ids.contains(&library_of(photo.id))) || !photos.iter().any(here) {
@@ -232,7 +285,13 @@ pub fn cards(shelf: &impl Shelf, ours: &[Library], copies: &[Vec<Photo>], settle
         }
         let key = all
             .iter()
-            .filter_map(|photo| Some(format!("copies:{}:{}", library_of(photo.id), within(&shelf.library(library_of(photo.id))?, &photo.path))))
+            .filter_map(|photo| {
+                Some(format!(
+                    "copies:{}:{}",
+                    library_of(photo.id),
+                    within(&shelf.library(library_of(photo.id))?, &photo.path)
+                ))
+            })
             .min()
             .unwrap_or_default();
         if settled.contains(&key) {
@@ -240,7 +299,16 @@ pub fn cards(shelf: &impl Shelf, ours: &[Library], copies: &[Vec<Photo>], settle
         }
         let (best, why) = best_copy(&photos, |photo| shelf.archive(photo));
         let keep = keeping(best.id, &photos);
-        cards.push(Card { key: key.clone(), kind: "copies", keep, why: why.into(), settle: vec![key], notes: HashMap::new(), photos });
+        copied.extend(photos.iter().map(|photo| photo.id));
+        cards.push(Card {
+            key: key.clone(),
+            kind: "copies",
+            keep,
+            why: why.into(),
+            settle: vec![key],
+            notes: HashMap::new(),
+            photos,
+        });
     }
 
     for library in ours.iter().filter(|library| only.is_none_or(|only| library.id == only)) {
@@ -260,7 +328,7 @@ pub fn cards(shelf: &impl Shelf, ours: &[Library], copies: &[Vec<Photo>], settle
             if settled.contains(&key) {
                 continue;
             }
-            run.retain(|photo| !kept(library, photo));
+            run.retain(|photo| !kept(library, photo) && !copied.contains(&photo.id));
             let Some(run) = own(&run, mine, RUN) else { continue };
             let Some(best) = best_frame(&run) else { continue };
             let (keep, why) = (keeping(best.id, &run), burst_why(best, &run));
@@ -269,7 +337,12 @@ pub fn cards(shelf: &impl Shelf, ours: &[Library], copies: &[Vec<Photo>], settle
         }
         let found: Vec<(Photo, String, String)> = photos
             .into_iter()
-            .filter(|photo| !in_run.contains(&photo.id) && !kept(library, photo) && mine.is_none_or(|mine| mine.contains(&photo.id)))
+            .filter(|photo| {
+                !in_run.contains(&photo.id)
+                    && !copied.contains(&photo.id)
+                    && !kept(library, photo)
+                    && mine.is_none_or(|mine| mine.contains(&photo.id))
+            })
             .filter_map(|photo| {
                 let key = unusable_key(library, &photo);
                 let why = unusable(&photo, &scale).filter(|_| !settled.contains(&key))?;
@@ -324,6 +397,71 @@ pub fn per_library(sets: impl Iterator<Item = Vec<i64>>) -> BTreeMap<i64, Waits>
     waits
 }
 
+#[derive(Default)]
+pub struct Shelved {
+    pub libraries: Vec<Library>,
+    pub photos: HashMap<i64, Vec<Photo>>,
+    pub scales: HashMap<i64, Scale>,
+
+    pub twins: HashMap<i64, Vec<Photo>>,
+}
+
+impl Shelved {
+
+    pub fn put(&mut self, library: Library, every: Vec<Photo>) {
+        let paired = crate::analysis::twins(
+            every.iter().map(|photo| (photo.id, photo.path.as_path(), photo.taken)),
+            crate::raw::is_raw,
+        );
+        for photo in every.iter().filter(|photo| paired.contains_key(&photo.id)) {
+            self.twins.entry(paired[&photo.id]).or_default().push(photo.clone());
+        }
+        self.scales.insert(library.id, scale(&every));
+        self.photos.insert(library.id, every.into_iter().filter(|photo| !paired.contains_key(&photo.id)).collect());
+        self.libraries.push(library);
+    }
+}
+
+impl Shelf for Shelved {
+    fn library(&self, id: i64) -> Option<Library> {
+        self.libraries.iter().find(|library| library.id == id).cloned()
+    }
+    fn photos(&self, library: &Library) -> Vec<Photo> {
+        self.photos.get(&library.id).cloned().unwrap_or_default()
+    }
+    fn scale(&self, library: &Library) -> Scale {
+        self.scales.get(&library.id).copied().unwrap_or_default()
+    }
+}
+
+pub struct Found {
+    pub cards: Vec<Card>,
+    pub pending: usize,
+    pub made: Vec<(String, i64, u64, String)>,
+}
+
+pub fn find(shelf: &Shelved, settled: &HashSet<String>, mut known: Known, compare: bool) -> Found {
+    let mut made = Vec::new();
+    let every = shelf.photos.values().flatten().cloned();
+    let (groups, pending) = copies(every, &mut known, |photo, size| {
+        if !compare {
+            return Hash::Later;
+        }
+        let hashed = hash_file(photo);
+        if let Hash::Made(hash) = &hashed {
+            made.push((photo.path.to_string_lossy().into_owned(), photo.mtime, size, hash.clone()));
+        }
+        hashed
+    });
+    let by_id: HashMap<i64, &Photo> = shelf.photos.values().flatten().map(|photo| (photo.id, photo)).collect();
+    let copies: Vec<Vec<Photo>> = groups
+        .iter()
+        .map(|ids| ids.iter().filter_map(|id| by_id.get(id).map(|photo| (*photo).clone())).collect())
+        .collect();
+    let cards = cards(shelf, &shelf.libraries, &copies, settled, None, None);
+    Found { cards, pending, made }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,16 +469,40 @@ mod tests {
 
     fn frame(id: i64, sharpness: f32, best: bool, eyes_closed: Option<bool>, suggested: f32) -> Photo {
         Photo {
-            id, path: PathBuf::from(format!("/p/{id}.raf")), mtime: 0, taken: None, rating: 0, flag: Flag::None, label: crate::catalog::Label::None,
-            sharpness: Some(sharpness), blown: None, best_of_burst: best, burst: None, echo: None, exposure: None, focal35: None,
-            raw_clipped: None, raw_dark: None, eyes_closed, faces: None, face_sharpness: None, brightness: None, contrast: None,
-            suggested: Some(suggested), edited: false, aspect: None,
+            id,
+            path: PathBuf::from(format!("/p/{id}.raf")),
+            mtime: 0,
+            taken: None,
+            rating: 0,
+            flag: Flag::None,
+            label: crate::catalog::Label::None,
+            sharpness: Some(sharpness),
+            blown: None,
+            best_of_burst: best,
+            burst: None,
+            echo: None,
+            exposure: None,
+            focal35: None,
+            raw_clipped: None,
+            raw_dark: None,
+            eyes_closed,
+            faces: None,
+            face_sharpness: None,
+            brightness: None,
+            contrast: None,
+            suggested: Some(suggested),
+            edited: false,
+            aspect: None,
         }
     }
 
     #[test]
     fn a_run_keeps_open_eyes_before_the_sharpest() {
-        let run = [frame(1, 0.9, true, Some(true), 4.0), frame(2, 0.7, false, Some(false), 3.0), frame(3, 0.2, false, None, 1.0)];
+        let run = [
+            frame(1, 0.9, true, Some(true), 4.0),
+            frame(2, 0.7, false, Some(false), 3.0),
+            frame(3, 0.2, false, None, 1.0),
+        ];
         assert_eq!(best_frame(&run).map(|photo| photo.id), Some(2));
         let run = [frame(1, 0.9, true, None, 4.4), frame(2, 0.7, false, None, 3.0)];
         assert_eq!(best_frame(&run).map(|photo| photo.id), Some(1));
@@ -393,13 +555,35 @@ mod tests {
     }
 
     #[test]
+    fn a_raws_own_jpeg_is_shelved_with_its_raw_not_in_a_set() {
+        let mut raw = frame(1, 0.5, false, None, 3.0);
+        raw.taken = Some(100);
+        let mut jpeg = raw.clone();
+        (jpeg.id, jpeg.path) = (2, PathBuf::from("/p/1.JPG"));
+        let mut shelf = Shelved::default();
+        shelf.put(Library { id: 1, path: PathBuf::from("/p"), name: None }, vec![raw, jpeg]);
+        assert_eq!(shelf.photos[&1].iter().map(|photo| photo.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(shelf.twins[&1].iter().map(|photo| photo.id).collect::<Vec<_>>(), [2]);
+        let found = find(&shelf, &HashSet::new(), Known::new(), false);
+        assert_eq!((found.cards.len(), found.pending, found.made.len()), (0, 0, 0));
+    }
+
+    #[test]
     fn a_photograph_someone_cared_for_never_goes() {
         let mut run: Vec<Photo> = (1..=4).map(|id| frame(id, 0.5, false, None, 3.0)).collect();
         run[1].rating = 3;
         run[2].flag = Flag::Picked;
         run[3].edited = true;
         assert_eq!(keeping(1, &run), [1, 2, 3, 4], "Numa suggests keeping them");
-        let card = Card { key: String::new(), kind: "bursts", photos: run, keep: Vec::new(), why: String::new(), settle: Vec::new(), notes: HashMap::new() };
+        let card = Card {
+            key: String::new(),
+            kind: "bursts",
+            photos: run,
+            keep: Vec::new(),
+            why: String::new(),
+            settle: Vec::new(),
+            notes: HashMap::new(),
+        };
         assert_eq!(going(&card, &[]), [1], "and Move to Trash on all of them keeps them");
     }
 
@@ -421,29 +605,51 @@ mod tests {
     }
 
     fn shelf(photos: Vec<Photo>) -> Fake {
-        Fake { library: Library { id: 1, path: PathBuf::from("/lib"), name: None }, photos: std::cell::RefCell::new(photos) }
+        Fake {
+            library: Library { id: 1, path: PathBuf::from("/lib"), name: None },
+            photos: std::cell::RefCell::new(photos),
+        }
     }
 
     fn shot(row: i64, sharpness: f32, burst: Option<i64>) -> Photo {
         let id = (1 << 32) | row;
-        Photo { path: PathBuf::from(format!("/lib/{row:03}.raf")), taken: Some(row), burst, ..frame(id, sharpness, false, None, 3.0) }
+        Photo {
+            path: PathBuf::from(format!("/lib/{row:03}.raf")),
+            taken: Some(row),
+            burst,
+            ..frame(id, sharpness, false, None, 3.0)
+        }
     }
 
     fn now(shelf: &Fake, copies: &[Vec<i64>], settled: &HashSet<String>) -> Vec<Card> {
         let on: Vec<Photo> = shelf.photos.borrow().clone();
-        let groups: Vec<Vec<Photo>> = copies.iter().map(|ids| on.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()).collect();
+        let groups: Vec<Vec<Photo>> =
+            copies.iter().map(|ids| on.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()).collect();
         cards(shelf, std::slice::from_ref(&shelf.library), &groups, settled, None, None)
     }
 
-    fn act(shelf: &Fake, copies: &[Vec<i64>], settled: &mut HashSet<String>, kind: &str, keep: &[i64]) -> Result<(), String> {
-        let card = now(shelf, copies, settled).into_iter().find(|card| card.kind == kind).ok_or(format!("no {kind} card"))?;
+    fn act(
+        shelf: &Fake,
+        copies: &[Vec<i64>],
+        settled: &mut HashSet<String>,
+        kind: &str,
+        keep: &[i64],
+    ) -> Result<(), String> {
+        let card =
+            now(shelf, copies, settled).into_iter().find(|card| card.kind == kind).ok_or(format!("no {kind} card"))?;
         let gone = going(&card, keep);
         shelf.photos.borrow_mut().retain(|photo| !gone.contains(&photo.id));
         settled.extend(settle_for(&card, keep, |id| shelf.library(id)));
         let shown: HashSet<i64> = card.photos.iter().map(|photo| photo.id).filter(|id| !gone.contains(id)).collect();
         let back: Vec<String> = now(shelf, copies, settled)
             .iter()
-            .flat_map(|again| again.photos.iter().filter(|photo| shown.contains(&photo.id)).map(move |photo| format!("{} as {}", photo.path.display(), again.kind)))
+            .flat_map(|again| {
+                again
+                    .photos
+                    .iter()
+                    .filter(|photo| shown.contains(&photo.id))
+                    .map(move |photo| format!("{} as {}", photo.path.display(), again.kind))
+            })
             .collect();
         match back.is_empty() {
             true => Ok(()),
@@ -474,6 +680,25 @@ mod tests {
         failed.extend(act(&fake, &[], &mut settled, "unusable", &[]).err());
 
         assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    #[test]
+    fn copies_are_on_their_own_card_only() {
+        let id = |row: i64| (1 << 32) | row;
+
+        let mut shots: Vec<Photo> = (1..=3).map(|row| shot(row, 0.5, Some(4))).collect();
+        shots.extend((4..=5).map(|row| Photo {
+            contrast: Some(0.001),
+            brightness: Some(0.02),
+            ..shot(row, 0.5, None)
+        }));
+        let fake = shelf(shots);
+        let shown: Vec<(&str, Vec<i64>)> =
+            now(&fake, &[vec![id(1), id(2), id(3)], vec![id(4), id(5)]], &HashSet::new())
+                .iter()
+                .map(|card| (card.kind, card.photos.iter().map(|photo| photo.id).collect()))
+                .collect();
+        assert_eq!(shown, [("copies", vec![id(1), id(2), id(3)]), ("copies", vec![id(4), id(5)])]);
     }
 
     #[test]

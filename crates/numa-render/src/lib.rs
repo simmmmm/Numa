@@ -1,20 +1,20 @@
 pub mod ai_denoise;
-pub mod detail;
-pub mod dust;
-pub mod display;
-pub mod distractions;
-pub mod effects;
 pub mod align;
+pub mod auto;
 pub mod beautify;
 pub mod bracket;
 pub mod burst;
 pub mod card;
-pub mod closed_form;
 pub mod classify;
+pub mod closed_form;
+pub mod detail;
+pub mod display;
+pub mod distractions;
+pub mod dust;
+pub mod effects;
 pub mod histogram;
 mod kept;
 pub mod local;
-pub mod auto;
 pub mod matte;
 pub mod proof;
 pub mod range;
@@ -26,17 +26,17 @@ pub mod segment;
 mod unrecognisable;
 
 use image::RgbImage;
-use std::borrow::Cow;
 use rayon::prelude::*;
+use std::borrow::Cow;
 
 use numa_core::curve::{self, Curve};
-use numa_core::point::PointColours;
-use numa_core::profile::{multiply, Look, Rendering, Table};
-use numa_core::tone::{self, MIDDLE_GREY};
 use numa_core::document::{Basic, Document, Operation};
 use numa_core::image::LinearImage;
 use numa_core::mask::{Alpha, Mask, Pixels, Shape};
+use numa_core::point::PointColours;
+use numa_core::profile::{multiply, Look, Rendering, Table};
 use numa_core::space::ColourSpace;
+use numa_core::tone::{self, MIDDLE_GREY};
 
 pub const NO_COLOUR_PROFILE: &str = "";
 
@@ -66,7 +66,8 @@ pub struct RenderInputs {
     pub sharpened: Option<std::sync::Arc<numa_core::denoise::Denoised>>,
 }
 
-const FINISHED_WHITE: numa_core::color::WhiteBalance = numa_core::color::WhiteBalance { temperature: 5500.0, tint: 0.0 };
+const FINISHED_WHITE: numa_core::color::WhiteBalance =
+    numa_core::color::WhiteBalance { temperature: 5500.0, tint: 0.0 };
 
 fn finished_into_working_space(document: &Document, mut image: LinearImage) -> LinearImage {
 
@@ -107,7 +108,7 @@ pub fn to_working_space<'a>(
 
     let balance = document.white_balance;
 
-    let Some(profile) = source.profile.clone() else {
+    let Some(profile) = source.profile else {
         return finished_into_working_space(document, source.into_owned());
     };
 
@@ -131,11 +132,7 @@ pub fn to_working_space<'a>(
             let lowest = multipliers[0].min(multipliers[1]).min(multipliers[2]);
 
             data.par_chunks_exact_mut(3).for_each(|pixel| {
-                let balanced = [
-                    pixel[0] * multipliers[0],
-                    pixel[1] * multipliers[1],
-                    pixel[2] * multipliers[2],
-                ];
+                let balanced = [pixel[0] * multipliers[0], pixel[1] * multipliers[1], pixel[2] * multipliers[2]];
                 let balanced = neutralise_clipping(balanced, pixel, clip, lowest);
                 pixel.copy_from_slice(&rendering.render(balanced));
             });
@@ -147,18 +144,10 @@ pub fn to_working_space<'a>(
             let clip = source.clip;
             let lowest = multipliers[0].min(multipliers[1]).min(multipliers[2]);
             data.par_chunks_exact_mut(3).for_each(|pixel| {
-                let balanced = [
-                    pixel[0] * multipliers[0],
-                    pixel[1] * multipliers[1],
-                    pixel[2] * multipliers[2],
-                ];
+                let balanced = [pixel[0] * multipliers[0], pixel[1] * multipliers[1], pixel[2] * multipliers[2]];
                 let fixed = neutralise_clipping(balanced, pixel, clip, lowest);
 
-                let source_pixel = [
-                    fixed[0] / multipliers[0],
-                    fixed[1] / multipliers[1],
-                    fixed[2] / multipliers[2],
-                ];
+                let source_pixel = [fixed[0] / multipliers[0], fixed[1] / multipliers[1], fixed[2] / multipliers[2]];
                 let (r, g, b) = (source_pixel[0], source_pixel[1], source_pixel[2]);
                 for (channel, row) in pixel.iter_mut().zip(matrix.iter()) {
 
@@ -179,8 +168,7 @@ pub fn to_working_space<'a>(
         }),
     }
 
-    let mut working = LinearImage::new(source.width, source.height, data)
-        .with_film_mode(source.film_mode.clone());
+    let mut working = LinearImage::new(source.width, source.height, data).with_film_mode(source.film_mode.clone());
     working.white_point = Some(effective);
     working
 }
@@ -300,11 +288,7 @@ pub fn resolve_mask(
         .filter_map(|point| {
             let region = clicked
                 .and_then(|embedding| embedding.at(point.at[0], point.at[1]))
-                .or_else(|| {
-                    found.map(|segmentation| {
-                        segmentation.region_at(point.at[0], point.at[1]).1
-                    })
-                })?;
+                .or_else(|| found.map(|segmentation| segmentation.region_at(point.at[0], point.at[1]).1))?;
             Some((region, point.subtract))
         })
         .collect();
@@ -330,8 +314,7 @@ fn named_or_matted(
     height: usize,
 ) -> (Alpha, bool) {
 
-    let live: Vec<u16> =
-        classes.iter().copied().filter(|class| !mask.muted.contains(class)).collect();
+    let live: Vec<u16> = classes.iter().copied().filter(|class| !mask.muted.contains(class)).collect();
     let named = segmentation.alpha(&live);
 
     let empty = nothing_named(segmentation, &live, &named);
@@ -450,9 +433,7 @@ pub fn refine_finely(mask: &mut Mask, frame: &RgbImage) -> bool {
 }
 
 pub fn models_needed(masks: &[Mask]) -> (bool, bool) {
-    let semantic = masks
-        .iter()
-        .any(|mask| mask.shape.is_found() || !mask.points.is_empty() || !mask.minus.is_empty());
+    let semantic = masks.iter().any(|mask| mask.shape.is_found() || !mask.points.is_empty() || !mask.minus.is_empty());
     let prompt = masks.iter().any(|mask| !mask.points.is_empty());
     (semantic, prompt)
 }
@@ -471,7 +452,8 @@ pub fn portraits(faces: &[numa_cull::faces::Face], frame: &RgbImage) -> Vec<numa
 pub fn with_masks_resolved(document: &Document, source: &LinearImage) -> Document {
     let mut masks = document.masks();
 
-    let wants_faces = document.faces.is_empty() && !document.beautify().is_identity() && numa_cull::faces::is_installed();
+    let wants_faces =
+        document.faces.is_empty() && !document.beautify().is_identity() && numa_cull::faces::is_installed();
     if !wants_faces && !masks.iter().any(Mask::wants_pixels) {
         return document.clone();
     }
@@ -513,18 +495,24 @@ pub fn with_masks_resolved(document: &Document, source: &LinearImage) -> Documen
     resolved
 }
 
-pub fn apply_stack<'a>(
-    document: &Document,
-    working: impl Into<Cow<'a, LinearImage>>,
-    detail_scale: f32,
-) -> RgbImage {
+pub fn apply_stack<'a>(document: &Document, working: impl Into<Cow<'a, LinearImage>>, detail_scale: f32) -> RgbImage {
     stack(document, working, detail_scale, local::Tone::Own)
 }
 
 pub fn apply_stack_kept(document: &Document, working: &std::sync::Arc<LinearImage>, detail_scale: f32) -> RgbImage {
     let (data, width, height) = kept::finished(document, working, detail_scale, WHOLE_FRAME, true, local::Tone::Own);
     let looks = looks_of(document);
-    let frame = encode(width, height, &data, &document.curves(), document.working_space, document.output_space, working.display_referred, document.tone_mapping, &looks);
+    let frame = encode(
+        width,
+        height,
+        &data,
+        &document.curves(),
+        document.working_space,
+        document.output_space,
+        working.display_referred,
+        document.tone_mapping,
+        &looks,
+    );
     kept::recycle(data);
     frame
 }
@@ -546,7 +534,17 @@ pub fn apply_pixels_kept(
     };
     let (data, width, height) = kept::finished(document, working, detail_scale, region, false, tone);
     let looks = looks_of(document);
-    let frame = encode(width, height, &data, &document.curves(), document.working_space, document.output_space, working.display_referred, document.tone_mapping, &looks);
+    let frame = encode(
+        width,
+        height,
+        &data,
+        &document.curves(),
+        document.working_space,
+        document.output_space,
+        working.display_referred,
+        document.tone_mapping,
+        &looks,
+    );
     kept::recycle(data);
     frame
 }
@@ -632,16 +630,30 @@ where
     let display_referred = working.display_referred;
     let (data, width, height) = finished(document, working, detail_scale, region, tone);
     let looks = looks_of(document);
-    encode(width, height, &data, &document.curves(), document.working_space, document.output_space, display_referred, document.tone_mapping, &looks)
+    encode(
+        width,
+        height,
+        &data,
+        &document.curves(),
+        document.working_space,
+        document.output_space,
+        display_referred,
+        document.tone_mapping,
+        &looks,
+    )
 }
 
 pub(crate) fn looks_of(document: &Document) -> Vec<(std::sync::Arc<numa_core::lut::Lut>, f32)> {
-    let camera = document.camera_look.as_ref().filter(|look| look.strength > 0.0).and_then(|look| {
-        Some((camera_look_table(look.fit.as_ref()?), (look.strength / 100.0).min(1.0)))
-    });
-    let lut = document.lut.as_ref().filter(|choice| choice.amount > 0.0).and_then(|choice| {
-        Some((load_lut(&choice.name)?, (choice.amount / 100.0).min(1.0)))
-    });
+    let camera = document
+        .camera_look
+        .as_ref()
+        .filter(|look| look.strength > 0.0)
+        .and_then(|look| Some((camera_look_table(look.fit.as_ref()?), (look.strength / 100.0).min(1.0))));
+    let lut = document
+        .lut
+        .as_ref()
+        .filter(|choice| choice.amount > 0.0)
+        .and_then(|choice| Some((load_lut(&choice.name)?, (choice.amount / 100.0).min(1.0))));
     camera.into_iter().chain(lut).collect()
 }
 
@@ -749,7 +761,15 @@ fn finished<'a>(
     }
 
     passes.mark("operations");
-    to_the_grade(document, &mut data, (width, height), region, (working.white_point, working.display_referred), detail_scale, &mut passes);
+    to_the_grade(
+        document,
+        &mut data,
+        (width, height),
+        region,
+        (working.white_point, working.display_referred),
+        detail_scale,
+        &mut passes,
+    );
     from_the_grade(document, &basic, &mut data, (width, height), region, detail_scale, &mut passes);
     passes.report(width, height);
     (data, working.width, working.height)
@@ -830,26 +850,13 @@ fn prefix(
 ) {
 
     if !measuring {
-        retouch::apply(
-            &document.retouch(),
-            data,
-            width,
-            height,
-            region,
-        );
+        retouch::apply(&document.retouch(), data, width, height, region);
     }
 
     passes.mark("retouch");
     let faces = document.faces();
     if !faces.is_empty() {
-        beautify::apply(
-            &document.beautify(),
-            &faces,
-            data,
-            width,
-            height,
-            region,
-        );
+        beautify::apply(&document.beautify(), &faces, data, width, height, region);
     }
 
     passes.mark("faces");
@@ -913,7 +920,12 @@ fn prefix_kept(
         )
     );
     let key = content_hash(data) ^ content_hash_bytes(settings.as_bytes()).rotate_left(1);
-    let found = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|(at, _)| *at == key).map(|(_, kept)| kept.clone());
+    let found = KEPT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|(at, _)| *at == key)
+        .map(|(_, kept)| kept.clone());
     if let Some(kept) = found {
         data.copy_from_slice(&kept);
         passes.mark("prefix kept");
@@ -934,7 +946,11 @@ static KEEP_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub(crate) fn content_hash(data: &[f32]) -> u64 {
     let chunks: Vec<u64> = data
         .par_chunks(1 << 16)
-        .map(|chunk| chunk.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, value| (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100_0000_01b3)))
+        .map(|chunk| {
+            chunk.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, value| {
+                (hash ^ u64::from(value.to_bits())).wrapping_mul(0x100_0000_01b3)
+            })
+        })
         .collect();
     chunks.iter().fold(data.len() as u64, |hash, chunk| (hash ^ chunk).wrapping_mul(0x100_0000_01b3).rotate_left(17))
 }
@@ -942,7 +958,11 @@ pub(crate) fn content_hash(data: &[f32]) -> u64 {
 pub(crate) fn content_hash_bytes(bytes: &[u8]) -> u64 {
     let chunks: Vec<u64> = bytes
         .par_chunks(1 << 18)
-        .map(|chunk| chunk.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)))
+        .map(|chunk| {
+            chunk
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3))
+        })
         .collect();
     chunks.iter().fold(bytes.len() as u64, |hash, chunk| (hash ^ chunk).wrapping_mul(0x100_0000_01b3).rotate_left(17))
 }
@@ -966,9 +986,20 @@ pub fn develop_hdr<'a>(
     };
     let curves = document.curves();
     let looks = looks_of(document);
-    let frame = encode(width, height, &data, &curves, document.working_space, document.output_space, display_referred, document.tone_mapping, &looks);
+    let frame = encode(
+        width,
+        height,
+        &data,
+        &curves,
+        document.working_space,
+        document.output_space,
+        display_referred,
+        document.tone_mapping,
+        &looks,
+    );
     let shape = shaper(&curves);
-    let agx = (document.tone_mapping == tone::ToneMapping::Agx && !display_referred).then(|| tone::Agx::new(document.working_space));
+    let agx = (document.tone_mapping == tone::ToneMapping::Agx && !display_referred)
+        .then(|| tone::Agx::new(document.working_space));
     let weights = document.working_space.luminance_weights();
     let ceiling = HDR_STOPS.exp2();
     let gain = data
@@ -979,7 +1010,11 @@ pub fn develop_hdr<'a>(
                 return 1.0;
             }
             let shown = shown(agx.as_ref(), pixel, display_referred);
-            let sdr: f32 = (0..3).map(|channel| weights[channel] * ColourSpace::Srgb.decode(shape(channel, shown[channel].clamp(0.0, 1.0)))).sum();
+            let sdr: f32 = (0..3)
+                .map(|channel| {
+                    weights[channel] * ColourSpace::Srgb.decode(shape(channel, shown[channel].clamp(0.0, 1.0)))
+                })
+                .sum();
             (scene.min(ceiling) / sdr.max(1e-6)).max(1.0)
         })
         .collect();
@@ -1033,9 +1068,7 @@ fn run_operations(document: &Document, data: &mut [f32], (width, height): (usize
         }
     }
 
-    if colour_work
-        && !document.operations.iter().any(|op| matches!(op, Operation::Basic(_)))
-    {
+    if colour_work && !document.operations.iter().any(|op| matches!(op, Operation::Basic(_))) {
         colour_pass(data);
     }
 }
@@ -1056,7 +1089,12 @@ fn vignette_and_grain(
         height,
         region,
         frame,
-        [basic.effects.vignette, basic.effects.vignette_midpoint, basic.effects.vignette_roundness, basic.effects.vignette_feather],
+        [
+            basic.effects.vignette,
+            basic.effects.vignette_midpoint,
+            basic.effects.vignette_roundness,
+            basic.effects.vignette_feather,
+        ],
     );
     let full = frame.map(|edge| edge / detail_scale.max(1e-6));
     effects::grain(
@@ -1140,13 +1178,7 @@ fn apply_masks(
             mask.basic.detail.denoise_contrast / 100.0,
             detail_scale,
         );
-        detail::denoise_colour(
-            &mut local,
-            width,
-            height,
-            mask.basic.detail.denoise_colour / 100.0,
-            detail_scale,
-        );
+        detail::denoise_colour(&mut local, width, height, mask.basic.detail.denoise_colour / 100.0, detail_scale);
         detail::sharpen(
             &mut local,
             width,
@@ -1178,7 +1210,7 @@ fn apply_masks(
             local::Tone::Own,
         );
 
-        finish_mask(&mask, &mut local, width, height, rows, space, detail_scale, display_referred);
+        finish_mask(mask, &mut local, width, height, rows, space, detail_scale, display_referred);
         unrecognisable::apply(&mut local, width, height, rows, mask.unrecognisable, field);
 
         data.par_chunks_exact_mut(3).enumerate().for_each(|(index, pixel)| {
@@ -1240,7 +1272,15 @@ fn finish_mask(
         let frame = [width as f32 / rows[2].max(1e-6), (height as f32) / rows[3].max(1e-6)];
         let full = frame.map(|edge| edge / detail_scale.max(1e-6));
         let effects = &mask.basic.effects;
-        effects::grain(local, width, height, rows, full, [effects.grain, effects.grain_size, effects.grain_roughness], weights);
+        effects::grain(
+            local,
+            width,
+            height,
+            rows,
+            full,
+            [effects.grain, effects.grain_size, effects.grain_roughness],
+            weights,
+        );
     }
 }
 
@@ -1337,7 +1377,9 @@ pub fn tiles_with_guide(document: &Document) -> bool {
 
     document.basic().effects.dehaze == 0.0
         && document.basic().effects.mist == 0.0
-        && document.masks().iter().all(|mask| mask.is_idle() || mask.covers_nothing() || !(measures_frame(&mask.basic) || mask.unrecognisable != 0.0))
+        && document.masks().iter().all(|mask| {
+            mask.is_idle() || mask.covers_nothing() || !(measures_frame(&mask.basic) || mask.unrecognisable != 0.0)
+        })
         && document.beautify().is_identity()
 }
 
@@ -1368,11 +1410,7 @@ pub fn spots_within(document: &Document, region: [f32; 4], frame: [f32; 2]) -> b
     })
 }
 
-pub fn develop<'a>(
-    document: &Document,
-    source: impl Into<Cow<'a, LinearImage>>,
-    inputs: &RenderInputs,
-) -> RgbImage {
+pub fn develop<'a>(document: &Document, source: impl Into<Cow<'a, LinearImage>>, inputs: &RenderInputs) -> RgbImage {
 
     develop_at(document, source, inputs, 1.0)
 }
@@ -1515,7 +1553,11 @@ fn turned_cut(document: &Document, width: f32, height: f32, region: [f32; 4]) ->
             3 => (width - y, x),
             _ => (x, y),
         };
-        if mirrored { (width - mx, my) } else { (mx, my) }
+        if mirrored {
+            (width - mx, my)
+        } else {
+            (mx, my)
+        }
     };
     let corners = [
         back(turned_box[0], turned_box[1]),
@@ -1548,14 +1590,18 @@ pub fn tile_box(document: &Document, width: u32, height: u32, region: [f32; 4]) 
 
     let (x0, x1) = ((left.floor() - 2.0).max(0.0), (right.ceil() + 2.0).min(width));
     let (y0, y1) = ((top.floor() - 2.0).max(0.0), (bottom.ceil() + 2.0).min(height));
-    (x1 > x0 && y1 > y0).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+    (x1 > x0 && y1 > y0).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 }
 
 pub fn cut_turned_tile(document: &Document, full: &LinearImage, region: [f32; 4]) -> Option<LinearImage> {
     let (width, height) = (full.width as f32, full.height as f32);
     let TurnedCut { quarter, mirrored, angle, middle, tile: (tile_w, tile_h), bounds: [left, top, right, bottom] } =
         turned_cut(document, width, height, region)?;
-    let cut = full.cropped([left / width, top / height, (right - left) / width, (bottom - top) / height], 0.0, Default::default());
+    let cut = full.cropped(
+        [left / width, top / height, (right - left) / width, (bottom - top) / height],
+        0.0,
+        Default::default(),
+    );
 
     let flipped = if mirrored { cut.into_oriented(false, true, false) } else { cut };
     let small = match quarter {
@@ -1579,12 +1625,8 @@ pub fn cut_turned_tile(document: &Document, full: &LinearImage, region: [f32; 4]
 
     let sub_w = tile_w / small_w;
     let sub_h = tile_h / small_h;
-    let sub = [
-        (middle.0 - origin.0) / small_w - sub_w / 2.0,
-        (middle.1 - origin.1) / small_h - sub_h / 2.0,
-        sub_w,
-        sub_h,
-    ];
+    let sub =
+        [(middle.0 - origin.0) / small_w - sub_w / 2.0, (middle.1 - origin.1) / small_h - sub_h / 2.0, sub_w, sub_h];
     Some(small.cropped(sub, angle, Default::default()))
 }
 
@@ -1811,7 +1853,9 @@ where
     let shape = shaper(curves);
 
     let looked = |display: [f32; 3]| {
-        looks.iter().fold(display, |display, (lut, amount)| lut.mix(display, *amount).map(|value| value.clamp(0.0, 1.0)))
+        looks
+            .iter()
+            .fold(display, |display, (lut, amount)| lut.mix(display, *amount).map(|value| value.clamp(0.0, 1.0)))
     };
 
     let agx = (tone_mapping == tone::ToneMapping::Agx && !display_referred).then(|| tone::Agx::new(working));
@@ -1820,33 +1864,32 @@ where
         std::array::from_fn(|channel| shape(channel, shown[channel].clamp(0.0, 1.0)))
     };
 
-    let recode = (working != output || output != ColourSpace::Srgb)
-        .then(|| (working.convert_to(output), output));
+    let recode = (working != output || output != ColourSpace::Srgb).then(|| (working.convert_to(output), output));
 
     if let Some((matrix, target)) = recode {
-        out.par_chunks_exact_mut(3)
-            .zip(data.par_chunks_exact(3))
-            .for_each(|(bytes, pixel)| {
+        out.par_chunks_exact_mut(3).zip(data.par_chunks_exact(3)).for_each(|(bytes, pixel)| {
 
-                let display = looked(shaped(pixel));
-                let shaped: [f32; 3] = display.map(|value| ColourSpace::Srgb.decode(value));
-                let turned = match &matrix {
-                    Some(matrix) => std::array::from_fn(|channel| {
-                        let row = matrix[channel];
-                        row[0] * shaped[0] + row[1] * shaped[1] + row[2] * shaped[2]
-                    }),
-                    None => shaped,
-                };
-                for (byte, linear) in bytes.iter_mut().zip(turned) {
-                    *byte = T::quantise(target.encode(linear));
-                }
-            });
+            let display = looked(shaped(pixel));
+            let shaped: [f32; 3] = display.map(|value| ColourSpace::Srgb.decode(value));
+            let turned = match &matrix {
+                Some(matrix) => std::array::from_fn(|channel| {
+                    let row = matrix[channel];
+                    row[0] * shaped[0] + row[1] * shaped[1] + row[2] * shaped[2]
+                }),
+                None => shaped,
+            };
+            for (byte, linear) in bytes.iter_mut().zip(turned) {
+                *byte = T::quantise(target.encode(linear));
+            }
+        });
         return Frame::from_raw(width, height, out).expect("buffer matches dimensions");
     }
 
     if looks.is_empty() && agx.is_none() {
         if let Some(bytes) = (&mut out as &mut dyn std::any::Any).downcast_mut::<Vec<u8>>() {
-            let exact = |channel: usize, value: f32| u8::quantise(shape(channel, tone::shown(value, display_referred).clamp(0.0, 1.0)));
+            let exact = |channel: usize, value: f32| {
+                u8::quantise(shape(channel, tone::shown(value, display_referred).clamp(0.0, 1.0)))
+            };
             let encoder = Encoder::for_curves(curves, display_referred, &exact);
             bytes.par_chunks_mut(3 << 12).zip(data.par_chunks(3 << 12)).for_each(|(bytes, values)| {
                 for (byte, (index, value)) in bytes.iter_mut().zip(values.iter().enumerate()) {
@@ -1857,14 +1900,12 @@ where
         }
     }
 
-    out.par_chunks_exact_mut(3)
-        .zip(data.par_chunks_exact(3))
-        .for_each(|(bytes, pixel)| {
-            let display = looked(shaped(pixel));
-            for (byte, value) in bytes.iter_mut().zip(display) {
-                *byte = T::quantise(value);
-            }
-        });
+    out.par_chunks_exact_mut(3).zip(data.par_chunks_exact(3)).for_each(|(bytes, pixel)| {
+        let display = looked(shaped(pixel));
+        for (byte, value) in bytes.iter_mut().zip(display) {
+            *byte = T::quantise(value);
+        }
+    });
 
     Frame::from_raw(width, height, out).expect("buffer matches dimensions")
 }
@@ -1881,7 +1922,11 @@ impl Encoder {
     const HIGH: f32 = 256.0;
     const WORK_IT_OUT: u16 = u16::MAX;
 
-    fn for_curves(curves: &[Curve], display_referred: bool, exact: &(impl Fn(usize, f32) -> u8 + Sync)) -> std::sync::Arc<Encoder> {
+    fn for_curves(
+        curves: &[Curve],
+        display_referred: bool,
+        exact: &(impl Fn(usize, f32) -> u8 + Sync),
+    ) -> std::sync::Arc<Encoder> {
         type Kept = Option<(String, std::sync::Arc<Encoder>)>;
         static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(None);
         let key = format!("{curves:?}{display_referred}");
@@ -1898,7 +1943,11 @@ impl Encoder {
                     let first = f32::from_bits((base + bucket as u32) << Self::SHIFT);
                     let last = f32::from_bits(((base + bucket as u32 + 1) << Self::SHIFT) - 1);
                     let (a, b) = (exact(channel, first), exact(channel, last));
-                    if a == b { u16::from(a) } else { Self::WORK_IT_OUT }
+                    if a == b {
+                        u16::from(a)
+                    } else {
+                        Self::WORK_IT_OUT
+                    }
                 })
                 .collect()
         });
@@ -1941,7 +1990,8 @@ mod tests {
                 Curve::new([[0.0, 0.0], [0.25, 0.4], [0.75, 0.6], [1.0, 1.0]]),
             ],
         ];
-        let mut values: Vec<f32> = vec![f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -1.0, -0.0, 0.0, 1e-30, 1e-7, 1e-6, 255.9, 256.0, 1e9];
+        let mut values: Vec<f32> =
+            vec![f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -1.0, -0.0, 0.0, 1e-30, 1e-7, 1e-6, 255.9, 256.0, 1e9];
 
         let (low, high) = ((2f32).powi(-26).to_bits(), (512f32).to_bits());
         values.extend((low..high).step_by(97).map(f32::from_bits));
@@ -1950,7 +2000,17 @@ mod tests {
         for curves in &curves {
             let shape = shaper(curves);
             for referred in [false, true] {
-                let fast = encode::<u8>(width, 1, &data, curves, ColourSpace::Srgb, ColourSpace::Srgb, referred, Default::default(), &[]);
+                let fast = encode::<u8>(
+                    width,
+                    1,
+                    &data,
+                    curves,
+                    ColourSpace::Srgb,
+                    ColourSpace::Srgb,
+                    referred,
+                    Default::default(),
+                    &[],
+                );
                 for (index, (byte, value)) in fast.as_raw().iter().zip(&data).enumerate() {
                     let exact = u8::quantise(shape(index % 3, tone::shown(*value, referred).clamp(0.0, 1.0)));
                     assert_eq!(*byte, exact, "{value:e} moved a code value");
@@ -1986,10 +2046,12 @@ mod tests {
 
     #[test]
     fn sixteen_bits_are_the_eight_with_more_steps() {
-        let data: Vec<f32> = (0..512).flat_map(|i| {
-            let t = i as f32 / 256.0;
-            [t, t * 0.6, t * 0.3]
-        }).collect();
+        let data: Vec<f32> = (0..512)
+            .flat_map(|i| {
+                let t = i as f32 / 256.0;
+                [t, t * 0.6, t * 0.3]
+            })
+            .collect();
         let working = LinearImage::new(512, 1, data);
         for space in [ColourSpace::Srgb, ColourSpace::DisplayP3] {
             let mut document = Document::new(String::new());
@@ -2002,7 +2064,10 @@ mod tests {
                 assert!((*low as f32 - brought_down).abs() <= 1.0, "{space:?} subpixel {at}: {low} against {high}");
             }
             let distinct = |values: Vec<u32>| values.into_iter().collect::<std::collections::BTreeSet<_>>().len();
-            let (few, many) = (distinct(eight.iter().map(|v| *v as u32).collect()), distinct(sixteen.iter().map(|v| *v as u32).collect()));
+            let (few, many) = (
+                distinct(eight.iter().map(|v| *v as u32).collect()),
+                distinct(sixteen.iter().map(|v| *v as u32).collect()),
+            );
             assert!(many > few * 2, "{space:?}: {many} values at sixteen bits, {few} at eight");
         }
     }
@@ -2010,13 +2075,16 @@ mod tests {
     #[test]
     fn a_mask_stays_on_its_pixels_while_the_crop_tool_shows_the_whole_frame() {
         let (w, h) = (240u32, 160u32);
-        let data: Vec<f32> = (0..w * h).flat_map(|i| {
-            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
-            [0.05 + 0.1 * x, 0.05 + 0.1 * y, 0.08]
-        }).collect();
+        let data: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                [0.05 + 0.1 * x, 0.05 + 0.1 * y, 0.08]
+            })
+            .collect();
         let image = LinearImage::new(w, h, data);
         let rect = [0.1, 0.25, 0.5, 0.6];
-        let (angle, perspective) = (6.0, numa_core::document::Perspective { vertical: 15.0, horizontal: 0.0, aspect: 10.0 });
+        let (angle, perspective) =
+            (6.0, numa_core::document::Perspective { vertical: 15.0, horizontal: 0.0, aspect: 10.0 });
         let mut mask = Mask::new(Shape::Radial { centre: [0.35, 0.4], radius: [0.2, 0.25], feather: 0.3 });
         mask.basic.tone.exposure = 2.5;
 
@@ -2050,7 +2118,10 @@ mod tests {
             for t in [0.2, 0.4, 0.6] {
                 let here = at(&crop, s, t);
                 let (low, high) = around(&view, vx + s * vw, vy + t * vh);
-                assert!((low - 2..=high + 2).contains(&here), "({s}, {t}): {here} cropped, {low}..{high} in the crop tool");
+                assert!(
+                    (low - 2..=high + 2).contains(&here),
+                    "({s}, {t}): {here} cropped, {low}..{high} in the crop tool"
+                );
                 worst_before = worst_before.max((here - at(&lost, vx + s * vw, vy + t * vh)).abs());
             }
         }
@@ -2060,11 +2131,13 @@ mod tests {
     #[test]
     fn manual_lens_corrections_reach_the_edges_not_the_centre() {
         let (w, h) = (64u32, 48u32);
-        let data: Vec<f32> = (0..w * h).flat_map(|i| {
-            let (x, y) = (i % w, i / w);
-            let v = if (x / 8 + y / 8) % 2 == 0 { 0.2 } else { 0.6 };
-            [v, v, v]
-        }).collect();
+        let data: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                let v = if (x / 8 + y / 8) % 2 == 0 { 0.2 } else { 0.6 };
+                [v, v, v]
+            })
+            .collect();
         let image = LinearImage::new(w, h, data);
         let at = |img: &LinearImage, x: u32, y: u32| img.data[((y * img.width + x) * 3) as usize];
 
@@ -2156,8 +2229,7 @@ mod tests {
 
         let shown =
             encode_srgb(count as u32, 1, &data, std::slice::from_ref(&curve), ColourSpace::Srgb, ColourSpace::Srgb);
-        let codes: std::collections::BTreeSet<u8> =
-            shown.as_raw().iter().step_by(3).copied().collect();
+        let codes: std::collections::BTreeSet<u8> = shown.as_raw().iter().step_by(3).copied().collect();
 
         let (lowest, highest) = (*codes.iter().next().unwrap(), *codes.iter().last().unwrap());
         let covered = highest as usize - lowest as usize + 1;
@@ -2255,30 +2327,18 @@ mod tests {
         let data: Vec<f32> = (0..count * 3).map(|i| (i % 97) as f32 / 96.0 * 2.0).collect();
         let curve = Curve::new([[0.0, 0.0], [0.4, 0.55], [1.0, 1.0]]);
 
-        let plain = encode_srgb(count as u32, 1, &data, std::slice::from_ref(&curve), ColourSpace::Srgb, ColourSpace::Srgb);
+        let plain =
+            encode_srgb(count as u32, 1, &data, std::slice::from_ref(&curve), ColourSpace::Srgb, ColourSpace::Srgb);
 
-        let identity = encode_srgb(
-            count as u32,
-            1,
-            &data,
-            std::slice::from_ref(&curve),
-            ColourSpace::Srgb,
-            ColourSpace::Srgb,
-        );
+        let identity =
+            encode_srgb(count as u32, 1, &data, std::slice::from_ref(&curve), ColourSpace::Srgb, ColourSpace::Srgb);
         assert_eq!(plain.as_raw(), identity.as_raw());
 
         let greens: Vec<f32> = vec![0.05, 0.85, 0.08, 0.02, 0.5, 0.05, 0.6, 0.9, 0.1];
         let here = encode_srgb(3, 1, &greens, &[], ColourSpace::Srgb, ColourSpace::Srgb);
         for space in [ColourSpace::AdobeRgb, ColourSpace::DisplayP3, ColourSpace::ProPhoto] {
-            let there =
-                encode_srgb(3, 1, &greens, &[], ColourSpace::Srgb, space);
-            let moved = here
-                .as_raw()
-                .iter()
-                .zip(there.as_raw())
-                .map(|(a, b)| a.abs_diff(*b) as u32)
-                .max()
-                .unwrap_or(0);
+            let there = encode_srgb(3, 1, &greens, &[], ColourSpace::Srgb, space);
+            let moved = here.as_raw().iter().zip(there.as_raw()).map(|(a, b)| a.abs_diff(*b) as u32).max().unwrap_or(0);
             assert!(moved > 8, "{} writes a green differently: {moved}", space.name());
         }
     }
@@ -2305,7 +2365,11 @@ mod tests {
         let tinted = render(Some(WhiteBalance { temperature: 5500.0, tint: 30.0 })).data;
         assert!(tinted[0] != tinted[1], "tint moves green: {:?}", &tinted[..3]);
         assert_eq!((tinted[0] - tinted[1]).signum(), (tinted[2] - tinted[1]).signum(), "against red and blue together");
-        assert_eq!(warm.white_point, Some(WhiteBalance { temperature: 8000.0, tint: 0.0 }), "a mask's shift is from here");
+        assert_eq!(
+            warm.white_point,
+            Some(WhiteBalance { temperature: 8000.0, tint: 0.0 }),
+            "a mask's shift is from here"
+        );
     }
 
     #[test]
@@ -2323,7 +2387,9 @@ mod tests {
         }
         let full = LinearImage::new(width, height, data);
 
-        for (hdr, clarity, texture) in [(40.0, 0.0, 0.0), (0.0, 60.0, 0.0), (0.0, -50.0, 0.0), (0.0, 0.0, 70.0), (30.0, 40.0, 50.0)] {
+        for (hdr, clarity, texture) in
+            [(40.0, 0.0, 0.0), (0.0, 60.0, 0.0), (0.0, -50.0, 0.0), (0.0, 0.0, 70.0), (30.0, 40.0, 50.0)]
+        {
             let mut document = plain();
             let mut basic = document.basic();
             basic.presence.hdr = hdr;
@@ -2338,7 +2404,8 @@ mod tests {
             let from_proxy = proxy_measured.expect("the proxy was measured");
 
             let (x, y, w, h) = (240u32, 180u32, 240u32, 180u32);
-            let region = [x as f32 / width as f32, y as f32 / height as f32, w as f32 / width as f32, h as f32 / height as f32];
+            let region =
+                [x as f32 / width as f32, y as f32 / height as f32, w as f32 / width as f32, h as f32 / height as f32];
             let tile = full.cropped(region, 0.0, Default::default());
 
             let compare = |rendered: &RgbImage| -> (u8, f32) {
@@ -2368,7 +2435,6 @@ mod tests {
             assert!(quick.1 < 0.05, "the quick measurement is as good: {quick:?}");
 
             assert!(proxy.1 < 1.5, "the proxy's is within a level on average: {proxy:?}");
-
         }
     }
 
@@ -2435,7 +2501,9 @@ mod tests {
         let mut checked = 0;
         for rotation in [0.0, 90.0, 180.0, 270.0] {
             for mirrored in [false, true] {
-                for (crop, angle) in [(None, 0.0), (Some([0.1, 0.15, 0.8, 0.7]), 0.0), (Some([0.05, 0.1, 0.9, 0.75]), 3.0)] {
+                for (crop, angle) in
+                    [(None, 0.0), (Some([0.1, 0.15, 0.8, 0.7]), 0.0), (Some([0.05, 0.1, 0.9, 0.75]), 3.0)]
+                {
                     let mut document = plain();
                     document.set_rotation(rotation);
                     document.set_mirrored(mirrored);
@@ -2452,7 +2520,10 @@ mod tests {
                                 }
                             }
                         }
-                        let (want, got) = (cut(&document, &full, region).expect("a tile"), cut(&document, &boxed, region).expect("a tile"));
+                        let (want, got) = (
+                            cut(&document, &full, region).expect("a tile"),
+                            cut(&document, &boxed, region).expect("a tile"),
+                        );
                         assert!(
                             want.data.iter().zip(&got.data).all(|(a, b)| a.to_bits() == b.to_bits()),
                             "{rotation}° mirrored {mirrored} crop {crop:?} at {angle}°, region {region:?}"
@@ -2572,10 +2643,7 @@ mod tests {
 
         let highlight = develop(&document, &bright, &Default::default());
         let highlight = highlight.get_pixel(0, 0).0;
-        assert!(
-            highlight[0] >= highlight[2],
-            "the highlights should render warm: {highlight:?}"
-        );
+        assert!(highlight[0] >= highlight[2], "the highlights should render warm: {highlight:?}");
 
         let plain = develop(&plain(), &dark, &Default::default()).get_pixel(0, 0).0;
         assert_ne!(plain, shadow);
@@ -2602,11 +2670,7 @@ mod tests {
         let before = apply_stack(&document, &grey, 1.0);
         let after = apply_stack(&resolved, &grey, 1.0);
         assert_eq!(before.get_pixel(16, 16)[0], 188, "the fixture is not what it was");
-        assert!(
-            after.get_pixel(16, 16)[0] < 100,
-            "the lasso did nothing: {:?}",
-            after.get_pixel(16, 16)
-        );
+        assert!(after.get_pixel(16, 16)[0] < 100, "the lasso did nothing: {:?}", after.get_pixel(16, 16));
 
         assert_eq!(after.get_pixel(0, 0)[0], 188);
 
@@ -2626,10 +2690,17 @@ mod tests {
         let linear = numa_io::raw::decode_linear_any(std::path::Path::new(&path)).unwrap();
         let plain = Document::new(path.to_string_lossy().into());
         let mut document = plain.clone();
-        document.set_beautify(numa_core::beautify::Beautify { spots: 100.0, skin: 100.0, evenness: 100.0, red_eye: 100.0, teeth: 100.0 });
+        document.set_beautify(numa_core::beautify::Beautify {
+            spots: 100.0,
+            skin: 100.0,
+            evenness: 100.0,
+            red_eye: 100.0,
+            teeth: 100.0,
+        });
 
         let proxy = linear.downscaled(2400).unwrap_or_else(|| linear.clone());
-        let frame = apply_stack(&mask_geometry(&document), to_working_space(&document, &proxy, &RenderInputs::default()), 1.0);
+        let frame =
+            apply_stack(&mask_geometry(&document), to_working_space(&document, &proxy, &RenderInputs::default()), 1.0);
         let mut open = document.clone();
         open.faces = portraits(&numa_cull::faces::detect(&frame).unwrap(), &frame);
         assert!(!open.faces.is_empty(), "no face in {path:?}");
@@ -2639,7 +2710,9 @@ mod tests {
 
         let settings = ExportSettings { size: Size::LongEdge(1200), ..Default::default() };
         let export = |document: &Document| {
-            let Developed::Eight(frame) = develop(document, &linear, &Default::default(), &settings) else { unreachable!() };
+            let Developed::Eight(frame) = develop(document, &linear, &Default::default(), &settings) else {
+                unreachable!()
+            };
             frame
         };
         let differ = |a: &RgbImage, b: &RgbImage| a.as_raw().iter().zip(b.as_raw()).filter(|(a, b)| a != b).count();
@@ -2648,7 +2721,10 @@ mod tests {
         assert!(retouched > 0, "the retouching does nothing to this face");
         let exported = export(&with_masks_resolved(&stored, &linear));
         let off = differ(&exported, &on_screen);
-        assert!(off * 10 < retouched, "the export is not what the editor shows: {off} values off, the retouching moves {retouched}");
+        assert!(
+            off * 10 < retouched,
+            "the export is not what the editor shows: {off} values off, the retouching moves {retouched}"
+        );
     }
 
     #[test]
@@ -2656,13 +2732,8 @@ mod tests {
         const CLIP: f32 = 2.4;
         let multipliers = [1.79, 1.0, 1.89];
         let lowest = 1.0;
-        let balance = |camera: [f32; 3]| {
-            [
-                camera[0] * multipliers[0],
-                camera[1] * multipliers[1],
-                camera[2] * multipliers[2],
-            ]
-        };
+        let balance =
+            |camera: [f32; 3]| [camera[0] * multipliers[0], camera[1] * multipliers[1], camera[2] * multipliers[2]];
 
         let blown = [CLIP, CLIP, CLIP];
         let out = neutralise_clipping(balance(blown), &blown, Some(CLIP), lowest);
@@ -2672,9 +2743,7 @@ mod tests {
         );
 
         let mostly = [CLIP * 0.8, CLIP * 0.95, CLIP];
-        let spread = |pixel: [f32; 3]| {
-            pixel[0].max(pixel[1]).max(pixel[2]) / pixel[0].min(pixel[1]).min(pixel[2])
-        };
+        let spread = |pixel: [f32; 3]| pixel[0].max(pixel[1]).max(pixel[2]) / pixel[0].min(pixel[1]).min(pixel[2]);
         let out = neutralise_clipping(balance(mostly), &mostly, Some(CLIP), lowest);
         assert!(spread(balance(mostly)) > 1.9, "the test case is not coloured to begin with");
         assert!(spread(out) < 1.15, "a blown sky kept its cast: {out:?}");
@@ -2684,10 +2753,7 @@ mod tests {
         assert!(out[0] > out[1] * 3.0 && out[0] > out[2] * 3.0, "{out:?}");
 
         let ordinary = [0.5, 0.6, 0.55];
-        assert_eq!(
-            neutralise_clipping(balance(ordinary), &ordinary, Some(CLIP), lowest),
-            balance(ordinary)
-        );
+        assert_eq!(neutralise_clipping(balance(ordinary), &ordinary, Some(CLIP), lowest), balance(ordinary));
     }
 
     #[test]
@@ -2789,7 +2855,7 @@ mod tests {
         resolve_mask(&mut mask, None, None, None, 32, 32);
         assert!(mask.weight(0.25, 0.9) > 0.8, "the gradient where nobody is");
         assert!(mask.weight(0.75, 0.9) < 0.05, "the person was not cut out");
-        assert_eq!(models_needed(&[mask]).0, true, "a cut needs the semantic model");
+        assert!(models_needed(&[mask]).0, "a cut needs the semantic model");
     }
 
     #[test]
@@ -2802,19 +2868,28 @@ mod tests {
         let edits: Vec<(&str, Box<dyn Fn(&mut Mask)>)> = vec![
             ("mixer", Box::new(|mask: &mut Mask| mask.mixer.bands[1][1] = -100.0)),
             ("black and white", Box::new(|mask: &mut Mask| mask.mixer.monochrome = true)),
-            ("grade", Box::new(|mask: &mut Mask| {
-                mask.grading.global.hue = 220.0;
-                mask.grading.global.saturation = 80.0;
-            })),
-            ("red curve", Box::new(|mask: &mut Mask| {
-                mask.channel_curves[0] = numa_core::curve::Curve::new(vec![[0.0, 0.0], [0.5, 0.2], [1.0, 1.0]]);
-            })),
+            (
+                "grade",
+                Box::new(|mask: &mut Mask| {
+                    mask.grading.global.hue = 220.0;
+                    mask.grading.global.saturation = 80.0;
+                }),
+            ),
+            (
+                "red curve",
+                Box::new(|mask: &mut Mask| {
+                    mask.channel_curves[0] = numa_core::curve::Curve::new(vec![[0.0, 0.0], [0.5, 0.2], [1.0, 1.0]]);
+                }),
+            ),
             ("colour", Box::new(|mask: &mut Mask| mask.colour = Tint { hue: 200.0, saturation: 80.0 })),
-            ("point colour", Box::new(|mask: &mut Mask| {
-                let mut point = numa_core::point::PointColour::picked(colour);
-                point.saturation = -100.0;
-                mask.point_colours.points.push(point);
-            })),
+            (
+                "point colour",
+                Box::new(|mask: &mut Mask| {
+                    let mut point = numa_core::point::PointColour::picked(colour);
+                    point.saturation = -100.0;
+                    mask.point_colours.points.push(point);
+                }),
+            ),
         ];
         for (name, edit) in edits {
             let mut mask = Mask::new(Shape::Linear { from: [0.6, 0.5], to: [0.7, 0.5] });
@@ -2864,10 +2939,7 @@ mod tests {
         let rendered = develop(&document, &flat, &Default::default());
         let untouched = develop(&plain(), &flat, &Default::default());
 
-        assert!(
-            rendered.get_pixel(4, 360)[0] < untouched.get_pixel(4, 360)[0] / 2,
-            "inside the circle is darkened"
-        );
+        assert!(rendered.get_pixel(4, 360)[0] < untouched.get_pixel(4, 360)[0] / 2, "inside the circle is darkened");
         for y in [0u32, 100, 200] {
             assert_eq!(
                 rendered.get_pixel(4, y)[0],
@@ -2884,7 +2956,13 @@ mod tests {
         let (width, height) = (240usize, 160usize);
         let flat = LinearImage::new(width as u32, height as u32, vec![MIDDLE_GREY; width * height * 3]);
         let checker: Vec<f32> = (0..width * height * 3)
-            .map(|i| if ((i / 3) % width / 2 + (i / 3) / width / 2) % 2 == 0 { MIDDLE_GREY * 0.5 } else { MIDDLE_GREY * 1.5 })
+            .map(|i| {
+                if ((i / 3) % width / 2 + (i / 3) / width / 2) % 2 == 0 {
+                    MIDDLE_GREY * 0.5
+                } else {
+                    MIDDLE_GREY * 1.5
+                }
+            })
             .collect();
         let detailed = LinearImage::new(width as u32, height as u32, checker);
         for amount in [-100.0, -20.0, 20.0, 100.0] {
@@ -2900,7 +2978,11 @@ mod tests {
             let out = develop(&document, &detailed, &Default::default());
             let untouched = develop(&plain(), &detailed, &Default::default());
             let step = |image: &image::RgbImage| {
-                (120..168u32).flat_map(|x| (76..84u32).map(move |y| (x, y))).map(|(x, y)| (image.get_pixel(x, y)[0] as i32 - image.get_pixel(x + 1, y)[0] as i32).abs()).max().unwrap()
+                (120..168u32)
+                    .flat_map(|x| (76..84u32).map(move |y| (x, y)))
+                    .map(|(x, y)| (image.get_pixel(x, y)[0] as i32 - image.get_pixel(x + 1, y)[0] as i32).abs())
+                    .max()
+                    .unwrap()
             };
             assert!(step(&untouched) > 40, "the checker is there to hide");
             assert!(step(&out) <= 3, "{amount}: a step of {} left", step(&out));
@@ -2947,10 +3029,7 @@ mod tests {
         for x in 0..4 {
             let from_full = full.get_pixel(x + 4, 0)[0] as i32;
             let from_tile = tile.get_pixel(x, 0)[0] as i32;
-            assert!(
-                (from_full - from_tile).abs() <= 2,
-                "column {x}: whole frame {from_full}, tile {from_tile}"
-            );
+            assert!((from_full - from_tile).abs() <= 2, "column {x}: whole frame {from_full}, tile {from_tile}");
         }
     }
 
@@ -2969,10 +3048,7 @@ mod tests {
             let mut document = plain();
             assert!(tiles_cleanly(&document), "a plain document tiles");
             document.set_masks(vec![mask]);
-            assert!(
-                !tiles_cleanly(&document),
-                "a mask carrying {name} must send the renderer to the whole frame"
-            );
+            assert!(!tiles_cleanly(&document), "a mask carrying {name} must send the renderer to the whole frame");
         }
 
         let mut mask = Mask::new(Shape::Linear { from: [0.0, 0.5], to: [1.0, 0.5] });
@@ -3085,10 +3161,7 @@ mod tests {
         for x in 4..columns / 2 {
             let from_full = full.get_pixel((x + columns / 2) as u32, 0)[0] as i32;
             let from_tile = tile.get_pixel(x as u32, 0)[0] as i32;
-            assert!(
-                (from_full - from_tile).abs() <= 2,
-                "column {x}: whole frame {from_full}, tile {from_tile}"
-            );
+            assert!((from_full - from_tile).abs() <= 2, "column {x}: whole frame {from_full}, tile {from_tile}");
         }
     }
 
@@ -3112,12 +3185,7 @@ mod tests {
         assert!(spots_within(&document, WHOLE_FRAME, LANDSCAPE), "but it is in the frame");
 
         document.set_retouch(Retouch {
-            spots: vec![Spot {
-                at: [0.75, 0.5],
-                from: [0.9, 0.5],
-                radius: 0.03,
-                ..Default::default()
-            }],
+            spots: vec![Spot { at: [0.75, 0.5], from: [0.9, 0.5], radius: 0.03, ..Default::default() }],
         });
         assert!(spots_within(&document, right, LANDSCAPE));
 
@@ -3157,18 +3225,12 @@ mod tests {
         let green = rgb(0.05, 0.4, 0.05);
         let before = develop(&plain(), &green, &Default::default()).get_pixel(0, 0).0;
         let after = develop(&document, &green, &Default::default()).get_pixel(0, 0).0;
-        assert!(
-            spread(after) < spread(before) / 2,
-            "green kept its colour: {before:?} then {after:?}"
-        );
+        assert!(spread(after) < spread(before) / 2, "green kept its colour: {before:?} then {after:?}");
 
         let red = rgb(0.4, 0.05, 0.05);
         let before = develop(&plain(), &red, &Default::default()).get_pixel(0, 0).0;
         let after = develop(&document, &red, &Default::default()).get_pixel(0, 0).0;
-        assert!(
-            (spread(after) - spread(before)).abs() < 8,
-            "red followed the green band: {before:?} then {after:?}"
-        );
+        assert!((spread(after) - spread(before)).abs() < 8, "red followed the green band: {before:?} then {after:?}");
 
         let mut clean = plain();
         clean.set_mixer(Mixer::default());
@@ -3198,7 +3260,10 @@ mod tests {
         assert_eq!(grey_of(&document, &red), red_grey, "Blue −100 moved the red");
 
         let mut toned = document.clone();
-        toned.set_grading(Grading { global: Range { hue: 40.0, saturation: 60.0, ..Range::default() }, ..Grading::default() });
+        toned.set_grading(Grading {
+            global: Range { hue: 40.0, saturation: 60.0, ..Range::default() },
+            ..Grading::default()
+        });
         let pixel = develop(&toned, &red, &Default::default()).get_pixel(0, 0).0;
         assert!(pixel[0] > pixel[2] + 5, "the grade did not tone the grey: {pixel:?}");
     }
@@ -3270,10 +3335,7 @@ mod tests {
 
         document.set_curve(Curve::identity());
         assert!(document.operations.is_empty());
-        assert_eq!(
-            red(&document, &grey(MIDDLE_GREY)),
-            red(&plain(), &grey(MIDDLE_GREY))
-        );
+        assert_eq!(red(&document, &grey(MIDDLE_GREY)), red(&plain(), &grey(MIDDLE_GREY)));
     }
 
     #[test]
@@ -3315,9 +3377,7 @@ mod tests {
             data[index * 3] = index as f32;
         }
         let image = LinearImage::new(3, 2, data);
-        let at = |turned: &LinearImage, x: u32, y: u32| {
-            turned.data[((y * turned.width + x) * 3) as usize] as i32
-        };
+        let at = |turned: &LinearImage, x: u32, y: u32| turned.data[((y * turned.width + x) * 3) as usize] as i32;
 
         let mut document = Document::new("x".into());
         document.set_rotation(90.0);
@@ -3332,11 +3392,7 @@ mod tests {
 
         document.set_rotation(270.0);
         let turned = geometry_of(&document, &image).expect("a turn is a change");
-        assert_eq!(
-            [at(&turned, 0, 0), at(&turned, 1, 0), at(&turned, 0, 2)],
-            [2, 5, 0],
-            "-90 must turn it left"
-        );
+        assert_eq!([at(&turned, 0, 0), at(&turned, 1, 0), at(&turned, 0, 2)], [2, 5, 0], "-90 must turn it left");
 
         document.set_rotation(180.0);
         let turned = geometry_of(&document, &image).expect("a turn is a change");
@@ -3424,11 +3480,7 @@ mod tests {
 
         assert_eq!(red(&saturated, &grey(0.4)), red(&plain(), &grey(0.4)));
 
-        let grey_out = develop(
-            &with(Basic::with(|b| b.presence.saturation = -100.0)),
-            &colour,
-            &Default::default(),
-        );
+        let grey_out = develop(&with(Basic::with(|b| b.presence.saturation = -100.0)), &colour, &Default::default());
         let pixel = grey_out.get_pixel(0, 0);
         assert_eq!(pixel[0], pixel[1]);
         assert_eq!(pixel[1], pixel[2]);
@@ -3444,8 +3496,10 @@ mod tests {
             p[0] as i32 - p[2] as i32
         };
 
-        let muted_gain = spread(&develop(&vibrant, &muted, &Default::default())) - spread(&develop(&plain(), &muted, &Default::default()));
-        let vivid_gain = spread(&develop(&vibrant, &vivid, &Default::default())) - spread(&develop(&plain(), &vivid, &Default::default()));
+        let muted_gain = spread(&develop(&vibrant, &muted, &Default::default()))
+            - spread(&develop(&plain(), &muted, &Default::default()));
+        let vivid_gain = spread(&develop(&vibrant, &vivid, &Default::default()))
+            - spread(&develop(&plain(), &vivid, &Default::default()));
         assert!(
             muted_gain > vivid_gain,
             "vibrance must push muted colour harder: muted {muted_gain}, vivid {vivid_gain}"
@@ -3455,13 +3509,13 @@ mod tests {
     #[test]
     fn blown_highlights_desaturate_instead_of_shifting_hue() {
 
-        let clipped = develop(&plain(), &rgb(4.0, 1.4, 1.1), &Default::default());
+        let clipped = develop(&plain(), rgb(4.0, 1.4, 1.1), &Default::default());
         let pixel = clipped.get_pixel(0, 0);
         let spread = pixel[0] as i32 - pixel[2] as i32;
         assert!(spread < 40, "blown highlight kept a {spread}/255 colour cast: {pixel:?}");
         assert!(pixel[0] > 200, "and it should still read as a highlight");
 
-        let below = develop(&plain(), &rgb(0.4, 0.14, 0.11), &Default::default());
+        let below = develop(&plain(), rgb(0.4, 0.14, 0.11), &Default::default());
         let below_spread = below.get_pixel(0, 0)[0] as i32 - below.get_pixel(0, 0)[2] as i32;
         assert!(below_spread > spread, "a mid-tone must keep more colour than a blown one");
     }
@@ -3473,10 +3527,7 @@ mod tests {
         assert_eq!(red(&plain(), &blown), 255, "starts at display white");
 
         let recovered = with(Basic::with(|b| b.tone.highlights = -100.0));
-        assert!(
-            red(&recovered, &blown) < 255,
-            "highlight recovery found nothing above white to pull back"
-        );
+        assert!(red(&recovered, &blown) < 255, "highlight recovery found nothing above white to pull back");
 
         let bright = grey(2.0);
         assert!(red(&recovered, &bright) < red(&plain(), &bright));

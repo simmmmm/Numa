@@ -117,7 +117,8 @@ mod tests {
     use super::*;
 
     fn small() -> Tokenizer {
-        let mut vocab: Vec<String> = ["<pad>", "<eos>", "<unk>", "b", "c", "▁", "ab", "abc", "▁a", "a"].map(String::from).to_vec();
+        let mut vocab: Vec<String> =
+            ["<pad>", "<eos>", "<unk>", "b", "c", "▁", "ab", "abc", "▁a", "a"].map(String::from).to_vec();
 
         vocab.extend((0..=255u8).filter(|byte| *byte != b'{').map(|byte| format!("<0x{byte:02X}>")));
         let json = serde_json::json!({
@@ -170,7 +171,10 @@ mod tests {
             ("<pad>", &[0]),
             ("sunset <b>beach</b> at dusk", &[78231, 235248, 201, 54901, 210, 696, 68171]),
             ("[@BOS@]", &[40341, 14084, 235348, 235307]),
-            ("a\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nb", &[235250, 138, 116, 235268]),
+            (
+                "a\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nb",
+                &[235250, 138, 116, 235268],
+            ),
             ("<3 foto's", &[235322, 235304, 3775, 235303, 235256]),
         ] {
             let ids = tokenizer.encode(text);
@@ -183,11 +187,14 @@ mod tests {
     #[ignore]
     fn gives_hugging_faces_ids_for_a_corpus() {
         let tokenizer = Tokenizer::load(Path::new(&std::env::var("SIGLIP_TOKENIZER").unwrap())).unwrap();
-        let corpus: Vec<(String, Vec<i64>)> = serde_json::from_slice(&std::fs::read(std::env::var("SIGLIP_CORPUS").unwrap()).unwrap()).unwrap();
+        let corpus: Vec<(String, Vec<i64>)> =
+            serde_json::from_slice(&std::fs::read(std::env::var("SIGLIP_CORPUS").unwrap()).unwrap()).unwrap();
         let different: Vec<String> = corpus
             .iter()
             .filter(|(text, want)| tokenizer.encode(text) != *want)
-            .map(|(text, want)| format!("{text:?}: want {:?} got {:?}", &want[..8.min(want.len())], &tokenizer.encode(text)[..8]))
+            .map(|(text, want)| {
+                format!("{text:?}: want {:?} got {:?}", &want[..8.min(want.len())], &tokenizer.encode(text)[..8])
+            })
             .collect();
         assert!(different.is_empty(), "{} of {} differ:\n{}", different.len(), corpus.len(), different.join("\n"));
     }

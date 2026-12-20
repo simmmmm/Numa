@@ -44,6 +44,77 @@ struct Gpu {
 
 static GPU: OnceLock<Gpu> = OnceLock::new();
 
+static GRAPHS: OnceLock<PathBuf> = OnceLock::new();
+
+const KEEP_GRAPH: &[&str] = &["birefnet_f32.onnx", "birefnet.onnx"];
+
+pub fn keep_graphs(dir: &Path) {
+    let _ = GRAPHS.set(dir.to_path_buf());
+}
+
+fn kept_graph(path: &Path, size: Option<(usize, usize)>) -> Option<PathBuf> {
+    let dir = GRAPHS.get()?;
+    let name = path.file_name()?.to_str()?;
+    if !KEEP_GRAPH.contains(&name) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok()?;
+    let time = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let size = size.map_or("any".to_string(), |(height, width)| format!("{height}x{width}"));
+    let stem = name.trim_end_matches(".onnx");
+    Some(dir.join(format!("{stem}-{}-{time}-{size}-{}.onnx", meta.len(), env!("CARGO_PKG_VERSION"))))
+}
+
+fn forget_older(kept: &Path) {
+    let (Some(dir), Some(name)) = (kept.parent(), kept.file_name().and_then(|name| name.to_str())) else { return };
+    let stem = &name[..name.find('-').unwrap_or(name.len()) + 1];
+    for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if old.file_name().to_string_lossy().starts_with(stem) && old.path() != kept {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+}
+
+fn from_kept(builder: &ort::session::builder::SessionBuilder, path: &Path, kept: &Path) -> Option<Session> {
+    if kept.is_file() {
+        let built = builder
+            .clone()
+            .with_optimization_level(GraphOptimizationLevel::Disable)
+            .map_err(|err| err.to_string())
+            .and_then(|mut builder| builder.commit_from_file(kept).map_err(|err| err.to_string()));
+        return match built {
+            Ok(session) => Some(session),
+            Err(err) => {
+                log::warn!("{}: the kept graph would not build: {err}", kept.display());
+                let _ = std::fs::remove_file(kept);
+                None
+            }
+        };
+    }
+    let dir = kept.parent()?;
+    std::fs::create_dir_all(dir).ok()?;
+    let partial = kept.with_extension(format!("{}.partial", std::process::id()));
+    let built = builder
+        .clone()
+        .with_optimized_model_path(&partial)
+        .map_err(|err| err.to_string())
+        .and_then(|mut builder| builder.commit_from_file(path).map_err(|err| err.to_string()));
+    match built {
+        Ok(session) => {
+            if std::fs::rename(&partial, kept).is_err() {
+                let _ = std::fs::remove_file(&partial);
+            }
+            forget_older(kept);
+            Some(session)
+        }
+        Err(err) => {
+            log::warn!("{}: its graph is not kept: {err}", path.display());
+            let _ = std::fs::remove_file(&partial);
+            None
+        }
+    }
+}
+
 static REPORT: Mutex<Option<String>> = Mutex::new(None);
 
 pub struct Model {
@@ -272,9 +343,7 @@ impl Model {
         let _card = self.on_card.then(|| CARD.write().unwrap_or_else(|poisoned| poisoned.into_inner()));
         let mut session = self.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let outputs = session.run(&values[..])?;
-        (0..outputs.len())
-            .map(|index| outputs[index].try_extract_array::<f32>().map(|view| view.to_owned()))
-            .collect()
+        (0..outputs.len()).map(|index| outputs[index].try_extract_array::<f32>().map(|view| view.to_owned())).collect()
     }
 }
 
@@ -325,8 +394,7 @@ fn gpu_registered() -> bool {
             log::warn!("no GPU: the safe-mode marker could not be written: {err}");
             return false;
         }
-        match environment().and_then(|env| env.register_ep_library(WEBGPU, &gpu.plugin))
-        {
+        match environment().and_then(|env| env.register_ep_library(WEBGPU, &gpu.plugin)) {
             Ok(_) => true,
             Err(err) => {
                 log::warn!("no GPU: {} could not be registered: {err}", gpu.plugin.display());
@@ -400,7 +468,9 @@ fn build(path: &Path, on_gpu: bool, size: Option<(usize, usize)>, threads: usize
         builder = builder.with_dimension_override("batch_size", 1)?.with_dimension_override("batch", 1)?;
 
         if let Some((height, width)) = size {
-            builder = builder.with_dimension_override("height", height as i64)?.with_dimension_override("width", width as i64)?;
+            builder = builder
+                .with_dimension_override("height", height as i64)?
+                .with_dimension_override("width", width as i64)?;
         }
     }
 
@@ -425,7 +495,8 @@ fn build(path: &Path, on_gpu: bool, size: Option<(usize, usize)>, threads: usize
                 .with_model_format(ModelFormat::MLProgram)
                 .with_compute_units(units)
                 .with_model_cache_dir(compiled.display());
-            let mut with_core_ml = builder.clone().with_execution_providers([coreml.build()]).map_err(|err| err.to_string())?;
+            let mut with_core_ml =
+                builder.clone().with_execution_providers([coreml.build()]).map_err(|err| err.to_string())?;
             with_core_ml.commit_from_file(path).map_err(|err| err.to_string())
         });
         let refused = match tried {
@@ -445,6 +516,11 @@ fn build(path: &Path, on_gpu: bool, size: Option<(usize, usize)>, threads: usize
 
     if !on_gpu && path.file_name().is_some_and(|name| LEAN.iter().any(|lean| name == *lean)) {
         builder = builder.with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])?;
+    }
+    if let Some(kept) = kept_graph(path, size).filter(|_| on_gpu) {
+        if let Some(session) = from_kept(&builder, path, &kept) {
+            return Ok(session);
+        }
     }
     builder.commit_from_file(path)
 }
@@ -507,9 +583,21 @@ fn core_ml_markers() -> std::path::PathBuf {
 const RUNGS: &[&str] = &["all", "cpu-and-neural-engine"];
 
 #[cfg(any(target_os = "ios", test))]
+const NEVER_ON_THE_GPU: &[&str] = &["scunet_color_real_psnr.onnx", "scunet_color_real_psnr_fp16.onnx"];
+
+#[cfg(any(target_os = "ios", test))]
+fn rungs(model: &str) -> &'static [&'static str] {
+    if NEVER_ON_THE_GPU.contains(&model) {
+        &RUNGS[1..]
+    } else {
+        RUNGS
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
 fn on_a_rung<T>(markers: &Path, model: &str, mut attempt: impl FnMut(&str) -> Result<T, String>) -> Result<T, String> {
     let mut why = "Core ML crashed on every setting here before".to_string();
-    for rung in RUNGS {
+    for rung in rungs(model) {
         let marker = markers.join(format!("{model}.{rung}"));
         if marker.exists() {
             continue;
@@ -538,6 +626,25 @@ fn threads() -> usize {
 mod tests {
     use super::on_gpu;
     use std::path::Path;
+
+    #[test]
+    fn a_new_graph_forgets_the_old_ones() {
+        let dir = std::env::temp_dir().join(format!("numa-graphs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names =
+            ["birefnet_f32-1-2-any-0.1.onnx", "birefnet_f32-1-2-any-0.2.4.partial", "birefnet-9-9-any-0.2.onnx"];
+        for name in names {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let kept = dir.join("birefnet_f32-1-2-any-0.2.onnx");
+        std::fs::write(&kept, b"").unwrap();
+        super::forget_older(&kept);
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["birefnet-9-9-any-0.2.onnx", "birefnet_f32-1-2-any-0.2.onnx"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn idle_models_are_let_go() {
@@ -590,6 +697,22 @@ mod tests {
         let refused = |_: &str| -> Result<String, String> { Err("refused".into()) };
         assert_eq!(super::on_a_rung(&markers, "sharpen.onnx", refused), Err("refused".into()));
         assert_eq!(super::on_a_rung(&markers, "sharpen.onnx", fine), Ok("all".into()), "an error is no crash");
+        let _ = std::fs::remove_dir_all(&markers);
+    }
+
+    #[test]
+    fn denoise_never_tries_the_gpu() {
+        let markers = std::env::temp_dir().join(format!("numa-coreml-denoise-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&markers);
+        let crash = |rung: &str| -> Result<String, String> { panic!("Core ML died on {rung}") };
+        let fine = |rung: &str| -> Result<String, String> { Ok(rung.to_string()) };
+
+        for model in super::NEVER_ON_THE_GPU {
+            assert_eq!(super::on_a_rung(&markers, model, fine), Ok("cpu-and-neural-engine".into()), "{model}");
+            assert!(std::panic::catch_unwind(|| super::on_a_rung(&markers, model, crash)).is_err());
+            assert!(super::on_a_rung(&markers, model, fine).is_err(), "{model}: the processor's turn");
+        }
+        assert_eq!(super::on_a_rung(&markers, "lama_fp32.onnx", fine), Ok("all".into()), "the others keep the GPU");
         let _ = std::fs::remove_dir_all(&markers);
     }
 

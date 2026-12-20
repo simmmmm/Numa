@@ -43,7 +43,13 @@ impl Frame {
 
     pub fn sizes(&self, half: bool, staging: u64) -> Sizes {
         let plane = self.pixels * if half { 2 } else { 4 };
-        let dead = [(Home::Mosaic, self.mosaic), (Home::Sites, self.sites), (Home::Work, self.work), (Home::Drv, self.drv), (Home::Homo, self.homo)];
+        let dead = [
+            (Home::Mosaic, self.mosaic),
+            (Home::Sites, self.sites),
+            (Home::Work, self.work),
+            (Home::Drv, self.drv),
+            (Home::Homo, self.homo),
+        ];
         let mut taken = Vec::new();
         let mut home = |candidates: &[Home]| {
             let found = dead
@@ -61,7 +67,8 @@ impl Frame {
             false => [Home::Own; 3],
         };
         let own = |homes: &[Home; 3]| homes.iter().filter(|home| **home == Home::Own).count() as u64 * plane;
-        let fixed = [self.mosaic, self.sites, self.work, self.drv, self.homo, self.chunk, self.samples, self.table, staging];
+        let fixed =
+            [self.mosaic, self.sites, self.work, self.drv, self.homo, self.chunk, self.samples, self.table, staging];
         let need = fixed.iter().sum::<u64>() + own(&lin) + if self.bent { own(&bent) } else { 0 };
         let largest = fixed.into_iter().chain([plane]).max().unwrap_or(0);
         Sizes { half, plane, lin, bent, need, largest }
@@ -75,7 +82,10 @@ impl Frame {
             return Ok(full);
         }
         let half = self.sizes(true, staging);
-        if (may_round || crate::half_always()) && gpu.device.features().contains(wgpu::Features::SHADER_F16) && fits(&half) {
+        if (may_round || crate::half_always())
+            && gpu.device.features().contains(wgpu::Features::SHADER_F16)
+            && fits(&half)
+        {
             return Ok(half);
         }
         log::info!(
@@ -114,7 +124,12 @@ impl Buffers {
 
         let back = storage | if gpu.mapped { wgpu::BufferUsages::MAP_READ } else { wgpu::BufferUsages::COPY_SRC };
         let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
-            gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.max(16), usage, mapped_at_creation: false })
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size.max(16),
+                usage,
+                mapped_at_creation: false,
+            })
         };
         let sites = buffer("sites", frame.sites, storage);
         let work = buffer("work", frame.work, storage);
@@ -163,7 +178,14 @@ impl Buffers {
         ]
     }
 
-    fn group(&self, gpu: &Gpu, first: [&wgpu::Buffer; 7], lin: [&wgpu::Buffer; 3], bent: [&wgpu::Buffer; 3], last: [&wgpu::Buffer; 3]) -> wgpu::BindGroup {
+    fn group(
+        &self,
+        gpu: &Gpu,
+        first: [&wgpu::Buffer; 7],
+        lin: [&wgpu::Buffer; 3],
+        bent: [&wgpu::Buffer; 3],
+        last: [&wgpu::Buffer; 3],
+    ) -> wgpu::BindGroup {
         let entries: Vec<_> = first
             .into_iter()
             .chain(lin)
@@ -173,17 +195,27 @@ impl Buffers {
             .map(|(binding, buffer)| wgpu::BindGroupEntry {
                 binding: binding as u32,
                 resource: match binding {
-                    1 => wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset: 0, size: wgpu::BufferSize::new(16) }),
+                    1 => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer,
+                        offset: 0,
+                        size: wgpu::BufferSize::new(16),
+                    }),
                     _ => buffer.as_entire_binding(),
                 },
             })
             .collect();
-        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("develop"), layout: &gpu.layout, entries: &entries })
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("develop"),
+            layout: &gpu.layout,
+            entries: &entries,
+        })
     }
 
     pub fn destroy(&self) {
         let planes = self.lin.iter().chain(&self.bent);
-        for buffer in [&self.mosaic, &self.sites, &self.work, &self.drv, &self.homo, &self.samp].into_iter().chain(planes) {
+        for buffer in
+            [&self.mosaic, &self.sites, &self.work, &self.drv, &self.homo, &self.samp].into_iter().chain(planes)
+        {
             buffer.destroy();
         }
     }
@@ -205,7 +237,18 @@ mod tests {
 
     fn bayer(w: u64, h: u64) -> Frame {
         let n = w * h;
-        Frame { mosaic: 2 * n, sites: 4 * n, work: 4 * n, drv: 0, homo: 0, pixels: n, bent: true, chunk: 64 * MB, samples: 12 * n / 37, table: MB }
+        Frame {
+            mosaic: 2 * n,
+            sites: 4 * n,
+            work: 4 * n,
+            drv: 0,
+            homo: 0,
+            pixels: n,
+            bent: true,
+            chunk: 64 * MB,
+            samples: 12 * n / 37,
+            table: MB,
+        }
     }
 
     #[test]

@@ -82,8 +82,10 @@ fn thumbnails_moved(state: &App, watch: &ThumbnailWatch) {
             glib::timeout_add_local_once(
                 BUSY_AFTER,
                 glib::clone!(
-                    #[strong] state,
-                    #[strong] watch,
+                    #[strong]
+                    state,
+                    #[strong]
+                    watch,
                     move || thumbnails_moved(&state, &watch)
                 ),
             );
@@ -132,10 +134,12 @@ fn strip_in_sight(state: &App) -> Option<(usize, usize)> {
     let live = state.filmstrip.live.borrow();
     let mut seen = live.iter().filter(|(_, frame)| {
         frame.is_mapped()
-            && frame.compute_bounds(strip).is_some_and(|bounds| bounds.x() + bounds.width() >= 0.0 && bounds.x() <= width)
+            && frame
+                .compute_bounds(strip)
+                .is_some_and(|bounds| bounds.x() + bounds.width() >= 0.0 && bounds.x() <= width)
     });
     let first = *seen.next()?.0;
-    Some((first, seen.last().map_or(first, |(index, _)| *index)))
+    Some((first, seen.next_back().map_or(first, |(index, _)| *index)))
 }
 
 fn lazy_of(state: &App, which: List) -> &Rc<RefCell<Vec<LazyThumb>>> {
@@ -188,14 +192,21 @@ fn sweep(state: &App, which: List, (first, last): (usize, usize), fit: u32) {
 
         let edits = edited.then(|| state.catalog.edits_json(id).ok().flatten()).flatten();
 
-        let rendered = edits
-            .as_deref()
-            .is_some_and(|edits| numa::io::thumbs::is_cached(&path, mtime, edge, Some(edits)));
+        let rendered =
+            edits.as_deref().is_some_and(|edits| numa::io::thumbs::is_cached(&path, mtime, edge, Some(edits)));
         if edits.is_some() && !rendered {
             let (state, asked) = (state.clone(), path.clone());
-            thumbnail::load_thumbnail_while(&path, mtime, edge, None, fit_to, || true, move |texture| {
-                arrived(&state, which, index, &asked, texture, true);
-            });
+            thumbnail::load_thumbnail_while(
+                &path,
+                mtime,
+                edge,
+                None,
+                fit_to,
+                || true,
+                move |texture| {
+                    arrived(&state, which, index, &asked, texture, true);
+                },
+            );
         }
 
         let (wanted_list, wanted_path) = (list.clone(), path.clone());
@@ -210,7 +221,12 @@ fn sweep(state: &App, which: List, (first, last): (usize, usize), fit: u32) {
     }
 }
 
-fn bands(edge: u32, fit_to: Option<u32>, (first, last): (usize, usize), count: usize) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+fn bands(
+    edge: u32,
+    fit_to: Option<u32>,
+    (first, last): (usize, usize),
+    count: usize,
+) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
     let held_edge = fit_to.map_or(edge, |fit| fit.min(edge));
     let shrink = |cards: usize| {
         let fewer = cards as f32 * (GRID_THUMB_EDGE as f32 / held_edge as f32).powi(2).min(1.0);
@@ -317,26 +333,28 @@ pub(super) fn save_edits(state: &App, when: Saving) {
             return;
         }
         match &photo.source {
-            Source::Photo { id, path } => state.catalog.save_edits(*id, &photo.document).map_err(String::from).and_then(|()| {
+            Source::Photo { id, path } => {
+                state.catalog.save_edits(*id, &photo.document).map_err(String::from).and_then(|()| {
 
-                if photo.history.is_kept() {
-                    return Ok(());
-                }
+                    if photo.history.is_kept() {
+                        return Ok(());
+                    }
 
-                let states: Vec<Document> = photo
-                    .history
-                    .states
-                    .iter()
-                    .map(|step| {
-                        let mut document = Document::new(path.to_string_lossy().to_string());
-                        step.restore(&mut document);
-                        document
-                    })
-                    .collect();
-                state.catalog.save_history(*id, &states, photo.history.position)?;
-                photo.history.mark_kept();
-                Ok(())
-            }),
+                    let states: Vec<Document> = photo
+                        .history
+                        .states
+                        .iter()
+                        .map(|step| {
+                            let mut document = Document::new(path.to_string_lossy().to_string());
+                            step.restore(&mut document);
+                            document
+                        })
+                        .collect();
+                    state.catalog.save_history(*id, &states, photo.history.position)?;
+                    photo.history.mark_kept();
+                    Ok(())
+                })
+            }
             Source::Bracket { .. } => Ok(()),
         }
     };
@@ -385,7 +403,10 @@ pub(super) fn save_edits(state: &App, when: Saving) {
                 })
                 .await;
                 if let Some(asked) = asked {
-                    log::info!("card's picture on the way out, {from}, in {:.1} ms off the main thread", asked.elapsed().as_secs_f32() * 1000.0);
+                    log::info!(
+                        "card's picture on the way out, {from}, in {:.1} ms off the main thread",
+                        asked.elapsed().as_secs_f32() * 1000.0
+                    );
                 }
                 if let Some((id, edited)) = touched {
                     refresh_thumbnail(&state, id, edited);

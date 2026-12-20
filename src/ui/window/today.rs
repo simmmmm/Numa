@@ -9,8 +9,6 @@ const STRIP: usize = 6;
 
 const STRIP_HEIGHT: i32 = 80;
 
-const TILE: f32 = 132.0;
-
 const FRESH: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 thread_local! {
@@ -22,6 +20,8 @@ thread_local! {
     static OPENED_HERE: Cell<bool> = const { Cell::new(false) };
 
     static BARE: Cell<bool> = const { Cell::new(false) };
+
+    static LEADS: Cell<bool> = const { Cell::new(false) };
 
     static HERO_TURN: Cell<(u64, u32)> = const { Cell::new((0, 0)) };
 }
@@ -72,7 +72,8 @@ fn run_under_side(state: &App, page: &gtk::Overlay) {
     sheet.load_from_string(&format!(".under-side .hero-under, .under-side .today-fade {{ margin-left: -{SIDE_WIDTH}px; min-width: {SIDE_WIDTH}px; }}"));
     gtk::style_context_add_provider_for_display(&page.display(), &sheet, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     let follow = glib::clone!(
-        #[weak] page,
+        #[weak]
+        page,
         move |split: &adw::OverlaySplitView| match split.is_collapsed() {
             true => page.remove_css_class("under-side"),
             false => page.add_css_class("under-side"),
@@ -83,7 +84,8 @@ fn run_under_side(state: &App, page: &gtk::Overlay) {
 
     page.connect_realize(open_above);
     state.stack.connect_transition_running_notify(glib::clone!(
-        #[weak] page,
+        #[weak]
+        page,
         move |stack| {
             if !stack.is_transition_running() {
                 open_above(&page);
@@ -135,11 +137,25 @@ struct Waits {
 const MOST_WAITING: usize = 3;
 
 pub(super) fn under_bar(view: &adw::ToolbarView, today: bool) {
-    let under = today && !BARE.get();
+    let under = today && !BARE.get() && !LEADS.get();
     view.set_extend_content_to_top_edge(under);
     match under {
         true => view.add_css_class("see-through"),
         false => view.remove_css_class("see-through"),
+    }
+}
+
+fn lead(state: &App, column: &gtk::Box) {
+    let trip = super::today_trip::part(state);
+    LEADS.set(trip.is_some());
+    if let Some(trip) = trip {
+        trip.set_margin_start(24);
+        trip.set_margin_end(24);
+        trip.set_margin_bottom(24);
+        column.append(&trip);
+        if let Some(view) = column.ancestor(adw::ToolbarView::static_type()).and_downcast::<adw::ToolbarView>() {
+            under_bar(&view, false);
+        }
     }
 }
 
@@ -162,6 +178,7 @@ fn fill(state: &App) {
 
     let seed = numa::io::import::day_seed(&date);
 
+    lead(state, column);
     let hero = gtk::Box::new(gtk::Orientation::Vertical, 0);
     fill_hero(state, &hero, seed);
     column.append(&hero);
@@ -171,11 +188,24 @@ fn fill(state: &App) {
     parts.set_margin_end(24);
     column.append(&parts);
     let column = &parts;
+    if state.catalog.recall::<bool>(numa::io::import::MINE_ON).unwrap_or(false) && unset(state) {
+        column.append(&whose_hint(state));
+    }
 
-    let here: Vec<Library> = state.libraries.places.borrow().iter().filter_map(|place| match place {
-        Place::Library(library) if !home_sync::is_home(state, library.id) && !state.catalog.is_offline(library.id) => Some(library.clone()),
-        _ => None,
-    }).collect();
+    let here: Vec<Library> = state
+        .libraries
+        .places
+        .borrow()
+        .iter()
+        .filter_map(|place| match place {
+            Place::Library(library)
+                if !home_sync::is_home(state, library.id) && !state.catalog.is_offline(library.id) =>
+            {
+                Some(library.clone())
+            }
+            _ => None,
+        })
+        .collect();
     let reading = std::time::Instant::now();
     let shelves: Vec<(Library, Vec<Shot>)> = here
         .into_iter()
@@ -185,7 +215,15 @@ fn fill(state: &App) {
                 .photos(library.id, &Filter::default())
                 .unwrap_or_default()
                 .into_iter()
-                .map(|photo| Shot { id: photo.id, when: photo.taken.unwrap_or(photo.mtime), path: photo.path, mtime: photo.mtime, rating: photo.rating, flag: photo.flag, edited: photo.edited })
+                .map(|photo| Shot {
+                    id: photo.id,
+                    when: photo.taken.unwrap_or(photo.mtime),
+                    path: photo.path,
+                    mtime: photo.mtime,
+                    rating: photo.rating,
+                    flag: photo.flag,
+                    edited: photo.edited,
+                })
                 .collect();
 
             shots.sort_by_key(|shot| std::cmp::Reverse(shot.when));
@@ -195,7 +233,11 @@ fn fill(state: &App) {
     log::info!("Today: {} ms reading the shelves", reading.elapsed().as_millis());
     let extras = waiting_here(state, &shelves);
     let mut shown = false;
-    let mut years = numa::io::import::on_this_day(shelves.iter().flat_map(|(_, shots)| shots.iter().map(|shot| (shot.id, shot.when, shot.rating, shot.flag))), &date, YEARS);
+    let mut years = numa::io::import::on_this_day(
+        shelves.iter().flat_map(|(_, shots)| shots.iter().map(|shot| (shot.id, shot.when, shot.rating, shot.flag))),
+        &date,
+        YEARS,
+    );
 
     if let Some(mine) = mine(state) {
         years = years
@@ -218,37 +260,37 @@ fn fill(state: &App) {
     let left = Rc::new(Cell::new(2));
     let shown = Rc::new(Cell::new(shown));
     let settle = Rc::new(glib::clone!(
-        #[strong] state,
-        #[weak] column,
-        #[strong] left,
-        #[strong] shown,
+        #[strong]
+        state,
+        #[weak]
+        column,
+        #[strong]
+        left,
+        #[strong]
+        shown,
         move || {
             left.set(left.get() - 1);
             if left.get() == 0 && !shown.get() && FILLED.get() == filled {
 
-                let empty = adw::StatusPage::new();
-                empty.set_title("All Caught Up");
-                empty.set_description(Some("Photographs show here as they come in."));
-                let import = gtk::Button::with_label("Import…");
-                import.add_css_class("pill");
-                import.add_css_class("raised-control");
-                import.set_halign(gtk::Align::Center);
-                import.connect_clicked(glib::clone!(
-                    #[strong] state,
-                    move |_| {
-                        if let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() {
-                            import_dialog(&state, &window, None);
+                let empty = super::kit::empty_page(
+                    numa::io::pages::Page::Today,
+                    glib::clone!(
+                        #[strong]
+                        state,
+                        move |_| {
+                            if let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() {
+                                import_dialog(&state, &window, None);
+                            }
                         }
-                    }
-                ));
-                empty.set_child(Some(&import));
+                    ),
+                );
                 column.append(&empty);
             }
         }
     ));
     just_arrived(state, shelves, arrived, filled, shown.clone(), settle.clone());
     waiting_for_you(state, waiting, extras, filled, shown, settle);
-    if let Some(libraries) = your_libraries(state, seed) {
+    if let Some(libraries) = your_libraries(state) {
         column.append(&libraries);
     }
 }
@@ -263,7 +305,13 @@ fn fill_hero(state: &App, hero: &gtk::Box, seed: u64) {
     for place in state.libraries.places.borrow().iter() {
         let Place::Library(library) = place else { continue };
         let Some(glance) = shelves.get(&library.id) else { continue };
-        for (cover, id) in glance.covers.iter().zip(&glance.ids).filter(|(_, id)| mine.as_ref().is_none_or(|mine| mine.keeps(**id))).take(BEST) {
+        for (cover, id) in glance
+            .covers
+            .iter()
+            .zip(&glance.ids)
+            .filter(|(_, id)| mine.as_ref().is_none_or(|mine| mine.keeps(**id)))
+            .take(BEST)
+        {
             pool.push((cover.0.clone(), cover.1, cover.2.clone(), *id, library.label()));
         }
     }
@@ -272,7 +320,11 @@ fn fill_hero(state: &App, hero: &gtk::Box, seed: u64) {
     }
     let turn = {
         let (day, turn) = HERO_TURN.get();
-        if day == seed { turn } else { 0 }
+        if day == seed {
+            turn
+        } else {
+            0
+        }
     };
     let (path, mtime, edits, id, whence) = pool[numa::io::import::day_pick(seed, 0, turn, pool.len())].clone();
     let picture = hero_picture(state, id, &path, mtime, edits, &whence);
@@ -282,6 +334,9 @@ fn fill_hero(state: &App, hero: &gtk::Box, seed: u64) {
 
     picture.set_margin_bottom(4);
     over.set_child(Some(&picture));
+    if let Some(glass) = state.libraries.side.split.sidebar().and_downcast::<super::sidebar::Glass>() {
+        glass.show_under(&picture);
+    }
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
     scrim.add_css_class("hero-scrim");
     scrim.add_css_class("hero-under");
@@ -295,7 +350,7 @@ fn fill_hero(state: &App, hero: &gtk::Box, seed: u64) {
     words.set_margin_end(24);
     words.set_margin_bottom(48);
     words.set_can_target(false);
-    let what = gtk::Label::new(Some("PHOTOGRAPH OF THE DAY"));
+    let what = gtk::Label::new(Some("Photograph of the day"));
     what.set_xalign(0.0);
     what.add_css_class("caption");
     let from = gtk::Label::new(Some(&whence));
@@ -328,15 +383,20 @@ fn fill_hero(state: &App, hero: &gtk::Box, seed: u64) {
 
     let open = primary_button("Open");
     open.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| edit(&state, id)
     ));
     let next = gtk::Button::new();
-    next.set_child(Some(&adw::ButtonContent::builder().icon_name("media-playlist-shuffle-symbolic").label("Shuffle").build()));
+    next.set_child(Some(
+        &adw::ButtonContent::builder().icon_name("media-playlist-shuffle-symbolic").label("Shuffle").build(),
+    ));
     next.add_css_class("flat");
     next.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] hero,
+        #[strong]
+        state,
+        #[weak]
+        hero,
         move |_| {
             HERO_TURN.set((seed, turn + 1));
             fill_hero(&state, &hero, seed);
@@ -407,8 +467,8 @@ fn band_top(photo: (f64, f64), band: (f64, f64), face: bool) -> f64 {
 
 mod hero {
     use super::*;
-    use gtk::gdk;
     use gdk::subclass::prelude::PaintableImpl;
+    use gtk::gdk;
     use gtk::subclass::prelude::*;
 
     #[derive(Default)]
@@ -438,7 +498,9 @@ mod hero {
 
         fn snapshot(&self, snapshot: &gdk::Snapshot, width: f64, height: f64) {
             let texture = self.texture.borrow();
-            let (Some(texture), Some(snapshot)) = (texture.as_ref(), snapshot.downcast_ref::<gtk::Snapshot>()) else { return };
+            let (Some(texture), Some(snapshot)) = (texture.as_ref(), snapshot.downcast_ref::<gtk::Snapshot>()) else {
+                return;
+            };
             let photo = (texture.width() as f64, texture.height() as f64);
             let scale = (width / photo.0).max(height / photo.1);
             let (drawn_width, drawn_height) = ((photo.0 * scale).ceil(), (photo.1 * scale).ceil());
@@ -489,6 +551,10 @@ fn edit(state: &App, id: i64) {
     }
 }
 
+pub(super) fn opened_here() -> bool {
+    OPENED_HERE.get()
+}
+
 pub(super) fn back_from_editor(state: &App) -> bool {
     if !OPENED_HERE.replace(false) {
         return false;
@@ -497,46 +563,41 @@ pub(super) fn back_from_editor(state: &App) -> bool {
     true
 }
 
-fn your_libraries(state: &App, seed: u64) -> Option<gtk::Box> {
-    let shelves = places::shelves(state);
-    let part = part("Your Libraries", None);
-    let flow = gtk::FlowBox::new();
-    flow.set_selection_mode(gtk::SelectionMode::None);
-    flow.set_homogeneous(true);
-    flow.set_column_spacing(12);
-    flow.set_row_spacing(12);
-    flow.set_max_children_per_line(12);
-    let mut any = false;
-    for place in state.libraries.places.borrow().iter() {
-        let Place::Library(library) = place else { continue };
-        if any && flow.observe_children().n_items() as usize >= FANS {
-            break;
+fn your_libraries(state: &App) -> Option<gtk::Box> {
+    let part = part("Your Folders", None);
+
+    let flow = folders::card_flow();
+    let libraries: Vec<Library> = state
+        .libraries
+        .places
+        .borrow()
+        .iter()
+        .filter_map(|place| match place {
+            Place::Library(library) => Some(library.clone()),
+            _ => None,
+        })
+        .take(FANS)
+        .collect();
+
+    folder_card::refresh(state, libraries.clone());
+    for library in libraries {
+        let (inside, photo) = folder_card::build(state, &library, folder_card::kept(library.id), None);
+        if !library.path.exists() {
+            folder_card::not_connected(&photo);
+            inside.add_css_class("folder-offline");
         }
-        let glance = shelves.get(&library.id);
-        let (covers, caption) = match glance {
-            Some(glance) => {
-                let best = glance.covers.len().min(BEST);
-                let start = numa::io::import::day_pick(seed, library.id, 0, best);
-                let covers: Vec<_> = (0..best.min(places::FAN_SIZE)).map(|at| glance.covers[(start + at) % best].clone()).collect();
-                (covers, places::photos(glance.photos as usize))
-            }
-            None => (Vec::new(), "Not connected".to_string()),
-        };
-        let stack = stack(&library.label(), &caption, &covers);
-        if glance.is_none() {
-            stack.set_opacity(0.55);
-        }
-        let library = library.clone();
-        stack.connect_clicked(glib::clone!(
-            #[strong] state,
+        let card = gtk::Button::new();
+        card.add_css_class("flat");
+        card.add_css_class("folder-card");
+        card.set_child(Some(&inside));
+        card.connect_clicked(glib::clone!(
+            #[strong]
+            state,
             move |_| show_place(&state, Place::Library(library.clone()))
         ));
-        flow.append(&stack);
-        any = true;
+        flow.append(&card);
     }
-    if !any {
-        return None;
-    }
+    flow.first_child()?;
     part.append(&flow);
     Some(part)
 }
@@ -553,7 +614,9 @@ fn waiting_here(state: &App, shelves: &[(Library, Vec<Shot>)]) -> Vec<Waits> {
     let most = |wanted: &dyn Fn(&Shot) -> bool| -> Option<(&Library, Vec<i64>)> {
         shelves
             .iter()
-            .map(|(library, shots)| (library, shots.iter().filter(|shot| wanted(shot)).map(|shot| shot.id).collect::<Vec<i64>>()))
+            .map(|(library, shots)| {
+                (library, shots.iter().filter(|shot| wanted(shot)).map(|shot| shot.id).collect::<Vec<i64>>())
+            })
             .filter(|(_, ids)| !ids.is_empty())
             .max_by_key(|(_, ids)| ids.len())
     };
@@ -582,15 +645,16 @@ fn waiting_here(state: &App, shelves: &[(Library, Vec<Shot>)]) -> Vec<Waits> {
     }
 
     if home::account(state).signed_in() {
-        let apart_libraries: Vec<&(Library, Vec<Shot>)> = shelves.iter().filter(|(library, _)| !home_sync::is_linked(state, library.id)).collect();
+        let apart_libraries: Vec<&(Library, Vec<Shot>)> =
+            shelves.iter().filter(|(library, _)| !home_sync::is_linked(state, library.id)).collect();
         let apart = apart_libraries.len();
         if apart > 0 {
             let first: Vec<i64> = apart_libraries[0].1.iter().take(places::FAN_SIZE).map(|shot| shot.id).collect();
             found.push(Waits {
                 count: apart,
-                one: "library not at Numa Home",
-                more: "libraries not at Numa Home",
-                caption: "Libraries".to_string(),
+                one: "folder not at Numa Home",
+                more: "folders not at Numa Home",
+                caption: "Folders".to_string(),
                 label: "Sync",
                 covers: covers_of(&first),
                 go: Rc::new(show_folders),
@@ -601,7 +665,7 @@ fn waiting_here(state: &App, shelves: &[(Library, Vec<Shot>)]) -> Vec<Waits> {
 }
 
 fn mine(state: &App) -> Option<numa::io::import::Mine> {
-    use numa::io::import::{MINE_ON, MY_CAMERAS, ME};
+    use numa::io::import::{ME, MINE_ON, MY_CAMERAS};
     if !state.catalog.recall::<bool>(MINE_ON).unwrap_or(false) {
         return None;
     }
@@ -612,74 +676,60 @@ fn mine(state: &App) -> Option<numa::io::import::Mine> {
 
 pub(super) fn install(state: &App, window: &adw::ApplicationWindow) {
     use numa::io::import::MINE_ON;
-    let mine = gio::SimpleAction::new_stateful("today-mine", None, &state.catalog.recall::<bool>(MINE_ON).unwrap_or(false).to_variant());
+    let mine = gio::SimpleAction::new_stateful(
+        "today-mine",
+        None,
+        &state.catalog.recall::<bool>(MINE_ON).unwrap_or(false).to_variant(),
+    );
     mine.connect_change_state(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |action, wanted| {
             let Some(on) = wanted.and_then(|wanted| wanted.get::<bool>()) else { return };
             action.set_state(&on.to_variant());
             state.catalog.remember(MINE_ON, &on);
 
-            if on && unset(&state) {
-                whose(&state);
-            } else {
-                fill(&state);
-            }
+            fill(&state);
         }
     ));
     window.add_action(&mine);
-    let choose = gio::SimpleAction::new("today-whose", None);
-    choose.connect_activate(glib::clone!(
-        #[strong] state,
-        move |_, _| whose(&state)
-    ));
-    window.add_action(&choose);
 }
 
 fn unset(state: &App) -> bool {
-    use numa::io::import::{MY_CAMERAS, ME};
+    use numa::io::import::{ME, MY_CAMERAS};
     state.catalog.recall::<Vec<String>>(MY_CAMERAS).unwrap_or_default().is_empty()
         && state.catalog.recall::<String>(ME).unwrap_or_default().is_empty()
 }
 
-fn whose(state: &App) {
-    use numa::io::import::{MINE_ON, MY_CAMERAS, ME};
-    let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    list.set_margin_top(8);
-    list.set_margin_bottom(24);
-    list.set_margin_start(24);
-    list.set_margin_end(24);
-    if state.catalog.recall::<bool>(MINE_ON).unwrap_or(false) && unset(state) {
-        let say = gtk::Label::new(Some("Choose your cameras, or who you are, to see only your own."));
-        say.set_xalign(0.0);
-        say.set_wrap(true);
-        say.add_css_class("dim-label");
-        say.set_margin_bottom(8);
-        list.append(&say);
-    }
+pub(super) fn taken_with_row(state: &App, title: &str) -> adw::ExpanderRow {
+    use numa::io::import::MY_CAMERAS;
     let cameras: Vec<(String, i64)> = state.catalog.all_cameras();
     let keys: Vec<String> = cameras.iter().map(|(key, _)| key.clone()).collect();
-    let mine_now: std::collections::HashSet<String> = state.catalog.recall::<Vec<String>>(MY_CAMERAS).unwrap_or_default().into_iter().collect();
+    let mine_now: std::collections::HashSet<String> =
+        state.catalog.recall::<Vec<String>>(MY_CAMERAS).unwrap_or_default().into_iter().collect();
     let chosen = Rc::new(RefCell::new(mine_now.clone()));
-    let head = gtk::Label::new(Some("Taken with"));
-    head.set_xalign(0.0);
-    head.add_css_class("heading");
-    list.append(&head);
+    let taken = adw::ExpanderRow::new();
+    taken.set_title(title);
     if cameras.is_empty() {
-        let none = gtk::Label::new(Some("No camera is known yet: Numa reads them as it scans."));
-        none.set_xalign(0.0);
-        none.add_css_class("dim-label");
-        list.append(&none);
+        taken.set_subtitle("No camera is known yet: Numa reads them as it scans.");
+        taken.set_enable_expansion(false);
     }
     for (key, count) in &cameras {
-        let name = numa::io::clocks::camera_name(key, &keys);
-        let check = gtk::CheckButton::with_label(&format!("{name} \u{b7} {}", places::photos(*count as usize)));
+        let row = adw::ActionRow::new();
+        row.set_title(&numa::io::clocks::camera_name(key, &keys));
+        row.set_subtitle(&places::photos(*count as usize));
+        let check = gtk::CheckButton::new();
         check.set_active(mine_now.contains(key));
+        check.set_valign(gtk::Align::Center);
+        row.add_prefix(&check);
+        row.set_activatable_widget(Some(&check));
         check.connect_toggled(glib::clone!(
-            #[strong] state,
-            #[strong] chosen,
-            #[strong] key,
+            #[strong]
+            state,
+            #[strong]
+            chosen,
+            #[strong]
+            key,
             move |check| {
                 match check.is_active() {
                     true => chosen.borrow_mut().insert(key.clone()),
@@ -691,24 +741,31 @@ fn whose(state: &App) {
                 fill(&state);
             }
         ));
-        list.append(&check);
+        taken.add_row(&row);
     }
-    let who = gtk::Label::new(Some("I am"));
-    who.set_xalign(0.0);
-    who.add_css_class("heading");
-    who.set_margin_top(8);
-    list.append(&who);
+    taken
+}
+
+pub(super) fn i_am_row(state: &App, title: &str, text: &str) -> adw::ComboRow {
+    use numa::io::import::ME;
     let names = state.catalog.names().unwrap_or_default();
     let mut model: Vec<&str> = vec!["Nobody"];
     model.extend(names.iter().map(String::as_str));
-    let drop = gtk::DropDown::from_strings(&model);
+    let who = adw::ComboRow::new();
+    who.set_title(title);
+    who.set_model(Some(&gtk::StringList::new(&model)));
+    if names.is_empty() {
+        who.set_subtitle(text);
+    }
     let me = state.catalog.recall::<String>(ME).unwrap_or_default();
-    drop.set_selected(names.iter().position(|name| name.eq_ignore_ascii_case(&me)).map_or(0, |at| at as u32 + 1));
-    drop.connect_selected_notify(glib::clone!(
-        #[strong] state,
-        #[strong] names,
-        move |drop| {
-            let name = match drop.selected() {
+    who.set_selected(names.iter().position(|name| name.eq_ignore_ascii_case(&me)).map_or(0, |at| at as u32 + 1));
+    who.connect_selected_notify(glib::clone!(
+        #[strong]
+        state,
+        #[strong]
+        names,
+        move |row| {
+            let name = match row.selected() {
                 0 => String::new(),
                 at => names.get(at as usize - 1).cloned().unwrap_or_default(),
             };
@@ -718,21 +775,53 @@ fn whose(state: &App) {
             }
         }
     ));
-    list.append(&drop);
-    if names.is_empty() {
-        let hint = gtk::Label::new(Some("Name yourself in People first, to be found in photographs."));
-        hint.set_xalign(0.0);
-        hint.add_css_class("dim-label");
-        list.append(&hint);
+    who
+}
+
+pub(super) const WHOSE: &str = "whose-photos";
+
+fn open_whose(state: &App) {
+    let Some(window) = state.stack.root().and_downcast::<adw::ApplicationWindow>() else { return };
+    let dialog = preferences_dialog_at(state, &window, Some("general"));
+    fn find(widget: &gtk::Widget) -> Option<gtk::Widget> {
+        if widget.widget_name() == WHOSE {
+            return Some(widget.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(this) = child {
+            if let Some(found) = find(&this) {
+                return Some(found);
+            }
+            child = this.next_sibling();
+        }
+        None
     }
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&adw::HeaderBar::new());
-    view.set_content(Some(&list));
-    let dialog = adw::Dialog::new();
-    dialog.set_title("Whose Photographs");
-    dialog.set_content_width(360);
-    dialog.set_child(Some(&view));
-    dialog.present(Some(&window));
+    if let Some(group) = find(dialog.upcast_ref()) {
+        group.child_focus(gtk::DirectionType::TabForward);
+    }
+}
+
+fn whose_hint(state: &App) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    line.set_margin_top(16);
+    let words = gtk::Label::new(Some(
+        "Only My Photographs needs your cameras or your name. Set them in Preferences \u{203a} General.",
+    ));
+    words.set_xalign(0.0);
+    words.set_wrap(true);
+    words.add_css_class("body");
+    words.set_hexpand(true);
+    words.add_css_class("dim-label");
+    let button = gtk::Button::with_label("Open Preferences");
+    button.set_valign(gtk::Align::Center);
+    button.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| open_whose(&state)
+    ));
+    line.append(&words);
+    line.append(&button);
+    line
 }
 
 pub(super) fn day() -> Option<String> {
@@ -745,12 +834,30 @@ pub(super) fn day() -> Option<String> {
 
 pub(super) fn said(date: &str) -> String {
     const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    const MONTHS: [&str; 12] =
-        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
     let mut parts = date.split('-').map(|part| part.parse::<i32>().unwrap_or(1));
     let (year, month, day) = (parts.next().unwrap_or(2026), parts.next().unwrap_or(1), parts.next().unwrap_or(1));
     glib::DateTime::from_local(year, month, day, 12, 0, 0.0)
-        .map(|at| format!("{} {day} {}", DAYS[(at.day_of_week() as usize).clamp(1, 7) - 1], MONTHS[(month as usize).clamp(1, 12) - 1]))
+        .map(|at| {
+            format!(
+                "{} {day} {}",
+                DAYS[(at.day_of_week() as usize).clamp(1, 7) - 1],
+                MONTHS[(month as usize).clamp(1, 12) - 1]
+            )
+        })
         .unwrap_or_default()
 }
 
@@ -797,18 +904,23 @@ fn on_this_day(state: &App, shelves: &[(Library, Vec<Shot>)], years: &[(i64, Vec
         from.dedup();
 
         let whence = match from[..] {
-            [only] => shelves.iter().find(|(library, _)| library.id == only).map(|(library, _)| library.label()).unwrap_or_default(),
-            _ => format!("{} libraries", from.len()),
+            [only] => shelves
+                .iter()
+                .find(|(library, _)| library.id == only)
+                .map(|(library, _)| library.label())
+                .unwrap_or_default(),
+            _ => format!("{} folders", from.len()),
         };
         let ago = this_year - year;
         let name = match ago {
             1 => "1 Year Ago".to_string(),
             n => format!("{n} Years Ago"),
         };
-        let stack = stack(&name, &format!("{whence} \u{b7} {}", places::photos(ids.len())), &covers);
+        let stack = folder(&name, &format!("{whence} \u{b7} {}", places::photos(ids.len())), &covers);
         let ids = ids.clone();
         stack.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| open_these(&state, &ids, 0)
         ));
         flow.append(&stack);
@@ -817,9 +929,8 @@ fn on_this_day(state: &App, shelves: &[(Library, Vec<Shot>)], years: &[(i64, Vec
     part
 }
 
-pub(super) fn stack(name: &str, caption: &str, covers: &[(PathBuf, i64, Option<String>)]) -> gtk::Button {
-    let fan = places::fan(TILE);
-    places::show_covers(&fan, covers, TILE);
+pub(super) fn folder(name: &str, caption: &str, covers: &[(PathBuf, i64, Option<String>)]) -> gtk::Button {
+    let fan = folder_card::mosaic_of(covers, folder_card::TILE);
     fan.set_halign(gtk::Align::Center);
     let title = gtk::Label::new(Some(name));
     title.add_css_class("heading");
@@ -827,6 +938,7 @@ pub(super) fn stack(name: &str, caption: &str, covers: &[(PathBuf, i64, Option<S
     under.add_css_class("caption");
     under.add_css_class("dim-label");
     under.set_wrap(true);
+    under.add_css_class("body");
     under.set_justify(gtk::Justification::Center);
     under.set_max_width_chars(30);
     let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -841,7 +953,14 @@ pub(super) fn stack(name: &str, caption: &str, covers: &[(PathBuf, i64, Option<S
     button
 }
 
-fn just_arrived(state: &App, shelves: Vec<(Library, Vec<Shot>)>, into: gtk::Box, filled: u64, shown: Rc<Cell<bool>>, settle: Rc<dyn Fn()>) {
+fn just_arrived(
+    state: &App,
+    shelves: Vec<(Library, Vec<Shot>)>,
+    into: gtk::Box,
+    filled: u64,
+    shown: Rc<Cell<bool>>,
+    settle: Rc<dyn Fn()>,
+) {
     let since = glib::real_time() / 1_000_000 - NEWS;
     let now = since + NEWS;
     let looked: Vec<(i64, Vec<(i64, PathBuf, i64)>)> = shelves
@@ -858,7 +977,9 @@ fn just_arrived(state: &App, shelves: Vec<(Library, Vec<Shot>)>, into: gtk::Box,
                     .into_iter()
                     .filter(|(_, path, _)| {
                         let born = std::fs::metadata(path).and_then(|meta| meta.created()).ok();
-                        let born = born.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs() as i64);
+                        let born = born
+                            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |at| at.as_secs() as i64);
                         latest = latest.max(born);
                         born >= since
                     })
@@ -880,7 +1001,14 @@ fn just_arrived(state: &App, shelves: Vec<(Library, Vec<Shot>)>, into: gtk::Box,
             shown.set(true);
             let part = part("Just Arrived", None);
             for (at, library, shots) in came {
-                let name = state.libraries.all.borrow().iter().find(|one| one.id == library).map(Library::label).unwrap_or_default();
+                let name = state
+                    .libraries
+                    .all
+                    .borrow()
+                    .iter()
+                    .find(|one| one.id == library)
+                    .map(Library::label)
+                    .unwrap_or_default();
                 part.append(&arrival(&state, library, &name, &shots, now - at));
             }
             into.append(&part);
@@ -906,7 +1034,8 @@ fn arrival(state: &App, library: i64, name: &str, shots: &[(i64, PathBuf, i64)],
     caption.set_xalign(0.0);
     let open = gtk::Button::with_label("Open");
     open.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let found = state.libraries.all.borrow().iter().find(|one| one.id == library).cloned();
             if let Some(found) = found {
@@ -949,7 +1078,8 @@ fn arrival(state: &App, library: i64, name: &str, shots: &[(i64, PathBuf, i64)],
         button.set_tooltip_text(Some(&format!("{name}, photograph {} of {}", at + 1, ids.len())));
         let ids = ids.clone();
         button.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| open_these(&state, &ids, at)
         ));
         strip.append(&button);
@@ -961,7 +1091,14 @@ fn arrival(state: &App, library: i64, name: &str, shots: &[(i64, PathBuf, i64)],
     arrival
 }
 
-fn waiting_for_you(state: &App, into: gtk::Box, extras: Vec<Waits>, filled: u64, shown: Rc<Cell<bool>>, settle: Rc<dyn Fn()>) {
+fn waiting_for_you(
+    state: &App,
+    into: gtk::Box,
+    extras: Vec<Waits>,
+    filled: u64,
+    shown: Rc<Cell<bool>>,
+    settle: Rc<dyn Fn()>,
+) {
     let state = state.clone();
     glib::spawn_future_local(async move {
         let sets = tidy::waiting(&state).await;
@@ -971,12 +1108,22 @@ fn waiting_for_you(state: &App, into: gtk::Box, extras: Vec<Waits>, filled: u64,
 
                 let named = state.catalog.named_faces().unwrap_or_default();
                 let known = state.catalog.known_from(&named).unwrap_or_default();
-                let each: Vec<Vec<numa::io::catalog::StoredFace>> =
-                    state.libraries.all.borrow().iter().filter_map(|library| state.catalog.faces(library.id).ok()).collect();
+                let each: Vec<Vec<numa::io::catalog::StoredFace>> = state
+                    .libraries
+                    .all
+                    .borrow()
+                    .iter()
+                    .filter_map(|library| state.catalog.faces(library.id).ok())
+                    .collect();
                 let count = gio::spawn_blocking(move || {
                     each.iter()
                         .map(|faces| {
-                            let names: Vec<Option<String>> = faces.iter().map(|face| cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string())).collect();
+                            let names: Vec<Option<String>> = faces
+                                .iter()
+                                .map(|face| {
+                                    cull::people::recognise(&face.embedding, &known).map(|(name, _)| name.to_string())
+                                })
+                                .collect();
                             numa::io::analysis::unnamed_groups(faces, &names).0.len()
                         })
                         .sum::<usize>()
@@ -992,10 +1139,27 @@ fn waiting_for_you(state: &App, into: gtk::Box, extras: Vec<Waits>, filled: u64,
         }
 
         let mut all: Vec<Waits> = Vec::new();
-        all.push(Waits { count: faces, one: "face to name", more: "faces to name", caption: "People \u{b7} not named yet".to_string(), label: "Name", go: Rc::new(show_people), covers: Vec::new() });
-        let (mut picks_rate, mut rest): (Vec<Waits>, Vec<Waits>) = extras.into_iter().partition(|wait| wait.label != "Sync");
+        all.push(Waits {
+            count: faces,
+            one: "face to name",
+            more: "faces to name",
+            caption: "People \u{b7} not named yet".to_string(),
+            label: "Name",
+            go: Rc::new(show_people),
+            covers: Vec::new(),
+        });
+        let (mut picks_rate, mut rest): (Vec<Waits>, Vec<Waits>) =
+            extras.into_iter().partition(|wait| wait.label != "Sync");
         all.append(&mut picks_rate);
-        all.push(Waits { count: sets, one: "set to choose from", more: "sets to choose from", caption: "Tidy Up".to_string(), label: "Choose", go: Rc::new(tidy::show), covers: Vec::new() });
+        all.push(Waits {
+            count: sets,
+            one: "set to choose from",
+            more: "sets to choose from",
+            caption: "Tidy Up".to_string(),
+            label: "Choose",
+            go: Rc::new(tidy::show),
+            covers: Vec::new(),
+        });
         all.append(&mut rest);
         let waits: Vec<gtk::Box> = all
             .into_iter()
@@ -1021,8 +1185,8 @@ fn wait_line(state: &App, wait: &Waits) -> gtk::Box {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     line.add_css_class("today-card");
     if !wait.covers.is_empty() {
-        let fan = places::fan(FAN_TILE);
-        places::show_covers(&fan, &wait.covers, FAN_TILE);
+
+        let fan = folder_card::mosaic_of(&wait.covers, FAN_TILE);
         fan.set_valign(gtk::Align::Center);
         line.append(&fan);
     }
@@ -1048,7 +1212,8 @@ fn wait_line(state: &App, wait: &Waits) -> gtk::Box {
     button.set_valign(gtk::Align::Center);
     let go = wait.go.clone();
     button.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| go(&state)
     ));
     line.append(&words);

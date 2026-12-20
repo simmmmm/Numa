@@ -38,6 +38,15 @@ face_recognition_sface_2021dec.onnx
   Its training data, face datasets, is licensed for research use only.
   Where Numa offers SFace, it says both facts (not in the paid Apple app).
 
+facenet_vggface2.onnx
+  FaceNet, Inception-ResNet-v1 20180402-114759, David Sandberg.
+  https://github.com/davidsandberg/facenet
+  PyTorch port: Tim Esler, https://github.com/timesler/facenet-pytorch
+  Exported to ONNX from the ported weights by Numa's dev/export-facenet.sh.
+  Licence: MIT Licence, below (both)
+  Trained on VGGFace2, whose photos were collected from the web. Offered in
+  the Apple apps, which say both facts.
+
 image_classification_ppresnet50_2022jan.onnx
   PP-ResNet50 on ImageNet-1k, PaddlePaddle / PaddleClas. OpenCV Zoo.
   https://github.com/opencv/opencv_zoo/tree/main/models/image_classification_ppresnet
@@ -374,6 +383,56 @@ MIT Licence — Restormer
 MIT License
 
 Copyright (c) 2022 Syed Waqas Zamir and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------------------------
+MIT Licence — FaceNet
+------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2016 David Sandberg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+------------------------------------------------------------------------------
+MIT Licence — facenet-pytorch
+------------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2019 Timothy Esler
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

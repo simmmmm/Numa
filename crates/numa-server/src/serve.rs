@@ -59,7 +59,12 @@ async fn paced(request: Request) -> Request {
     }
     request.map(|body| {
         let started = tokio::time::Instant::now();
-        Body::from_stream(Paced { body: body.into_data_stream(), started, got: 0, late: Box::pin(tokio::time::sleep_until(started + BODY_TIME)) })
+        Body::from_stream(Paced {
+            body: body.into_data_stream(),
+            started,
+            got: 0,
+            late: Box::pin(tokio::time::sleep_until(started + BODY_TIME)),
+        })
     })
 }
 
@@ -76,14 +81,20 @@ impl Unstalled {
         }
         let waiting = self.waiting.get_or_insert_with(|| Box::pin(tokio::time::sleep(WRITE_TIME)));
         match waiting.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the answer was not read"))),
+            Poll::Ready(()) => {
+                Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the answer was not read")))
+            }
             Poll::Pending => Poll::Pending,
         }
     }
 }
 
 impl tokio::io::AsyncRead for Unstalled {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.socket).poll_read(cx, buf)
     }
 }
@@ -94,7 +105,11 @@ impl tokio::io::AsyncWrite for Unstalled {
         self.timed(cx, polled)
     }
 
-    fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[std::io::IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
         let polled = Pin::new(&mut self.socket).poll_write_vectored(cx, bufs);
         self.timed(cx, polled)
     }
@@ -113,7 +128,13 @@ impl tokio::io::AsyncWrite for Unstalled {
     }
 }
 
-pub async fn serve(listener: TcpListener, app: Router, head_time: Duration, connections: usize, stop: impl std::future::Future<Output = ()>) {
+pub async fn serve(
+    listener: TcpListener,
+    app: Router,
+    head_time: Duration,
+    connections: usize,
+    stop: impl std::future::Future<Output = ()>,
+) {
     let app = app.layer(axum::middleware::map_request(paced));
     let room = Arc::new(Semaphore::new(connections));
     let graceful = GracefulShutdown::new();
@@ -136,7 +157,8 @@ pub async fn serve(listener: TcpListener, app: Router, head_time: Duration, conn
         let service = TowerToHyperService::new(app.clone().layer(Extension(ConnectInfo::<SocketAddr>(peer))));
         let mut http = hyper::server::conn::http1::Builder::new();
         http.timer(TokioTimer::new()).header_read_timeout(head_time);
-        let connection = graceful.watch(http.serve_connection(TokioIo::new(Unstalled { socket: stream, waiting: None }), service));
+        let connection =
+            graceful.watch(http.serve_connection(TokioIo::new(Unstalled { socket: stream, waiting: None }), service));
         tokio::spawn(async move {
             let _ = connection.await;
             drop(permit);
@@ -154,7 +176,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = Router::new()
-            .route("/", axum::routing::get(|ConnectInfo(me): ConnectInfo<SocketAddr>| async move { me.ip().to_string() }).post(|body: Bytes| async move { body.len().to_string() }))
+            .route(
+                "/",
+                axum::routing::get(|ConnectInfo(me): ConnectInfo<SocketAddr>| async move { me.ip().to_string() })
+                    .post(|body: Bytes| async move { body.len().to_string() }),
+            )
             .route("/big", axum::routing::get(|| async { vec![7u8; 64 << 20] }));
         tokio::spawn(serve(listener, app, head_time, connections, std::future::pending()));
         addr
@@ -203,14 +229,20 @@ mod tests {
         assert!(rest.starts_with("HTTP/1.1 4"), "{rest}");
 
         let mut steady = tokio::net::TcpStream::connect(addr).await.unwrap();
-        steady.write_all(b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 40000\r\n\r\n").await.unwrap();
+        steady
+            .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 40000\r\n\r\n")
+            .await
+            .unwrap();
         for _ in 0..4 {
             steady.write_all(&[b'a'; 10_000]).await.unwrap();
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let mut text = String::new();
         steady.read_to_string(&mut text).await.unwrap();
-        assert!(text.starts_with("HTTP/1.1 200") && text.ends_with("40000"), "a body that keeps coming has its time: {text}");
+        assert!(
+            text.starts_with("HTTP/1.1 200") && text.ends_with("40000"),
+            "a body that keeps coming has its time: {text}"
+        );
     }
 
     #[tokio::test]

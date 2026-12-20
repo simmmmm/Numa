@@ -159,7 +159,16 @@ fn agreement(reference: &[f32], frame: &[f32]) -> Vec<f32> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add(sum: &mut [f32], given: &mut [f32], frame: &LinearImage, shift: (i32, i32), scale: f32, weights: &[f32], width: usize, height: usize) {
+fn add(
+    sum: &mut [f32],
+    given: &mut [f32],
+    frame: &LinearImage,
+    shift: (i32, i32),
+    scale: f32,
+    weights: &[f32],
+    width: usize,
+    height: usize,
+) {
     sum.par_chunks_mut(width * 3).zip(given.par_chunks_mut(width)).enumerate().for_each(|(y, (row, counts))| {
         let fy = y as i64 + shift.1 as i64;
         if !(0..height as i64).contains(&fy) {

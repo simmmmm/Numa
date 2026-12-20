@@ -57,27 +57,58 @@ fn the_index_keeps_what_was_read_until_the_file_changes() {
 }
 
 const ENGLISH: [(&str, &str); 22] = [
-    ("a bride", "wedding8 wedding15 wedding16"), ("wedding bouquet", "wedding9"), ("heron", "wildlife0 wildlife3 wildlife4 wildlife10"),
-    ("bird", "wildlife0 wildlife3 wildlife4 wildlife10"), ("kitchen", "realestate15 realestate19 realestate21 realestate23"),
-    ("living room", "realestate1 realestate3"), ("sneakers", "product13 product14 product16 product17 product18"),
-    ("perfume bottle", "product9"), ("cupcakes", "food2 food3 food7"), ("eggs for breakfast", "food8 food9 food10"),
-    ("basketball game", "sports15"), ("rugby", "sports11"), ("football match", "sports10"), ("band on stage", "concert4 concert10 concert23"),
-    ("sparklers at night", "wedding4 event13"), ("mountain lake", "travel0 travel1 travel3 travel5"), ("old town street", "travel13"),
-    ("family portrait", "portrait22"), ("sunset", "wedding5"), ("people at a party", "event6"), ("church ceremony", "wedding23 wedding15"),
+    ("a bride", "wedding8 wedding15 wedding16"),
+    ("wedding bouquet", "wedding9"),
+    ("heron", "wildlife0 wildlife3 wildlife4 wildlife10"),
+    ("bird", "wildlife0 wildlife3 wildlife4 wildlife10"),
+    ("kitchen", "realestate15 realestate19 realestate21 realestate23"),
+    ("living room", "realestate1 realestate3"),
+    ("sneakers", "product13 product14 product16 product17 product18"),
+    ("perfume bottle", "product9"),
+    ("cupcakes", "food2 food3 food7"),
+    ("eggs for breakfast", "food8 food9 food10"),
+    ("basketball game", "sports15"),
+    ("rugby", "sports11"),
+    ("football match", "sports10"),
+    ("band on stage", "concert4 concert10 concert23"),
+    ("sparklers at night", "wedding4 event13"),
+    ("mountain lake", "travel0 travel1 travel3 travel5"),
+    ("old town street", "travel13"),
+    ("family portrait", "portrait22"),
+    ("sunset", "wedding5"),
+    ("people at a party", "event6"),
+    ("church ceremony", "wedding23 wedding15"),
     ("forest", "travel9"),
 ];
 const DUTCH: [(&str, &str); 18] = [
-    ("een bruid", "wedding8 wedding15 wedding16"), ("bruidsboeket", "wedding9"), ("reiger", "wildlife0 wildlife3 wildlife4 wildlife10"),
-    ("keuken", "realestate15 realestate19 realestate21 realestate23"), ("woonkamer", "realestate1 realestate3"),
-    ("sportschoenen", "product13 product14 product16 product17 product18"), ("parfumflesje", "product9"), ("cupcakes", "food2 food3 food7"),
-    ("eieren bij het ontbijt", "food8 food9 food10"), ("basketbalwedstrijd", "sports15"), ("band op het podium", "concert4 concert10 concert23"),
-    ("sterretjes in de nacht", "wedding4 event13"), ("bergmeer", "travel0 travel1 travel3 travel5"), ("oude straat in de stad", "travel13"),
-    ("familieportret", "portrait22"), ("zonsondergang", "wedding5"), ("kerkelijke ceremonie", "wedding23 wedding15"), ("bos", "travel9"),
+    ("een bruid", "wedding8 wedding15 wedding16"),
+    ("bruidsboeket", "wedding9"),
+    ("reiger", "wildlife0 wildlife3 wildlife4 wildlife10"),
+    ("keuken", "realestate15 realestate19 realestate21 realestate23"),
+    ("woonkamer", "realestate1 realestate3"),
+    ("sportschoenen", "product13 product14 product16 product17 product18"),
+    ("parfumflesje", "product9"),
+    ("cupcakes", "food2 food3 food7"),
+    ("eieren bij het ontbijt", "food8 food9 food10"),
+    ("basketbalwedstrijd", "sports15"),
+    ("band op het podium", "concert4 concert10 concert23"),
+    ("sterretjes in de nacht", "wedding4 event13"),
+    ("bergmeer", "travel0 travel1 travel3 travel5"),
+    ("oude straat in de stad", "travel13"),
+    ("familieportret", "portrait22"),
+    ("zonsondergang", "wedding5"),
+    ("kerkelijke ceremonie", "wedding23 wedding15"),
+    ("bos", "travel9"),
 ];
 
 fn peak_memory_mb() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    status.lines().find(|line| line.starts_with("VmHWM:")).and_then(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) / 1024
+    status
+        .lines()
+        .find(|line| line.starts_with("VmHWM:"))
+        .and_then(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .unwrap_or(0)
+        / 1024
 }
 
 fn read_folder(dir: &Path, batch: usize) -> Vec<(String, Vec<f32>)> {
@@ -89,9 +120,13 @@ fn read_folder(dir: &Path, batch: usize) -> Vec<(String, Vec<f32>)> {
 
     for chunk in files.chunks(32) {
         let images: Vec<RgbImage> = numa_core::power::background(|| {
-            chunk.par_iter().map(|path| crate::raw::load_thumbnail(path, crate::thumbs::LIBRARY_EDGE).unwrap()).collect()
+            chunk
+                .par_iter()
+                .map(|path| crate::raw::load_thumbnail(path, crate::thumbs::LIBRARY_EDGE).unwrap())
+                .collect()
         });
-        let numbers: Vec<Vec<f32>> = numa_core::power::background(|| images.chunks(batch).flat_map(|run| embed_images(run).unwrap()).collect());
+        let numbers: Vec<Vec<f32>> =
+            numa_core::power::background(|| images.chunks(batch).flat_map(|run| embed_images(run).unwrap()).collect());
         for (path, numbers) in chunk.iter().zip(numbers) {
             out.push((path.file_stem().unwrap().to_string_lossy().into_owned(), numbers));
         }
@@ -141,7 +176,8 @@ fn words_measure() {
             let query = embed_text(text).unwrap();
             asked += 1;
             let answers: Vec<&str> = answers.split(' ').collect();
-            let mut order: Vec<(usize, f32)> = photos.iter().map(|(_, numbers)| cosine(numbers, &query)).enumerate().collect();
+            let mut order: Vec<(usize, f32)> =
+                photos.iter().map(|(_, numbers)| cosine(numbers, &query)).enumerate().collect();
             order.sort_by(|a, b| b.1.total_cmp(&a.1));
             let rank = order.iter().position(|(at, _)| answers.contains(&names[*at])).unwrap() + 1;
             first += (rank == 1) as usize;
@@ -160,7 +196,20 @@ fn words_measure() {
             found as f64 * 100.0 / wanted as f64
         );
     }
-    for text in ["a dog", "a cat", "a car", "a bicycle", "a horse", "a computer", "a baby", "christmas tree", "hond", "kat", "fiets", "paard"] {
+    for text in [
+        "a dog",
+        "a cat",
+        "a car",
+        "a bicycle",
+        "a horse",
+        "a computer",
+        "a baby",
+        "christmas tree",
+        "hond",
+        "kat",
+        "fiets",
+        "paard",
+    ] {
         let query = embed_text(text).unwrap();
         nothing += ranked(photos.iter().map(|(_, numbers)| ((), cosine(numbers, &query))).collect()).len() as f64;
         asked += 1;

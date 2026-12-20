@@ -67,21 +67,44 @@ pub fn cull_detail(photo: &Photo, scale: &numa_cull::Scale) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DetailLine {
 
-    Sharpness { sharpness: f32, soft_below: f32 },
+    Sharpness {
+        sharpness: f32,
+        soft_below: f32,
+    },
 
-    Blown { blown: f32, raw: Option<f32>, holds: bool, a_lot: f32 },
+    Blown {
+        blown: f32,
+        raw: Option<f32>,
+        holds: bool,
+        a_lot: f32,
+    },
 
-    DeepShadow { share: f32 },
+    DeepShadow {
+        share: f32,
+    },
 
-    Spread { contrast: f32, blank: f32 },
+    Spread {
+        contrast: f32,
+        blank: f32,
+    },
 
-    Shutter { seconds: f32, focal35: f32, stops: f32, named_past: f32 },
+    Shutter {
+        seconds: f32,
+        focal35: f32,
+        stops: f32,
+        named_past: f32,
+    },
     NoFaces,
     EyesClosed,
 
-    Faces { count: u32, sharpest: Option<f32> },
+    Faces {
+        count: u32,
+        sharpest: Option<f32>,
+    },
     FacesNotLookedFor,
-    Suggested { stars: f32 },
+    Suggested {
+        stars: f32,
+    },
 }
 
 pub fn cull_detail_lines(photo: &Photo, scale: &numa_cull::Scale) -> Option<Vec<DetailLine>> {
@@ -126,7 +149,7 @@ impl std::fmt::Display for DetailLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
             DetailLine::Sharpness { sharpness, soft_below } => {
-                write!(f, "Sharpness {sharpness:.2} (soft below {soft_below:.2} in this library)")
+                write!(f, "Sharpness {sharpness:.2} (soft below {soft_below:.2} in this folder)")
             }
             DetailLine::Blown { blown, raw: Some(raw), holds, a_lot } => write!(
                 f,
@@ -206,7 +229,7 @@ mod tests {
         let scale = numa_cull::Scale { dull: 0.1, crisp: 0.9, soft: 0.3 };
         assert_eq!(
             cull_detail(&measured(), &scale),
-            "Sharpness 0.42 (soft below 0.30 in this library)\n\
+            "Sharpness 0.42 (soft below 0.30 in this folder)\n\
              Blown 5.0 % in the raw, 12.0 % in the camera's JPEG — the raw holds it (a lot above 10 %)\n\
              3 % of the raw is deep shadow, within 1 % of black\n\
              Spread of tone 0.250 (next to nothing in it below 0.01)\n\

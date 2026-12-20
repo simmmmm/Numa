@@ -1,5 +1,5 @@
 use image::RgbImage;
-use moxcms::{ColorProfile, DataColorSpace, Layout, ProfileClass, RenderingIntent, ProfileText, TransformOptions};
+use moxcms::{ColorProfile, DataColorSpace, Layout, ProfileClass, ProfileText, RenderingIntent, TransformOptions};
 use numa_core::profile::{multiply_matrix, Matrix3};
 use numa_core::space::ColourSpace;
 use rayon::prelude::*;
@@ -23,14 +23,20 @@ pub fn describe(bytes: &[u8]) -> Result<About, String> {
     device(&profile)?;
     let name = match &profile.description {
         Some(ProfileText::PlainString(text)) => text.clone(),
-        Some(ProfileText::Localizable(texts)) => {
-            texts.iter().find(|text| text.language == "en").or(texts.first()).map(|text| text.value.clone()).unwrap_or_default()
-        }
+        Some(ProfileText::Localizable(texts)) => texts
+            .iter()
+            .find(|text| text.language == "en")
+            .or(texts.first())
+            .map(|text| text.value.clone())
+            .unwrap_or_default(),
         Some(ProfileText::Description(text)) => text.ascii_string.clone(),
         None => String::new(),
     };
     let name = name.trim_end_matches('\0').trim().to_string();
-    Ok(About { name: if name.is_empty() { "Unnamed profile".to_string() } else { name }, rgb: profile.color_space == DataColorSpace::Rgb })
+    Ok(About {
+        name: if name.is_empty() { "Unnamed profile".to_string() } else { name },
+        rgb: profile.color_space == DataColorSpace::Rgb,
+    })
 }
 
 fn read(bytes: &[u8]) -> Result<ColorProfile, String> {
@@ -50,7 +56,11 @@ fn options(intent: RenderingIntent) -> TransformOptions {
 }
 
 fn intent(perceptual: bool) -> RenderingIntent {
-    if perceptual { RenderingIntent::Perceptual } else { RenderingIntent::RelativeColorimetric }
+    if perceptual {
+        RenderingIntent::Perceptual
+    } else {
+        RenderingIntent::RelativeColorimetric
+    }
 }
 
 pub struct Proof {
@@ -81,11 +91,15 @@ impl Proof {
         }
         .map_err(fail)?;
         let colorimetric = into(RenderingIntent::RelativeColorimetric).map_err(fail)?;
-        let back = printer.create_transform_f32(layout, &srgb, Layout::Rgb, options(RenderingIntent::RelativeColorimetric)).map_err(fail)?;
+        let back = printer
+            .create_transform_f32(layout, &srgb, Layout::Rgb, options(RenderingIntent::RelativeColorimetric))
+            .map_err(fail)?;
 
         let step = 1.0 / (GRID - 1) as f32;
         let points: Vec<f32> = (0..GRID * GRID * GRID)
-            .flat_map(|at| [(at / (GRID * GRID)) as f32 * step, (at / GRID % GRID) as f32 * step, (at % GRID) as f32 * step])
+            .flat_map(|at| {
+                [(at / (GRID * GRID)) as f32 * step, (at / GRID % GRID) as f32 * step, (at % GRID) as f32 * step]
+            })
             .collect();
         let through = |forward: &moxcms::TransformF32Executor| -> Result<Vec<f32>, String> {
             let mut ink = vec![0.0; points.len() / 3 * channels];
@@ -219,7 +233,9 @@ pub fn convert8(image: &RgbImage, bytes: &[u8], perceptual: bool) -> Result<RgbI
     let printer = writable(bytes)?;
     let srgb = ColorProfile::new_srgb();
     let make = |intent| srgb.create_transform_8bit(Layout::Rgb, &printer, Layout::Rgb, options(intent));
-    let transform = make(self::intent(perceptual)).or_else(|_| make(RenderingIntent::RelativeColorimetric)).map_err(|err| format!("{err:?}"))?;
+    let transform = make(self::intent(perceptual))
+        .or_else(|_| make(RenderingIntent::RelativeColorimetric))
+        .map_err(|err| format!("{err:?}"))?;
     let mut out = image.clone();
     convert_rows(image.as_raw(), &mut out, image.width() as usize * 3, |from, to| transform.transform(from, to))?;
     Ok(out)
@@ -229,7 +245,9 @@ pub fn convert16(image: &Frame<u16>, bytes: &[u8], perceptual: bool) -> Result<F
     let printer = writable(bytes)?;
     let srgb = ColorProfile::new_srgb();
     let make = |intent| srgb.create_transform_16bit(Layout::Rgb, &printer, Layout::Rgb, options(intent));
-    let transform = make(self::intent(perceptual)).or_else(|_| make(RenderingIntent::RelativeColorimetric)).map_err(|err| format!("{err:?}"))?;
+    let transform = make(self::intent(perceptual))
+        .or_else(|_| make(RenderingIntent::RelativeColorimetric))
+        .map_err(|err| format!("{err:?}"))?;
     let mut out = image.clone();
     convert_rows(image.as_raw(), &mut out, image.width() as usize * 3, |from, to| transform.transform(from, to))?;
     Ok(out)
@@ -264,7 +282,11 @@ mod tests {
         let mut profile = ColorProfile::new_srgb();
         profile.cicp = None;
         profile.profile_class = ProfileClass::OutputDevice;
-        let grey = |c: Xyzd, white: [f64; 3]| Xyzd { x: c.x * 0.55 + white[0] * 0.15, y: c.y * 0.55 + white[1] * 0.15, z: c.z * 0.55 + white[2] * 0.15 };
+        let grey = |c: Xyzd, white: [f64; 3]| Xyzd {
+            x: c.x * 0.55 + white[0] * 0.15,
+            y: c.y * 0.55 + white[1] * 0.15,
+            z: c.z * 0.55 + white[2] * 0.15,
+        };
         profile.red_colorant = grey(profile.red_colorant, D50);
         profile.green_colorant = grey(profile.green_colorant, D50);
         profile.blue_colorant = grey(profile.blue_colorant, D50);
@@ -305,12 +327,20 @@ mod tests {
     #[test]
     fn the_hatch_and_both_frames_agree() {
         let proof = Proof::new(&narrow_paper(), true).unwrap();
-        let frame = RgbImage::from_fn(40, 12, |x, _| if x < 20 { image::Rgb([255, 0, 0]) } else { image::Rgb([128, 128, 128]) });
+        let frame =
+            RgbImage::from_fn(
+                40,
+                12,
+                |x, _| if x < 20 { image::Rgb([255, 0, 0]) } else { image::Rgb([128, 128, 128]) },
+            );
         let plain = proof.shown(&frame, false);
         assert!(plain.pixels().all(|pixel| pixel.0 != HATCH));
         let hatched = proof.shown(&frame, true);
         assert!(hatched.get_pixel(0, 0).0 == HATCH && hatched.get_pixel(5, 0).0 != HATCH);
-        assert!(hatched.enumerate_pixels().filter(|(x, ..)| *x >= 20).all(|(.., pixel)| *pixel == *plain.get_pixel(25, 0)));
+        assert!(hatched
+            .enumerate_pixels()
+            .filter(|(x, ..)| *x >= 20)
+            .all(|(.., pixel)| *pixel == *plain.get_pixel(25, 0)));
 
         let stride = 40 * 4 + 16;
         let mut rgba = vec![0u8; stride * 12];
@@ -336,7 +366,8 @@ mod tests {
         let grey = convert8(&RgbImage::from_pixel(1, 1, image::Rgb([128, 128, 128])), &narrow_paper(), false).unwrap();
         let [r, g, b] = grey.get_pixel(0, 0).0;
         assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "grey stays grey: {r} {g} {b}");
-        let deep = Frame::<u16>::from_fn(64, 64, |x, y| image::Rgb([(x * 4) as u16 * 257, (y * 4) as u16 * 257, 128 * 257]));
+        let deep =
+            Frame::<u16>::from_fn(64, 64, |x, y| image::Rgb([(x * 4) as u16 * 257, (y * 4) as u16 * 257, 128 * 257]));
         let deep = convert16(&deep, &narrow_paper(), false).unwrap();
         for (eight, sixteen) in converted.as_raw().iter().zip(deep.as_raw()) {
             assert!((*eight as i32 - (*sixteen / 257) as i32).abs() <= 2);
@@ -353,14 +384,20 @@ mod tests {
             let started = std::time::Instant::now();
             let proof = Proof::new(&bytes, perceptual).unwrap();
             println!("{} (rgb {}), perceptual {perceptual}: table in {:?}", about.name, about.rgb, started.elapsed());
-            for patch in [[255u8, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128], [220, 170, 140], [0, 0, 0]] {
+            for patch in
+                [[255u8, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [128, 128, 128], [220, 170, 140], [0, 0, 0]]
+            {
                 println!("  {patch:?} -> {:?}", proof.pixel(patch));
             }
             let frame = RgbImage::from_fn(2560, 1707, |x, y| image::Rgb([x as u8, y as u8, (x ^ y) as u8]));
             for _ in 0..3 {
                 let started = std::time::Instant::now();
                 let shown = proof.shown(&frame, true);
-                println!("  2560 × 1707: {:?} ({} hatched)", started.elapsed(), shown.pixels().filter(|pixel| pixel.0 == HATCH).count());
+                println!(
+                    "  2560 × 1707: {:?} ({} hatched)",
+                    started.elapsed(),
+                    shown.pixels().filter(|pixel| pixel.0 == HATCH).count()
+                );
             }
         }
     }

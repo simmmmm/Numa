@@ -43,7 +43,11 @@ pub(super) fn now(path: &Path) -> Option<Spot> {
 pub(super) fn read(state: &App, photos: &[Photo], done: impl FnOnce() + 'static) -> bool {
     let wanted: Vec<Photo> = FOUND.with(|found| {
         let found = found.borrow();
-        photos.iter().filter(|photo| found.get(&photo.id).is_none_or(|(mtime, _)| *mtime != photo.mtime)).cloned().collect()
+        photos
+            .iter()
+            .filter(|photo| found.get(&photo.id).is_none_or(|(mtime, _)| *mtime != photo.mtime))
+            .cloned()
+            .collect()
     });
     if wanted.is_empty() {
         return false;
@@ -77,7 +81,8 @@ pub(super) fn read(state: &App, photos: &[Photo], done: impl FnOnce() + 'static)
                 log::warn!("places: {err}");
             }
             let mut named = HashMap::new();
-            let spots: Vec<(i64, (i64, Option<Spot>))> = read.into_iter().map(|(id, mtime, at)| (id, (mtime, at.map(|at| spot(at, &mut named))))).collect();
+            let spots: Vec<(i64, (i64, Option<Spot>))> =
+                read.into_iter().map(|(id, mtime, at)| (id, (mtime, at.map(|at| spot(at, &mut named))))).collect();
             FOUND.with(|found| found.borrow_mut().extend(spots));
         }
         READING.set(false);

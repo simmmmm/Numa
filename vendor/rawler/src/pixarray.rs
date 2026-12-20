@@ -1524,6 +1524,8 @@ macro_rules! alloc_image {
 #[macro_export]
 macro_rules! alloc_image_ok {
   ($width:expr, $height:expr, $dummy: expr) => {{
+    // Numa (DEV-020): a size from a header is checked before it is allocated.
+    $crate::decoders::within_ceiling($width, $height, 2)?;
     if $dummy {
       return Ok($crate::pixarray::PixU16::new_uninit($width, $height));
     } else {
@@ -1535,6 +1537,8 @@ macro_rules! alloc_image_ok {
 #[macro_export]
 macro_rules! alloc_image_typed_ok {
   ($T:tt, $width:expr, $height:expr, $dummy: expr) => {{
+    // Numa (DEV-020): as in `alloc_image_ok!`.
+    $crate::decoders::within_ceiling($width, $height, std::mem::size_of::<$T>())?;
     if $dummy {
       return Ok($crate::pixarray::Pix2D::<T>::new_uninit($width, $height));
     } else {

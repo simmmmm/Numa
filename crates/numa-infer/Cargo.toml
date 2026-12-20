@@ -22,3 +22,6 @@ ort = { workspace = true, features = ["coreml"] }
 numa-cull = { path = "../numa-cull" }
 numa-io = { path = "../numa-io" }
 numa-render = { path = "../numa-render" }
+
+[lints]
+workspace = true

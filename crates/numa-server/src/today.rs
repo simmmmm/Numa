@@ -31,8 +31,11 @@ pub struct Asked {
 }
 
 fn valid(day: &str) -> bool {
-    let month_day = day.split_once('-').and_then(|(month, day)| Some((month.parse::<u32>().ok()?, day.parse::<u32>().ok()?)));
-    day.len() == 5 && day.as_bytes()[2] == b'-' && month_day.is_some_and(|(month, day)| (1..=12).contains(&month) && (1..=31).contains(&day))
+    let month_day =
+        day.split_once('-').and_then(|(month, day)| Some((month.parse::<u32>().ok()?, day.parse::<u32>().ok()?)));
+    day.len() == 5
+        && day.as_bytes()[2] == b'-'
+        && month_day.is_some_and(|(month, day)| (1..=12).contains(&month) && (1..=31).contains(&day))
 }
 
 fn ticked(asked: Option<&str>) -> Vec<String> {
@@ -40,7 +43,9 @@ fn ticked(asked: Option<&str>) -> Vec<String> {
 }
 
 fn heroes(frames: &[(i64, i64, u8, Flag)], date: &str) -> Vec<i64> {
-    let best = |&&(_, _, rating, flag): &&(i64, i64, u8, Flag)| flag == Flag::Picked || (rating >= 3 && flag != Flag::Rejected);
+    let best = |&&(_, _, rating, flag): &&(i64, i64, u8, Flag)| {
+        flag == Flag::Picked || (rating >= 3 && flag != Flag::Rejected)
+    };
     let mut pool: Vec<i64> = frames.iter().filter(best).map(|frame| frame.0).collect();
     if pool.is_empty() {
         pool = frames.iter().filter(|frame| frame.3 != Flag::Rejected).map(|frame| frame.0).collect();
@@ -57,7 +62,11 @@ fn heroes(frames: &[(i64, i64, u8, Flag)], date: &str) -> Vec<i64> {
     chosen
 }
 
-pub async fn today(State(server): State<Arc<Server>>, Signed(me): Signed, Query(asked): Query<Asked>) -> Result<Json<Value>, Fail> {
+pub async fn today(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Value>, Fail> {
     let (_, date) = crate::night::local();
     let date = match asked.day {
         Some(day) if valid(&day) => format!("{}-{day}", &date[..4]),
@@ -188,7 +197,8 @@ mod tests {
 
     #[test]
     fn the_photograph_of_the_day_is_one_of_the_best() {
-        let frames = [frame(1, 0, Flag::None), frame(2, 4, Flag::None), frame(3, 0, Flag::Picked), frame(4, 5, Flag::Rejected)];
+        let frames =
+            [frame(1, 0, Flag::None), frame(2, 4, Flag::None), frame(3, 0, Flag::Picked), frame(4, 5, Flag::Rejected)];
         let chosen = heroes(&frames, "2026-10-30");
         assert_eq!(chosen.len(), 2);
         assert!(chosen.contains(&2) && chosen.contains(&3));

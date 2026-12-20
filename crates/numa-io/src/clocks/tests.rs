@@ -55,7 +55,14 @@ fn two_shooters(same_moments: bool, ahead: i64) -> Vec<Moment> {
     let mut id = 0;
     let mut push = |camera: &str, own: i64| {
         id += 1;
-        moments.push(Moment { id, camera: camera.into(), taken: own, own, hash: noise(id as u64), shape: noise(id as u64 + 7) });
+        moments.push(Moment {
+            id,
+            camera: camera.into(),
+            taken: own,
+            own,
+            hash: noise(id as u64),
+            shape: noise(id as u64 + 7),
+        });
     };
 
     let draw = |what: u64, n: u64| noise(1_000_000 + what * 10_000 + n);
@@ -129,7 +136,11 @@ fn a_clock_off_reads_in_words() {
     assert_eq!(span(3900), "1 h 5 min");
     assert_eq!(span(0), "0 s");
     assert_eq!(when(19_190 * 86_400 + 44_072), "2022-07-17 12:14:32");
-    let every = vec!["FUJIFILM|X-T5|2D001165".to_string(), "FUJIFILM|X-T5|2D009999".to_string(), "Apple|iPhone 16|".to_string()];
+    let every = vec![
+        "FUJIFILM|X-T5|2D001165".to_string(),
+        "FUJIFILM|X-T5|2D009999".to_string(),
+        "Apple|iPhone 16|".to_string(),
+    ];
     assert_eq!(camera_name("Apple|iPhone 16|", &every), "iPhone 16");
     assert_eq!(camera_name("FUJIFILM|X-T5|2D001165", &every), "X-T5 ··1165", "two of one model");
 }
@@ -147,7 +158,14 @@ fn one_body_dealt_out_as_two() {
             .lines()
             .map(|line| line.split('\t').collect::<Vec<_>>())
             .filter(|row| row[4].parse::<f32>().unwrap() >= numa_cull::BLANK)
-            .map(|row| (row[0].parse().unwrap(), row[1].parse().unwrap(), row[2].parse::<i64>().unwrap() as u64, row[3].parse::<i64>().unwrap() as u64))
+            .map(|row| {
+                (
+                    row[0].parse().unwrap(),
+                    row[1].parse().unwrap(),
+                    row[2].parse::<i64>().unwrap() as u64,
+                    row[3].parse::<i64>().unwrap() as u64,
+                )
+            })
             .collect()
     };
     let frame = |(id, taken, hash, shape): (i64, i64, u64, u64), camera: &str, shift: i64, alike: bool| Moment {
@@ -198,8 +216,14 @@ fn how_small_a_code_reads() {
         for y in 0..side.min(427) {
             for x in 0..side.min(640) {
                 let (mx, my) = ((x / scale) as i64 - 4, (y / scale) as i64 - 4);
-                let dark = (0..width as i64).contains(&mx) && (0..width as i64).contains(&my) && modules[my as usize * width + mx as usize];
-                image.put_pixel(20 + x.min(619), 20 + y.min(406), image::Rgb(if dark { [20, 20, 20] } else { [235, 235, 235] }));
+                let dark = (0..width as i64).contains(&mx)
+                    && (0..width as i64).contains(&my)
+                    && modules[my as usize * width + mx as usize];
+                image.put_pixel(
+                    20 + x.min(619),
+                    20 + y.min(406),
+                    image::Rgb(if dark { [20, 20, 20] } else { [235, 235, 235] }),
+                );
             }
         }
         let blurred = image::imageops::blur(&image, 1.0);

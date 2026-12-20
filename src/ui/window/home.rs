@@ -8,6 +8,20 @@ pub(super) const SEND_HOME: &str = "Send Home";
 const ACCOUNT: &str = "numa-home";
 const CHOICE: &str = "numa-home-export";
 
+pub(super) fn choose_home(state: &App) {
+    let (_, way): (u32, u32) = state.catalog.recall(CHOICE).unwrap_or_default();
+    state.catalog.remember(CHOICE, &(1u32, way));
+}
+
+fn refused(address: &str, name: Option<&str>) -> Option<&'static str> {
+    match (address.is_empty(), name) {
+        (true, None) => Some("Fill in the address"),
+        (true, Some(_)) | (false, Some("")) => Some("Fill in the address and your name"),
+        _ if api::http_outside(address) => Some("This address is not on your own network, so the password would travel unprotected. Use an address that starts with https://"),
+        _ => None,
+    }
+}
+
 pub(super) fn account(state: &App) -> Account {
     state.catalog.recall(ACCOUNT).unwrap_or_default()
 }
@@ -31,13 +45,14 @@ pub(super) type Running = Rc<RefCell<Option<gio::Subprocess>>>;
 
 pub(super) async fn curl(argv: Vec<OsString>, input: String, running: &Running) -> String {
     let argv: Vec<&std::ffi::OsStr> = argv.iter().map(OsString::as_os_str).collect();
-    let flags = gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE;
+    let flags =
+        gio::SubprocessFlags::STDIN_PIPE | gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE;
     let Ok(process) = gio::Subprocess::newv(&argv, flags) else {
         log::warn!("Send Home: curl is not installed");
         return String::new();
     };
     running.replace(Some(process.clone()));
-    let out = process.communicate_utf8_future(Some(input.into())).await;
+    let out = process.communicate_utf8_future(Some(input)).await;
     running.replace(None);
     match out {
         Ok((out, err)) => {
@@ -58,7 +73,11 @@ pub(super) async fn sha256(path: &Path) -> Result<String, Failure> {
     let process = gio::Subprocess::newv(&["sha256sum".as_ref(), path.as_os_str()], gio::SubprocessFlags::STDOUT_PIPE)
         .map_err(|_| Failure::Said("sha256sum is not installed".to_string()))?;
     let (out, _) = process.communicate_utf8_future(None).await.map_err(|_| unread())?;
-    out.as_deref().and_then(|out| out.split_whitespace().next()).filter(|hex| hex.len() == 64).map(str::to_string).ok_or_else(unread)
+    out.as_deref()
+        .and_then(|out| out.split_whitespace().next())
+        .filter(|hex| hex.len() == 64)
+        .map(str::to_string)
+        .ok_or_else(unread)
 }
 
 pub(super) fn said(failure: Failure, account: &Account) -> String {
@@ -69,7 +88,7 @@ pub(super) fn said(failure: Failure, account: &Account) -> String {
     }
 }
 
-pub(super) fn preferences_group(state: &App, dialog: &adw::PreferencesDialog) -> adw::PreferencesGroup {
+pub(super) fn preferences_group(state: &App, dialog: &adw::ToastOverlay) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(NUMA_HOME);
 
@@ -87,29 +106,50 @@ pub(super) fn preferences_group(state: &App, dialog: &adw::PreferencesDialog) ->
     let sign_out = gtk::Button::with_label("Sign Out");
     sign_out.set_valign(gtk::Align::Center);
     signed.add_suffix(&sign_out);
-    for row in [address.upcast_ref::<gtk::Widget>(), name.upcast_ref(), password.upcast_ref(), passkey.upcast_ref(), signed.upcast_ref()] {
+    for row in [
+        address.upcast_ref::<gtk::Widget>(),
+        name.upcast_ref(),
+        password.upcast_ref(),
+        passkey.upcast_ref(),
+        signed.upcast_ref(),
+    ] {
         group.add(row);
     }
     group.set_header_suffix(Some(&sign_in));
 
-    let kept = state.catalog.libraries().unwrap_or_default().iter().any(|library| home_sync::is_linked(state, library.id));
+    let kept =
+        state.catalog.libraries().unwrap_or_default().iter().any(|library| home_sync::is_linked(state, library.id));
     let [keep, metered] = pace_rows(state);
     group.add(&keep);
     group.add(&metered);
 
     let show: Rc<dyn Fn(&Account)> = Rc::new(glib::clone!(
-        #[weak] address,
-        #[weak] name,
-        #[weak] password,
-        #[weak] sign_in,
-        #[weak] passkey,
-        #[weak] signed,
-        #[weak] keep,
-        #[weak] metered,
+        #[weak]
+        address,
+        #[weak]
+        name,
+        #[weak]
+        password,
+        #[weak]
+        sign_in,
+        #[weak]
+        passkey,
+        #[weak]
+        signed,
+        #[weak]
+        keep,
+        #[weak]
+        metered,
         move |account: &Account| {
             address.set_text(&account.address);
             name.set_text(&account.name);
-            for row in [address.upcast_ref::<gtk::Widget>(), name.upcast_ref(), password.upcast_ref(), passkey.upcast_ref(), sign_in.upcast_ref()] {
+            for row in [
+                address.upcast_ref::<gtk::Widget>(),
+                name.upcast_ref(),
+                password.upcast_ref(),
+                passkey.upcast_ref(),
+                sign_in.upcast_ref(),
+            ] {
                 row.set_visible(!account.signed_in());
             }
             for row in [&keep, &metered] {
@@ -122,30 +162,45 @@ pub(super) fn preferences_group(state: &App, dialog: &adw::PreferencesDialog) ->
     show(&account(state));
 
     password.connect_entry_activated(glib::clone!(
-        #[weak] sign_in,
+        #[weak]
+        sign_in,
         move |_| sign_in.emit_clicked()
     ));
     sign_in.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] show,
-        #[weak] dialog,
-        #[weak] address,
-        #[weak] name,
-        #[weak] password,
+        #[strong]
+        state,
+        #[strong]
+        show,
+        #[weak]
+        dialog,
+        #[weak]
+        address,
+        #[weak]
+        name,
+        #[weak]
+        password,
         move |button| {
-            let account = Account { address: address.text().trim().to_string(), name: name.text().trim().to_string(), token: String::new() };
-            if account.address.is_empty() || account.name.is_empty() {
-                dialog.add_toast(adw::Toast::new("Fill in the address and your name"));
-                return;
+            let account = Account {
+                address: address.text().trim().to_string(),
+                name: name.text().trim().to_string(),
+                token: String::new(),
+            };
+            if let Some(why) = refused(&account.address, Some(&account.name)) {
+                return dialog.add_toast(adw::Toast::new(why));
             }
             let body = api::login_body(&account.name, &password.text(), &glib::host_name());
             button.set_sensitive(false);
             glib::spawn_future_local(glib::clone!(
-                #[strong] state,
-                #[strong] show,
-                #[weak] dialog,
-                #[weak] password,
-                #[weak] button,
+                #[strong]
+                state,
+                #[strong]
+                show,
+                #[weak]
+                dialog,
+                #[weak]
+                password,
+                #[weak]
+                button,
                 async move {
                     let out = curl(api::login(&account.address), body, &Running::default()).await;
                     button.set_sensitive(true);
@@ -157,15 +212,21 @@ pub(super) fn preferences_group(state: &App, dialog: &adw::PreferencesDialog) ->
         }
     ));
     passkey.connect_activated(glib::clone!(
-        #[strong] state,
-        #[strong] show,
-        #[weak] dialog,
-        #[weak] address,
+        #[strong]
+        state,
+        #[strong]
+        show,
+        #[weak]
+        dialog,
+        #[weak]
+        address,
         move |row| passkey_sign_in(&state, &show, &dialog, address.text().trim(), row)
     ));
     sign_out.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[strong] show,
+        #[strong]
+        state,
+        #[strong]
+        show,
         move |_| {
             let account = account(&state);
 
@@ -190,16 +251,22 @@ fn passkey_row() -> adw::ActionRow {
     passkey
 }
 
-fn passkey_sign_in(state: &App, show: &Rc<dyn Fn(&Account)>, dialog: &adw::PreferencesDialog, address: &str, row: &adw::ActionRow) {
+fn passkey_sign_in(
+    state: &App,
+    show: &Rc<dyn Fn(&Account)>,
+    dialog: &adw::ToastOverlay,
+    address: &str,
+    row: &adw::ActionRow,
+) {
     let account = Account { address: address.to_string(), name: String::new(), token: String::new() };
-    if account.address.is_empty() {
-        dialog.add_toast(adw::Toast::new("Fill in the address"));
-        return;
+    if let Some(why) = refused(&account.address, None) {
+        return dialog.add_toast(adw::Toast::new(why));
     }
 
     let secret = std::fs::File::open("/dev/urandom").and_then(|mut source| {
         let mut bytes = [0u8; 32];
-        std::io::Read::read_exact(&mut source, &mut bytes).map(|()| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+        std::io::Read::read_exact(&mut source, &mut bytes)
+            .map(|()| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
     });
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0));
     let (Ok(verifier), Ok(listener)) = (secret, listener) else {
@@ -209,29 +276,49 @@ fn passkey_sign_in(state: &App, show: &Rc<dyn Fn(&Account)>, dialog: &adw::Prefe
     let Some(challenge) = glib::compute_checksum_for_string(glib::ChecksumType::Sha256, &verifier) else { return };
     let port = listener.local_addr().map_or(0, |at| at.port());
     let device = glib::host_name().to_string();
-    gtk::UriLauncher::new(&api::app_page(&account.address, &challenge, &device, port)).launch(None::<&gtk::Window>, gio::Cancellable::NONE, |_| {});
+    gtk::UriLauncher::new(&api::app_page(&account.address, &challenge, &device, port)).launch(
+        None::<&gtk::Window>,
+        gio::Cancellable::NONE,
+        |_| {},
+    );
     row.set_sensitive(false);
     glib::spawn_future_local(glib::clone!(
-        #[strong] state,
-        #[strong] show,
-        #[weak] dialog,
-        #[weak] row,
+        #[strong]
+        state,
+        #[strong]
+        show,
+        #[weak]
+        dialog,
+        #[weak]
+        row,
         async move {
-            let code = gio::spawn_blocking(move || api::await_code(listener, std::time::Duration::from_secs(300))).await.ok().flatten();
+            let code = gio::spawn_blocking(move || api::await_code(listener, std::time::Duration::from_secs(300)))
+                .await
+                .ok()
+                .flatten();
             row.set_sensitive(true);
 
             let Some(code) = code else { return };
-            let out = curl(api::app_token(&account.address), api::app_token_body(&code, &verifier, &device), &Running::default()).await;
+            let out = curl(
+                api::app_token(&account.address),
+                api::app_token_body(&code, &verifier, &device),
+                &Running::default(),
+            )
+            .await;
             keep_session(&state, &*show, &dialog, &out, account);
         }
     ));
 }
 
-fn keep_session(state: &App, show: &dyn Fn(&Account), dialog: &adw::PreferencesDialog, out: &str, account: Account) -> bool {
+fn keep_session(state: &App, show: &dyn Fn(&Account), dialog: &adw::ToastOverlay, out: &str, account: Account) -> bool {
     match api::signed_in(out) {
         Ok((token, name)) => {
             let account = Account { name, token, ..account };
             state.catalog.remember(ACCOUNT, &account);
+
+            use std::os::unix::fs::PermissionsExt;
+            let catalog = numa::io::catalog::default_path();
+            let _ = std::fs::set_permissions(catalog, std::fs::Permissions::from_mode(0o600));
             show(&account);
 
             home_sync::adopt(state, true);
@@ -251,7 +338,7 @@ fn keep_session(state: &App, show: &dyn Fn(&Account), dialog: &adw::PreferencesD
 fn pace_rows(state: &App) -> [adw::PreferencesRow; 2] {
     let pace = home_sync::pace(state);
     let keep = adw::ComboRow::new();
-    keep.set_title("Update Kept Libraries");
+    keep.set_title("Update Kept Folders");
     keep.set_model(Some(&gtk::StringList::new(&["At Night", "While Open"])));
     keep.set_selected(if pace.night { 0 } else { 1 });
     let said = |keep: &adw::ComboRow| {
@@ -262,7 +349,8 @@ fn pace_rows(state: &App) -> [adw::PreferencesRow; 2] {
     };
     said(&keep);
     keep.connect_selected_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |keep| {
             said(keep);
             home_sync::set_pace(&state, Pace { night: keep.selected() == 0, ..home_sync::pace(&state) });
@@ -274,7 +362,8 @@ fn pace_rows(state: &App) -> [adw::PreferencesRow; 2] {
     metered.set_subtitle("Off: not over a phone's hotspot or another connection the system calls metered");
     metered.set_active(!pace.unmetered);
     metered.connect_active_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |row| home_sync::set_pace(&state, Pace { unmetered: !row.is_active(), ..home_sync::pace(&state) })
     ));
     [keep.upcast(), metered.upcast()]
@@ -352,8 +441,10 @@ impl Destination {
         });
         changed(self);
         self.to.connect_selected_notify(glib::clone!(
-            #[strong(rename_to = this)] self,
-            #[strong] changed,
+            #[strong(rename_to = this)]
+            self,
+            #[strong]
+            changed,
             move |_| changed(&this)
         ));
     }
@@ -363,7 +454,8 @@ pub(super) fn scratch() -> PathBuf {
     let root = numa::core::paths::cache_dir().join("send-home");
     let day = std::time::Duration::from_secs(24 * 3600);
     for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-        let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > day));
+        let old =
+            entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > day));
         if old {
             let _ = std::fs::remove_dir_all(entry.path());
         }
@@ -380,10 +472,12 @@ pub(super) fn send(state: &App, jobs: Vec<ExportJob>, how: How, settings: export
     let folder = scratch();
     match how {
         How::Jpeg => {
-            let settings = export::ExportSettings { format: export::Format::Jpeg, folder: Some(folder.clone()), ..settings };
+            let settings =
+                export::ExportSettings { format: export::Format::Jpeg, folder: Some(folder.clone()), ..settings };
 
             exporting::run_export_then(state, jobs, settings, folder.clone(), move |state, _, failures, _| {
-                let mut files: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+                let mut files: Vec<PathBuf> =
+                    std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
                 files.sort();
                 upload(state, files.into_iter().map(|file| (file, None)).collect(), failures.to_vec(), folder);
             });
@@ -419,7 +513,8 @@ fn upload(state: &App, files: Vec<(PathBuf, Option<String>)>, mut failures: Vec<
     let (toast, text, bar) = progress_toast(state, &cancel);
 
     toast.connect_button_clicked(glib::clone!(
-        #[strong] running,
+        #[strong]
+        running,
         move |_| {
             if let Some(process) = running.borrow().as_ref() {
                 process.force_exit();
@@ -463,7 +558,13 @@ fn upload(state: &App, files: Vec<(PathBuf, Option<String>)>, mut failures: Vec<
     });
 }
 
-async fn one(account: &Account, file: &Path, edits: Option<&str>, folder: &Path, running: &Running) -> Result<bool, Failure> {
+async fn one(
+    account: &Account,
+    file: &Path,
+    edits: Option<&str>,
+    folder: &Path,
+    running: &Running,
+) -> Result<bool, Failure> {
     let sha256 = sha256(file).await?;
     let sent = api::sent(&curl(api::send(&account.address, file, &sha256), account.header(), running).await)?;
     if let Some(edits) = edits {

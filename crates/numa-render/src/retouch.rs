@@ -2,13 +2,7 @@ use numa_core::retouch::{Kind, Retouch, Spot};
 
 pub(crate) const RING: f32 = 1.35;
 
-pub fn apply(
-    retouch: &Retouch,
-    data: &mut [f32],
-    width: usize,
-    height: usize,
-    region: [f32; 4],
-) {
+pub fn apply(retouch: &Retouch, data: &mut [f32], width: usize, height: usize, region: [f32; 4]) {
     if retouch.is_identity() || width == 0 || height == 0 {
         return;
     }
@@ -23,14 +17,8 @@ pub fn apply(
             continue;
         }
         let local = Spot {
-            at: [
-                (spot.at[0] - region[0]) / region[2],
-                (spot.at[1] - region[1]) / region[3],
-            ],
-            from: [
-                (spot.from[0] - region[0]) / region[2],
-                (spot.from[1] - region[1]) / region[3],
-            ],
+            at: [(spot.at[0] - region[0]) / region[2], (spot.at[1] - region[1]) / region[3]],
+            from: [(spot.from[0] - region[0]) / region[2], (spot.from[1] - region[1]) / region[3]],
             ..*spot
         };
         apply_one(&local, data, width, height, long_edge, region);
@@ -169,11 +157,7 @@ fn ring_mean(data: &[f32], width: usize, height: usize, centre: [f32; 2], radius
     if count == 0.0 {
         return [0.0; 3];
     }
-    [
-        (total[0] / count) as f32,
-        (total[1] / count) as f32,
-        (total[2] / count) as f32,
-    ]
+    [(total[0] / count) as f32, (total[1] / count) as f32, (total[2] / count) as f32]
 }
 
 fn sample(data: &[f32], width: usize, height: usize, x: f32, y: f32) -> [f32; 3] {
@@ -204,7 +188,11 @@ mod tests {
         let mut data: Vec<f32> = (0..width * height)
             .flat_map(|at| {
                 let (x, y) = ((at % width) as f32 - 32.0, (at / width) as f32 - 32.0);
-                if x.hypot(y) < 8.0 { [0.3, 0.9, 0.2] } else { [0.25, 0.2, 0.15] }
+                if x.hypot(y) < 8.0 {
+                    [0.3, 0.9, 0.2]
+                } else {
+                    [0.25, 0.2, 0.15]
+                }
             })
             .collect();
         let before = data.clone();
@@ -292,24 +280,12 @@ mod tests {
             kind: numa_core::retouch::Kind::Patch,
         };
         apply(&Retouch { spots: vec![spot] }, &mut healed, width, height, WHOLE);
-        apply(
-            &Retouch { spots: vec![Spot { heal: false, ..spot }] },
-            &mut cloned,
-            width,
-            height,
-            WHOLE,
-        );
+        apply(&Retouch { spots: vec![Spot { heal: false, ..spot }] }, &mut cloned, width, height, WHOLE);
 
         let healed_here = at(&healed, width, 32, 64)[0];
         let cloned_here = at(&cloned, width, 32, 64)[0];
-        assert!(
-            (healed_here - 0.1).abs() < 0.03,
-            "heal should land at the destination's own tone, not {healed_here}"
-        );
-        assert!(
-            cloned_here > 0.5,
-            "clone should have brought the bright side with it: {cloned_here}"
-        );
+        assert!((healed_here - 0.1).abs() < 0.03, "heal should land at the destination's own tone, not {healed_here}");
+        assert!(cloned_here > 0.5, "clone should have brought the bright side with it: {cloned_here}");
     }
 
     #[test]
@@ -317,12 +293,7 @@ mod tests {
         let (mut data, width, height) = frame();
         let before = data.clone();
         let retouch = Retouch {
-            spots: vec![Spot {
-                at: [0.25, 0.5],
-                from: [0.75, 0.5],
-                radius: 8.0 / 128.0,
-                ..Default::default()
-            }],
+            spots: vec![Spot { at: [0.25, 0.5], from: [0.75, 0.5], radius: 8.0 / 128.0, ..Default::default() }],
         };
         apply(&retouch, &mut data, width, height, WHOLE);
 

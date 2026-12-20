@@ -76,10 +76,16 @@ pub(super) fn rebuild(state: &App) {
 
         let few: std::collections::HashSet<usize> = state.loupe.few.borrow().selection.iter().copied().collect();
         let shown = |at: &usize| few.is_empty() || few.contains(at);
-        let index: HashMap<i64, usize> = lazy.iter().enumerate().filter(|(at, _)| shown(at)).map(|(at, card)| (card.id, at)).collect();
-        let twins = numa::io::analysis::twins(photos.iter().flatten().map(|photo| (photo.id, photo.path.as_path(), photo.taken)), raw::is_raw);
+        let index: HashMap<i64, usize> =
+            lazy.iter().enumerate().filter(|(at, _)| shown(at)).map(|(at, card)| (card.id, at)).collect();
+        let twins = numa::io::analysis::twins(
+            photos.iter().flatten().map(|photo| (photo.id, photo.path.as_path(), photo.taken)),
+            raw::is_raw,
+        );
 
-        let raw_of = |photo: Option<&Photo>| photo.and_then(|photo| twins.get(&photo.id)).and_then(|raw| index.get(raw)).copied();
+        let raw_of = |photo: Option<&Photo>| {
+            photo.and_then(|photo| twins.get(&photo.id)).and_then(|raw| index.get(raw)).copied()
+        };
 
         let mut order: Vec<(i64, bool, usize)> = photos
             .iter()
@@ -121,7 +127,11 @@ pub(super) fn show_line(state: &App, shown: bool) {
 pub(super) fn refresh(state: &App) {
     let total = shot_count(state);
     let here = current(state).map_or(0, |shot| shot + 1);
-    state.loupe.band.position.set_text(&format!("Frame {} of {}", places::grouped(here as i64), places::grouped(total as i64)));
+    state.loupe.band.position.set_text(&format!(
+        "Frame {} of {}",
+        places::grouped(here as i64),
+        places::grouped(total as i64)
+    ));
 
     state.loupe.band.position.set_visible(!choosing::running(state));
 }

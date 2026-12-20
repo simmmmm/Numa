@@ -106,7 +106,7 @@ impl LinearImage {
             width,
             height,
             data,
-            profile: self.profile.clone(),
+            profile: self.profile,
             clip: self.clip,
             rendering: self.rendering.clone(),
             film_mode: self.film_mode.clone(),
@@ -151,18 +151,16 @@ impl LinearImage {
 
         let mut data = vec![0.0f32; out_width * out_height * 3];
 
-        data.par_chunks_mut(out_width * 3)
-            .enumerate()
-            .for_each(|(row_index, row)| {
-                let dy = row_index as f32 - crop_height / 2.0 + 0.5;
+        data.par_chunks_mut(out_width * 3).enumerate().for_each(|(row_index, row)| {
+            let dy = row_index as f32 - crop_height / 2.0 + 0.5;
 
-                for column in 0..out_width {
-                    let dx = column as f32 - crop_width / 2.0 + 0.5;
-                    let (sx, sy) = source_of(dx, dy);
-                    let pixel = self.sample(sx - 0.5, sy - 0.5);
-                    row[column * 3..column * 3 + 3].copy_from_slice(&pixel);
-                }
-            });
+            for column in 0..out_width {
+                let dx = column as f32 - crop_width / 2.0 + 0.5;
+                let (sx, sy) = source_of(dx, dy);
+                let pixel = self.sample(sx - 0.5, sy - 0.5);
+                row[column * 3..column * 3 + 3].copy_from_slice(&pixel);
+            }
+        });
 
         LinearImage {
             width: out_width as u32,
@@ -196,12 +194,7 @@ impl LinearImage {
         };
 
         let (ix, iy) = (x0 as isize, y0 as isize);
-        let (a, b, c, d) = (
-            at(ix, iy),
-            at(ix + 1, iy),
-            at(ix, iy + 1),
-            at(ix + 1, iy + 1),
-        );
+        let (a, b, c, d) = (at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1));
 
         let mut out = [0.0f32; 3];
         for channel in 0..3 {
@@ -218,33 +211,31 @@ impl LinearImage {
 
         let mut data = vec![0.0f32; (width as usize) * (height as usize) * 3];
 
-        data.par_chunks_mut(width as usize * 3)
-            .enumerate()
-            .for_each(|(y, row)| {
-                let (y0, y1) = rows[y];
+        data.par_chunks_mut(width as usize * 3).enumerate().for_each(|(y, row)| {
+            let (y0, y1) = rows[y];
 
-                for x in 0..width as usize {
-                    let (x0, x1) = columns[x];
+            for x in 0..width as usize {
+                let (x0, x1) = columns[x];
 
-                    let mut sum = [0.0f64; 3];
-                    let mut count = 0.0f64;
+                let mut sum = [0.0f64; 3];
+                let mut count = 0.0f64;
 
-                    for sy in y0..y1 {
-                        let base = (sy as usize * self.width as usize) * 3;
-                        for sx in x0..x1 {
-                            let offset = base + sx as usize * 3;
-                            sum[0] += self.data[offset] as f64;
-                            sum[1] += self.data[offset + 1] as f64;
-                            sum[2] += self.data[offset + 2] as f64;
-                            count += 1.0;
-                        }
-                    }
-
-                    for channel in 0..3 {
-                        row[x * 3 + channel] = (sum[channel] / count) as f32;
+                for sy in y0..y1 {
+                    let base = (sy as usize * self.width as usize) * 3;
+                    for sx in x0..x1 {
+                        let offset = base + sx as usize * 3;
+                        sum[0] += self.data[offset] as f64;
+                        sum[1] += self.data[offset + 1] as f64;
+                        sum[2] += self.data[offset + 2] as f64;
+                        count += 1.0;
                     }
                 }
-            });
+
+                for channel in 0..3 {
+                    row[x * 3 + channel] = (sum[channel] / count) as f32;
+                }
+            }
+        });
 
         Some(LinearImage {
             width,
@@ -315,7 +306,14 @@ pub fn crop_in_view(width: f32, height: f32, rect: [f32; 4], angle: f32, perspec
     [0.5 + vx / width - w / 2.0, 0.5 + vy / height - h / 2.0, w, h]
 }
 
-pub fn view_to_crop(width: f32, height: f32, rect: [f32; 4], rect_angle: f32, view_angle: f32, perspective: Perspective) -> [f32; 6] {
+pub fn view_to_crop(
+    width: f32,
+    height: f32,
+    rect: [f32; 4],
+    rect_angle: f32,
+    view_angle: f32,
+    perspective: Perspective,
+) -> [f32; 6] {
     between_frames(width, height, ([0.0, 0.0, 1.0, 1.0], view_angle), (rect, rect_angle), perspective)
 }
 
@@ -345,10 +343,7 @@ pub fn between_frames(
         (0.5 + ox / (tw * width), 0.5 + oy / (th * height))
     };
     let (origin, across, down) = (through(0.0, 0.0), through(1.0, 0.0), through(0.0, 1.0));
-    [
-        across.0 - origin.0, down.0 - origin.0, origin.0,
-        across.1 - origin.1, down.1 - origin.1, origin.1,
-    ]
+    [across.0 - origin.0, down.0 - origin.0, origin.0, across.1 - origin.1, down.1 - origin.1, origin.1]
 }
 
 pub fn crop_from_view(width: f32, height: f32, view: [f32; 4], angle: f32, perspective: Perspective) -> [f32; 4] {
@@ -377,7 +372,14 @@ pub fn crop_inside(rect: [f32; 4], angle: f32, perspective: Perspective, width: 
     fit(rect, angle, perspective, width, height, 1.0)
 }
 
-pub fn into_crop(width: f32, height: f32, rect: [f32; 4], angle: f32, perspective: Perspective, point: [f32; 2]) -> [f32; 2] {
+pub fn into_crop(
+    width: f32,
+    height: f32,
+    rect: [f32; 4],
+    angle: f32,
+    perspective: Perspective,
+    point: [f32; 2],
+) -> [f32; 2] {
     let [x, y, w, h] = rect;
     let (half_width, half_height) = (width / 2.0, height / 2.0);
     let (vertical, horizontal) = perspective.coefficients();
@@ -387,7 +389,8 @@ pub fn into_crop(width: f32, height: f32, rect: [f32; 4], angle: f32, perspectiv
     let depth = 1.0 + vertical / half_height * sy + horizontal / half_width * sx;
     let (qx, qy) = (sx / depth, sy / depth);
 
-    let (rx, ry) = ((qx + half_width - (x + w / 2.0) * width) * stretch, (qy + half_height - (y + h / 2.0) * height) / stretch);
+    let (rx, ry) =
+        ((qx + half_width - (x + w / 2.0) * width) * stretch, (qy + half_height - (y + h / 2.0) * height) / stretch);
     let (sin, cos) = angle.to_radians().sin_cos();
     let (dx, dy) = (rx * cos + ry * sin, ry * cos - rx * sin);
     [0.5 + dx / (w * width), 0.5 + dy / (h * height)]
@@ -492,7 +495,8 @@ fn clip(subject: &[[f32; 2]], window: &[[f32; 2]]) -> Vec<[f32; 2]> {
         })
         .sum();
     let sign = if area >= 0.0 { 1.0 } else { -1.0 };
-    let side = |p: [f32; 2], a: [f32; 2], b: [f32; 2]| sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    let side =
+        |p: [f32; 2], a: [f32; 2], b: [f32; 2]| sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
 
     let mut output = subject.to_vec();
     for i in 0..window.len() {
@@ -556,7 +560,12 @@ mod tests {
         let image = LinearImage::new(17, 11, vec![0.5; 17 * 11 * 3]);
         for rect in [[0.0, 0.0, 50.0, 50.0], [0.0, 0.0, f32::MAX, 1.0], [0.0, 0.0, f32::NAN, f32::INFINITY]] {
             let cut = image.cropped(rect, 0.0, Perspective::default());
-            assert!(cut.width <= 68 && cut.height <= 44 && cut.width >= 1 && cut.height >= 1, "{rect:?}: {}x{}", cut.width, cut.height);
+            assert!(
+                cut.width <= 68 && cut.height <= 44 && cut.width >= 1 && cut.height >= 1,
+                "{rect:?}: {}x{}",
+                cut.width,
+                cut.height
+            );
         }
         let half = image.cropped([0.25, 0.25, 0.5, 0.5], 0.0, Perspective::default());
         assert_eq!((half.width, half.height), (9, 6), "a crop inside the frame is cut as it was");
@@ -576,16 +585,16 @@ mod tests {
     fn a_point_goes_into_a_crop_and_back() {
         let (width, height) = (600.0, 400.0);
         let rect = [0.2, 0.15, 0.5, 0.6];
-        for perspective in [
-            Perspective::default(),
-            Perspective { vertical: 30.0, horizontal: -12.0, aspect: 20.0 },
-        ] {
+        for perspective in [Perspective::default(), Perspective { vertical: 30.0, horizontal: -12.0, aspect: 20.0 }] {
             let source_of = source_map(width, height, rect, 3.5, perspective);
             for (dx, dy) in [(0.0, 0.0), (-120.0, 80.0), (140.0, -100.0)] {
                 let (sx, sy) = source_of(dx, dy);
                 let [u, v] = into_crop(width, height, rect, 3.5, perspective, [sx / width, sy / height]);
                 let back = ((u - 0.5) * rect[2] * width, (v - 0.5) * rect[3] * height);
-                assert!((back.0 - dx).abs() < 0.01 && (back.1 - dy).abs() < 0.01, "{perspective:?} ({dx}, {dy}) came back as {back:?}");
+                assert!(
+                    (back.0 - dx).abs() < 0.01 && (back.1 - dy).abs() < 0.01,
+                    "{perspective:?} ({dx}, {dy}) came back as {back:?}"
+                );
             }
         }
     }
@@ -716,10 +725,7 @@ mod tests {
         let line_at = |image: &LinearImage, row: usize| {
             let width = image.width as usize;
             (0..width)
-                .max_by(|a, b| {
-                    image.data[(row * width + a) * 3]
-                        .total_cmp(&image.data[(row * width + b) * 3])
-                })
+                .max_by(|a, b| image.data[(row * width + a) * 3].total_cmp(&image.data[(row * width + b) * 3]))
                 .unwrap()
         };
 
@@ -727,8 +733,14 @@ mod tests {
         let pivot = line_at(&keyed, middle);
         let top = line_at(&keyed, 1);
         let bottom = line_at(&keyed, height - 2);
-        assert!(top as f32 > pivot as f32 + 6.0 * scale, "the top reaches less far, so the line is further out: {top} against {pivot}");
-        assert!((bottom as f32) < pivot as f32 - 6.0 * scale, "the bottom reaches further, so the line is closer in: {bottom} against {pivot}");
+        assert!(
+            top as f32 > pivot as f32 + 6.0 * scale,
+            "the top reaches less far, so the line is further out: {top} against {pivot}"
+        );
+        assert!(
+            (bottom as f32) < pivot as f32 - 6.0 * scale,
+            "the bottom reaches further, so the line is closer in: {bottom} against {pivot}"
+        );
 
         {
             let both = Perspective { vertical: -40.0, horizontal: 40.0, ..Default::default() };
@@ -805,11 +817,7 @@ mod tests {
         let whole = [0.0, 0.0, 1.0, 1.0];
         assert_eq!(crop_inside(whole, 0.0, Perspective::default(), 128.0, 128.0), whole);
         let plain = image.cropped(whole, 0.0, Perspective::default());
-        assert!(plain
-            .data
-            .iter()
-            .zip(&image.data)
-            .all(|(a, b)| (a - b).abs() < 1e-6));
+        assert!(plain.data.iter().zip(&image.data).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 
     #[test]
@@ -831,22 +839,38 @@ mod tests {
         };
         assert!(inside(fitted), "{fitted:?} reaches past the photograph");
         assert!((fitted[2] / fitted[3] - 1.0).abs() < 1e-3, "the shape is kept: {fitted:?}");
-        assert!(fitted[0] >= -1e-4 && fitted[1] >= -1e-4 && fitted[0] + fitted[2] <= 1.0001 && fitted[1] + fitted[3] <= 1.0001);
+        assert!(
+            fitted[0] >= -1e-4
+                && fitted[1] >= -1e-4
+                && fitted[0] + fitted[2] <= 1.0001
+                && fitted[1] + fitted[3] <= 1.0001
+        );
 
         let (mut small, mut large) = (0.05f32, 1.0f32);
         for _ in 0..30 {
             let middle = (small + large) / 2.0;
             let centred = [(1.0 - middle) / 2.0, (1.0 - middle) / 2.0, middle, middle];
-            if inside(centred) { small = middle } else { large = middle }
+            if inside(centred) {
+                small = middle
+            } else {
+                large = middle
+            }
         }
         assert!(fitted[2] > small * 1.1, "not larger than the centred crop: {} against {small}", fitted[2]);
 
         let grown = fitted[2] * 1.03;
         let nudges = [-0.02f32, 0.0, 0.02];
-        let fits_larger = nudges.iter().any(|nx| nudges.iter().any(|ny| {
-            let rect = [fitted[0] + nx - (grown - fitted[2]) / 2.0, fitted[1] + ny - (grown - fitted[3]) / 2.0, grown, grown];
-            inside(rect) && rect[0] >= 0.0 && rect[1] >= 0.0 && rect[0] + grown <= 1.0 && rect[1] + grown <= 1.0
-        }));
+        let fits_larger = nudges.iter().any(|nx| {
+            nudges.iter().any(|ny| {
+                let rect = [
+                    fitted[0] + nx - (grown - fitted[2]) / 2.0,
+                    fitted[1] + ny - (grown - fitted[3]) / 2.0,
+                    grown,
+                    grown,
+                ];
+                inside(rect) && rect[0] >= 0.0 && rect[1] >= 0.0 && rect[0] + grown <= 1.0 && rect[1] + grown <= 1.0
+            })
+        });
         assert!(!fits_larger, "a larger crop fits beside {fitted:?}");
     }
 
@@ -866,9 +890,7 @@ mod tests {
         let turned = image.cropped([0.25, 0.25, 0.5, 0.5], 90.0, Default::default());
         assert_eq!((turned.width, turned.height), (straight.width, straight.height));
 
-        let at = |img: &LinearImage, x: usize, y: usize| {
-            img.data[(y * img.width as usize + x) * 3]
-        };
+        let at = |img: &LinearImage, x: usize, y: usize| img.data[(y * img.width as usize + x) * 3];
 
         assert_eq!(at(&straight, 2, 8), 0.0);
         assert_eq!(at(&straight, 13, 8), 1.0);
@@ -877,10 +899,7 @@ mod tests {
             (at(&turned, 8, 2) - at(&turned, 8, 13)).abs() > 0.5,
             "a 90 degree turn should put the edge horizontal"
         );
-        assert!(
-            (at(&turned, 2, 8) - at(&turned, 13, 8)).abs() < 0.5,
-            "and take it out of the vertical"
-        );
+        assert!((at(&turned, 2, 8) - at(&turned, 13, 8)).abs() < 0.5, "and take it out of the vertical");
 
         let nudged = image.cropped([0.25, 0.25, 0.5, 0.5], 2.0, Default::default());
         assert_eq!(at(&nudged, 2, 8), 0.0, "a 2 degree tilt should not reach the edge");
@@ -895,7 +914,10 @@ mod tests {
         let at = |x: usize, y: usize| beyond.data[(y * 12 + x) * 3];
         assert_eq!(at(0, 0), 0.0, "far outside is nothing, not stretched edge");
         assert_eq!(at(11, 6), 0.0);
-        assert!((at(4, 4) - 0.5).abs() < 1e-5 && (at(7, 7) - 0.5).abs() < 1e-5, "the frame's own edge keeps its colour");
+        assert!(
+            (at(4, 4) - 0.5).abs() < 1e-5 && (at(7, 7) - 0.5).abs() < 1e-5,
+            "the frame's own edge keeps its colour"
+        );
 
         let same = image.cropped([0.0, 0.0, 1.0, 1.0], 0.0, Default::default());
         assert!(same.data.iter().all(|value| (*value - 0.5).abs() < 1e-5));
@@ -927,11 +949,7 @@ mod tests {
         assert_eq!(at(&rotated, 0, 0), (2.0, 0.0));
 
         for image in [swapped, mirrored, rotated] {
-            assert_eq!(
-                image.data.len(),
-                image.pixel_count() * 3,
-                "buffer does not match the new dimensions"
-            );
+            assert_eq!(image.data.len(), image.pixel_count() * 3, "buffer does not match the new dimensions");
         }
     }
 

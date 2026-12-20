@@ -1,4 +1,5 @@
 use image::RgbImage;
+use numa_io::glyphs::{line, EDGE, PER_PIXEL};
 use sha2::{Digest, Sha256};
 
 pub const MAX_EDGE: u32 = 2048;
@@ -73,7 +74,11 @@ pub fn jpeg(picture: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, quality);
     encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
-    if let Some(said) = numa_io::xmp::description(&numa_io::export::ExportSettings::default(), &numa_io::export::Description::default(), None) {
+    if let Some(said) = numa_io::xmp::description(
+        &numa_io::export::ExportSettings::default(),
+        &numa_io::export::Description::default(),
+        None,
+    ) {
 
         encoder.add_app_segment(1, &numa_io::xmp::segment(&said)[4..]).map_err(|err| err.to_string())?;
     }
@@ -91,122 +96,6 @@ pub fn seed_of(parts: &[&[u8]]) -> u32 {
     u32::from_le_bytes(hash.finalize()[..4].try_into().expect("four bytes"))
 }
 
-struct Glyph {
-    bitmap: Vec<u8>,
-    width: i32,
-    height: i32,
-    left: i32,
-    top: i32,
-    advance: i32,
-}
-
-const BORDER: i32 = 3;
-
-const EDGE: f32 = 191.25;
-const PER_PIXEL: f32 = 255.0 / 8.0;
-
-fn varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        value |= ((byte & 0x7f) as u64) << shift;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-    }
-    None
-}
-
-fn fields(bytes: &[u8]) -> Vec<(u64, Result<u64, &[u8]>)> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let Some(key) = varint(bytes, &mut at) else { break };
-        let value = match key & 7 {
-            0 => match varint(bytes, &mut at) {
-                Some(value) => Ok(value),
-                None => break,
-            },
-            2 => {
-                let Some(length) = varint(bytes, &mut at) else { break };
-                let end = at + length as usize;
-                let Some(inside) = bytes.get(at..end) else { break };
-                at = end;
-                Err(inside)
-            }
-            _ => break,
-        };
-        found.push((key >> 3, value));
-    }
-    found
-}
-
-fn glyphs() -> &'static std::collections::HashMap<char, Glyph> {
-    static GLYPHS: std::sync::OnceLock<std::collections::HashMap<char, Glyph>> = std::sync::OnceLock::new();
-    GLYPHS.get_or_init(|| {
-        let mut glyphs = std::collections::HashMap::new();
-        for (_, file) in crate::pages::FONTS {
-            for stack in fields(file).into_iter().filter_map(|(field, value)| (field == 1).then_some(value.err()).flatten()) {
-                for one in fields(stack).into_iter().filter_map(|(field, value)| (field == 3).then_some(value.err()).flatten()) {
-                    let (mut id, mut glyph) = (0, Glyph { bitmap: Vec::new(), width: 0, height: 0, left: 0, top: 0, advance: 0 });
-                    let zigzag = |value: u64| ((value >> 1) as i64 ^ -((value & 1) as i64)) as i32;
-                    for (field, value) in fields(one) {
-                        match (field, value) {
-                            (1, Ok(value)) => id = value as u32,
-                            (2, Err(bitmap)) => glyph.bitmap = bitmap.to_vec(),
-                            (3, Ok(value)) => glyph.width = value as i32,
-                            (4, Ok(value)) => glyph.height = value as i32,
-                            (5, Ok(value)) => glyph.left = zigzag(value),
-                            (6, Ok(value)) => glyph.top = zigzag(value),
-                            (7, Ok(value)) => glyph.advance = value as i32,
-                            _ => {}
-                        }
-                    }
-                    if let Some(c) = char::from_u32(id) {
-                        glyphs.insert(c, glyph);
-                    }
-                }
-            }
-        }
-        glyphs
-    })
-}
-
-fn line(text: &str) -> (Vec<u8>, usize, usize) {
-    let glyphs = glyphs();
-    let pad = 8;
-    let placed: Vec<(&Glyph, i32)> = text
-        .chars()
-        .filter_map(|c| glyphs.get(&c))
-        .scan(0, |pen, glyph| {
-            let at = *pen;
-            *pen += glyph.advance;
-            Some((glyph, at))
-        })
-        .collect();
-    let width = placed.last().map_or(0, |(glyph, at)| at + glyph.advance) + 2 * pad;
-
-    let high = placed.iter().map(|(glyph, _)| glyph.top + BORDER).max().unwrap_or(0);
-    let low = placed.iter().map(|(glyph, _)| glyph.top - glyph.height - BORDER).min().unwrap_or(0);
-    let height = high - low + 2 * pad;
-    let mut field = vec![0u8; (width * height).max(0) as usize];
-    for (glyph, at) in placed {
-        let (w, h) = (glyph.width + 2 * BORDER, glyph.height + 2 * BORDER);
-        if glyph.bitmap.len() < (w * h) as usize {
-            continue;
-        }
-        let (x0, y0) = (pad + at + glyph.left - BORDER, pad + high - glyph.top - BORDER);
-        for y in 0..h {
-            for x in 0..w {
-                let cell = &mut field[((y0 + y) * width + x0 + x) as usize];
-                *cell = (*cell).max(glyph.bitmap[(y * w + x) as usize]);
-            }
-        }
-    }
-    (field, width as usize, height as usize)
-}
-
 pub fn watermark(picture: &mut RgbImage, text: &str, seed: u32) {
     let (field, field_width, field_height) = line(text.trim());
     if field_width == 0 || text.trim().is_empty() {
@@ -218,7 +107,8 @@ pub fn watermark(picture: &mut RgbImage, text: &str, seed: u32) {
 
     let em = long * random.between(0.032, 0.045);
     let scale = em / 24.0;
-    let angle = random.between(20f32.to_radians(), 40f32.to_radians()) * if random.next() & 1 == 0 { 1.0 } else { -1.0 };
+    let angle =
+        random.between(20f32.to_radians(), 40f32.to_radians()) * if random.next() & 1 == 0 { 1.0 } else { -1.0 };
     let (sin, cos) = angle.sin_cos();
     let line_width = field_width as f32 * scale;
     let line_height = field_height as f32 * scale;
@@ -266,7 +156,13 @@ pub fn watermark(picture: &mut RgbImage, text: &str, seed: u32) {
     }
 }
 
-pub fn proof(mut picture: RgbImage, watermark_text: &str, layout_seed: u32, mark_key: &[u8; 32], mark: u32) -> RgbImage {
+pub fn proof(
+    mut picture: RgbImage,
+    watermark_text: &str,
+    layout_seed: u32,
+    mark_key: &[u8; 32],
+    mark: u32,
+) -> RgbImage {
     let (width, height) = picture.dimensions();
     if width.max(height) > MAX_EDGE {
         let ratio = MAX_EDGE as f32 / width.max(height) as f32;
@@ -300,7 +196,10 @@ mod tests {
         let decoded = |bytes: Vec<u8>| image::load_from_memory(&bytes).unwrap().to_rgb8();
         let back = unscramble(&decoded(jpeg(&puzzle, 90).unwrap()), 0xdead_beef, 300, 197);
         let plain = decoded(jpeg(&picture, 90).unwrap());
-        let off = |a: &RgbImage| a.as_raw().iter().zip(picture.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / a.as_raw().len() as f64;
+        let off = |a: &RgbImage| {
+            a.as_raw().iter().zip(picture.as_raw()).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>()
+                / a.as_raw().len() as f64
+        };
         assert!(off(&back) < off(&plain) * 1.15 + 0.2, "scrambled {} against plain {}", off(&back), off(&plain));
     }
 

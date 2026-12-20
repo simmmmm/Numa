@@ -127,8 +127,11 @@ fn float_indices<'a>(
 
 fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
     let graph_fields = fields(graph)?;
-    let nodes: Vec<Node> =
-        graph_fields.iter().filter(|field| field.number == 1).map(|field| Node::parse(field.bytes()?)).collect::<Result<_, _>>()?;
+    let nodes: Vec<Node> = graph_fields
+        .iter()
+        .filter(|field| field.number == 1)
+        .map(|field| Node::parse(field.bytes()?))
+        .collect::<Result<_, _>>()?;
     let producer: HashMap<&str, usize> =
         nodes.iter().enumerate().flat_map(|(at, node)| node.outputs.iter().map(move |name| (*name, at))).collect();
     let (floatish, mut changed) = float_indices(&graph_fields, &nodes, &producer)?;
@@ -138,8 +141,10 @@ fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
         attentions.values().flat_map(|chain| chain[..chain.len() - 1].to_vec()).collect();
 
     let deformables = if cfg!(target_vendor = "apple") { HashMap::new() } else { deformables(&nodes, &producer) };
-    let replaced: std::collections::HashSet<usize> = deformables.values().flat_map(|d| d.nodes.iter().copied()).collect();
-    let gone: std::collections::HashSet<&str> = replaced.iter().flat_map(|&at| nodes[at].outputs.iter().copied()).collect();
+    let replaced: std::collections::HashSet<usize> =
+        deformables.values().flat_map(|d| d.nodes.iter().copied()).collect();
+    let gone: std::collections::HashSet<&str> =
+        replaced.iter().flat_map(|&at| nodes[at].outputs.iter().copied()).collect();
 
     let mut out: Vec<Cow<[u8]>> = Vec::new();
     let mut initializers: Vec<Vec<u8>> = Vec::new();
@@ -162,7 +167,9 @@ fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
                         emit(&mut out, 1, bytes);
                     }
                 } else if let Some(deformable) = deformables.get(&at) {
-                    by_row(deformable, &floatish, &mut initializers).into_iter().for_each(|bytes| emit(&mut out, 1, bytes));
+                    by_row(deformable, &floatish, &mut initializers)
+                        .into_iter()
+                        .for_each(|bytes| emit(&mut out, 1, bytes));
                 } else if replaced.contains(&at) {
 
                 } else if node.op == "Split" && node.outputs.len() > 8 {
@@ -181,7 +188,11 @@ fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
                             initializers.push(tensor(name, &[1], INT64, &value.to_le_bytes()));
                         }
                         let inputs = [node.inputs[0], &bounds[0], &bounds[1], &bounds[2]];
-                        emit(&mut out, 1, new_node("Slice", &format!("{}_slice{index}", node.name), &inputs, &[*output], &[]));
+                        emit(
+                            &mut out,
+                            1,
+                            new_node("Slice", &format!("{}_slice{index}", node.name), &inputs, &[*output], &[]),
+                        );
                         start += size;
                     }
                 } else if node.op == "Sum" && node.inputs.len() > 1 {
@@ -189,12 +200,20 @@ fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
                     for (index, name) in node.inputs[1..].iter().enumerate() {
                         let last = index == node.inputs.len() - 2;
                         let to = if last { node.outputs[0].to_string() } else { format!("{}_acc{index}", node.name) };
-                        emit(&mut out, 1, new_node("Add", &format!("{}_add{index}", node.name), &[&sum, *name], &[&to], &[]));
+                        emit(
+                            &mut out,
+                            1,
+                            new_node("Add", &format!("{}_add{index}", node.name), &[&sum, *name], &[&to], &[]),
+                        );
                         sum = to;
                     }
                 } else if node.op == "GatherND" && floatish.contains_key(node.inputs[1]) {
                     let index = format!("{}_i64", node.inputs[1]);
-                    emit(&mut out, 1, new_node("Cast", &index, &[node.inputs[1]], &[&index], &[int_attribute("to", INT64)]));
+                    emit(
+                        &mut out,
+                        1,
+                        new_node("Cast", &index, &[node.inputs[1]], &[&index], &[int_attribute("to", INT64)]),
+                    );
                     emit(&mut out, 1, node.with_input(1, &index));
                 } else if let Some(bytes) = changed.remove(&at) {
                     emit(&mut out, 1, bytes);
@@ -203,7 +222,8 @@ fn rewrite_graph(graph: &[u8]) -> Result<Vec<Cow<'_, [u8]>>, String> {
                 }
             }
 
-            13 if string(&fields(field.bytes()?)?, 1).is_some_and(|name| floatish.contains_key(name) || gone.contains(name)) => {}
+            13 if string(&fields(field.bytes()?)?, 1)
+                .is_some_and(|name| floatish.contains_key(name) || gone.contains(name)) => {}
             _ => out.push(Cow::Borrowed(field.raw)),
         }
     }
@@ -254,7 +274,12 @@ fn deformables<'a>(nodes: &[Node<'a>], producer: &HashMap<&'a str, usize>) -> Ha
             nodes: replaced,
         })
     };
-    nodes.iter().enumerate().filter(|(_, node)| node.op == "Conv").filter_map(|(at, _)| Some((at, chain(at)?))).collect()
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.op == "Conv")
+        .filter_map(|(at, _)| Some((at, chain(at)?)))
+        .collect()
 }
 
 fn by_row(d: &Deformable, floatish: &HashMap<&str, i64>, initializers: &mut Vec<Vec<u8>>) -> Vec<Vec<u8>> {
@@ -293,12 +318,14 @@ fn by_row(d: &Deformable, floatish: &HashMap<&str, i64>, initializers: &mut Vec<
             let c = |what: &str| at(&format!("c{corner}_{what}"));
             let slice = push(&mut out, "Slice", c("indices"), &[indices, &i0, &i1, &axis2], &[]);
             let grid = push(&mut out, "Reshape", c("index_grid"), &[&slice, &tap_pairs], &[]);
-            let turned = push(&mut out, "Transpose", c("index_turned"), &[&grid], &[ints_attribute("perm", &[1, 0, 2])]);
+            let turned =
+                push(&mut out, "Transpose", c("index_turned"), &[&grid], &[ints_attribute("perm", &[1, 0, 2])]);
             let mut pairs = push(&mut out, "Reshape", c("index_pixels"), &[&turned, &pixel_pairs], &[]);
             if floatish.contains_key(indices) {
                 pairs = push(&mut out, "Cast", c("index_i64"), &[&pairs], &[int_attribute("to", INT64)]);
             }
-            let gathered = push(&mut out, "GatherND", c("gathered"), &[source, &pairs], &[int_attribute("batch_dims", 2)]);
+            let gathered =
+                push(&mut out, "GatherND", c("gathered"), &[source, &pairs], &[int_attribute("batch_dims", 2)]);
             let weight = pixel_major(&mut out, weights, c("weights"));
             let term = push(&mut out, "Mul", c("weighted"), &[&weight, &gathered], &[]);
             sum = if corner == 0 { term } else { push(&mut out, "Add", c("sum"), &[&sum, &term], &[]) };
@@ -307,7 +334,8 @@ fn by_row(d: &Deformable, floatish: &HashMap<&str, i64>, initializers: &mut Vec<
         let modulated = push(&mut out, "Mul", at("modulated"), &[&sum, &modulator], &[]);
         let flat = push(&mut out, "Reshape", at("columns"), &[&modulated, &columns], &[]);
         let kernel_row = push(&mut out, "Slice", at("kernel"), &[d.weight, &r0, &r1, &axis2], &[]);
-        let turned = push(&mut out, "Transpose", at("kernel_turned"), &[&kernel_row], &[ints_attribute("perm", &[2, 3, 1, 0])]);
+        let turned =
+            push(&mut out, "Transpose", at("kernel_turned"), &[&kernel_row], &[ints_attribute("perm", &[2, 3, 1, 0])]);
         let weights = push(&mut out, "Reshape", at("kernel_by_tap"), &[&turned, &by_tap], &[]);
         answers.push(push(&mut out, "MatMul", at("answer"), &[&flat, &weights], &[]));
     }
@@ -327,13 +355,19 @@ fn push(out: &mut Vec<Vec<u8>>, op: &str, name: String, inputs: &[&str], attribu
 
 const HEADS: usize = 12;
 
-fn attentions<'a>(graph: &[Field<'a>], nodes: &[Node<'a>], producer: &HashMap<&'a str, usize>) -> HashMap<usize, Vec<usize>> {
+fn attentions<'a>(
+    graph: &[Field<'a>],
+    nodes: &[Node<'a>],
+    producer: &HashMap<&'a str, usize>,
+) -> HashMap<usize, Vec<usize>> {
     let mut reads: HashMap<&str, usize> = HashMap::new();
     for name in nodes.iter().flat_map(|node| node.inputs.iter().copied()) {
         *reads.entry(name).or_default() += 1;
     }
     for field in graph.iter().filter(|field| field.number == 12) {
-        if let Some(name) = field.bytes().ok().and_then(|bytes| fields(bytes).ok()).and_then(|output| string(&output, 1)) {
+        if let Some(name) =
+            field.bytes().ok().and_then(|bytes| fields(bytes).ok()).and_then(|output| string(&output, 1))
+        {
             *reads.entry(name).or_default() += 2;
         }
     }
@@ -341,7 +375,9 @@ fn attentions<'a>(graph: &[Field<'a>], nodes: &[Node<'a>], producer: &HashMap<&'
     'chains: for (at, node) in nodes.iter().enumerate().filter(|(_, node)| node.op == "MatMul") {
         let mut chain = vec![at];
         let mut from = node.inputs[0];
-        while let Some(&cast) = producer.get(from).filter(|&&p| nodes[p].op == "Cast" && nodes[p].int("to") == Some(FLOAT)) {
+        while let Some(&cast) =
+            producer.get(from).filter(|&&p| nodes[p].op == "Cast" && nodes[p].int("to") == Some(FLOAT))
+        {
             chain.push(cast);
             from = nodes[cast].inputs[0];
         }
@@ -364,14 +400,21 @@ fn attentions<'a>(graph: &[Field<'a>], nodes: &[Node<'a>], producer: &HashMap<&'
 
 fn by_head(nodes: &[Node], chain: &[usize]) -> Vec<Vec<u8>> {
     let node = |index: usize| &nodes[chain[index]];
-    let (query_key, rows, columns, softmax, value) = (node(0), node(2), node(3), node(5), &nodes[chain[chain.len() - 1]]);
+    let (query_key, rows, columns, softmax, value) =
+        (node(0), node(2), node(3), node(5), &nodes[chain[chain.len() - 1]]);
     let base = value.name;
     let mut out = Vec::new();
     let mut shapes = Vec::new();
     for reshape in [node(1), node(4)] {
         let tail = format!("{}_tail", reshape.name);
         let shape = format!("{}_by_head", reshape.name);
-        out.push(new_node("Slice", &tail, &[reshape.inputs[1], "numa_heads_one", "numa_heads_end", "numa_heads_zero"], &[&tail], &[]));
+        out.push(new_node(
+            "Slice",
+            &tail,
+            &[reshape.inputs[1], "numa_heads_one", "numa_heads_end", "numa_heads_zero"],
+            &[&tail],
+            &[],
+        ));
         out.push(new_node("Concat", &shape, &["numa_heads_any", &tail], &[&shape], &[int_attribute("axis", 0)]));
         shapes.push(shape);
     }
@@ -387,7 +430,8 @@ fn by_head(nodes: &[Node], chain: &[usize]) -> Vec<Vec<u8>> {
     for head in 0..HEADS {
         let piece = |k: usize| pieces[k][head].as_str();
         let [scores, grid, by_row, by_column, flat, weights, answer] =
-            ["scores", "grid", "rows", "columns", "flat", "weights", "answer"].map(|what| format!("{base}_head{head}_{what}"));
+            ["scores", "grid", "rows", "columns", "flat", "weights", "answer"]
+                .map(|what| format!("{base}_head{head}_{what}"));
         out.push(new_node("MatMul", &scores, &[piece(0), piece(1)], &[&scores], &[]));
         out.push(new_node("Reshape", &grid, &[&scores, &shapes[0]], &[&grid], &[]));
         out.push(new_node("Add", &by_row, &[&grid, piece(2)], &[&by_row], &[]));
@@ -453,7 +497,8 @@ struct Node<'a> {
 impl<'a> Node<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self, String> {
         let fields = fields(bytes)?;
-        let strings = |number| fields.iter().filter(|f| f.number == number).filter_map(|f| f.text()).collect::<Vec<_>>();
+        let strings =
+            |number| fields.iter().filter(|f| f.number == number).filter_map(|f| f.text()).collect::<Vec<_>>();
         let (inputs, outputs) = (strings(1), strings(2));
         let name = string(&fields, 3).unwrap_or("");
         let op = string(&fields, 4).unwrap_or("");

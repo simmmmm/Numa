@@ -154,7 +154,8 @@ fn positional(made: Option<&ndarray::ArrayD<f32>>) -> Option<ndarray::ArrayD<f32
     let word = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize);
     let rank = word(0)?;
     let shape: Vec<usize> = (0..rank).map(|k| word(4 + 4 * k)).collect::<Option<_>>()?;
-    let values: Vec<f32> = bytes.get(4 + 4 * rank..)?.chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
+    let values: Vec<f32> =
+        bytes.get(4 + 4 * rank..)?.chunks_exact(4).map(|v| f32::from_le_bytes([v[0], v[1], v[2], v[3]])).collect();
     let grid = ndarray::ArrayD::from_shape_vec(shape, values).ok()?;
     *known = Some((model, grid.clone()));
     Some(grid)
@@ -182,8 +183,7 @@ fn encoded(photo: &RgbImage) -> Option<Encoded> {
     let mut input = ndarray::Array4::<f32>::zeros((1, 3, EDGE, EDGE));
     for (x, y, pixel) in padded.enumerate_pixels() {
         for channel in 0..3 {
-            input[[0, channel, y as usize, x as usize]] =
-                (pixel[channel] as f32 - MEAN[channel]) / STD[channel];
+            input[[0, channel, y as usize, x as usize]] = (pixel[channel] as f32 - MEAN[channel]) / STD[channel];
         }
     }
 
@@ -367,11 +367,8 @@ impl Encoded {
     fn answer(&self, u: f32, v: f32, like: Option<&Plane>) -> Option<Plane> {
         let plan = decoder()?;
 
-        let point = ndarray::Array4::<f32>::from_shape_vec(
-            (1, 1, 1, 2),
-            vec![u * self.covered.0, v * self.covered.1],
-        )
-        .ok()?;
+        let point =
+            ndarray::Array4::<f32>::from_shape_vec((1, 1, 1, 2), vec![u * self.covered.0, v * self.covered.1]).ok()?;
 
         let label = ndarray::Array3::<i64>::from_shape_vec((1, 1, 1), vec![1]).ok()?;
 

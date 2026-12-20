@@ -83,7 +83,7 @@ fn canon(path: &Path, cr3: bool) -> Option<Style> {
     };
     let mut shorts = |tag: u16| -> Option<Vec<i16>> {
         let bytes = tiff.value(dir.get(&tag)?)?;
-        Some(bytes.chunks_exact(2).map(|pair| tiff.u16(pair) as i16).collect())
+        Some(bytes.as_chunks::<2>().0.iter().map(|pair| tiff.u16(pair) as i16).collect())
     };
 
     let code = *shorts(0x00a0)?.get(10)? as u16;
@@ -121,7 +121,8 @@ fn canon(path: &Path, cr3: bool) -> Option<Style> {
 }
 
 fn cmt3(file: &mut File) -> Option<u64> {
-    const CANON: [u8; 16] = [0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48];
+    const CANON: [u8; 16] =
+        [0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48];
     let mut at = 0;
 
     for _ in 0..32 {
@@ -176,7 +177,9 @@ fn title_case(name: &str) -> String {
         .map(|word| {
             let mut chars = word.chars();
             match chars.next() {
-                Some(first) if word.contains(['A', 'E', 'I', 'O', 'U', 'Y']) => first.to_string() + &chars.as_str().to_ascii_lowercase(),
+                Some(first) if word.contains(['A', 'E', 'I', 'O', 'U', 'Y']) => {
+                    first.to_string() + &chars.as_str().to_ascii_lowercase()
+                }
                 _ => word.to_string(),
             }
         })
@@ -231,12 +234,20 @@ impl Tiff {
 
     fn u16(&self, bytes: &[u8]) -> u16 {
         let bytes = [bytes[0], bytes[1]];
-        if self.little { u16::from_le_bytes(bytes) } else { u16::from_be_bytes(bytes) }
+        if self.little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
     }
 
     fn u32(&self, bytes: &[u8]) -> u32 {
         let bytes = [bytes[0], bytes[1], bytes[2], bytes[3]];
-        if self.little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) }
+        if self.little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        }
     }
 
     fn ifd(&mut self, at: u32) -> Option<HashMap<u16, Entry>> {
@@ -249,7 +260,9 @@ impl Tiff {
         let entries = self.bytes(at + 2, count * 12)?;
         Some(
             entries
-                .chunks_exact(12)
+                .as_chunks::<12>()
+                .0
+                .iter()
                 .map(|entry| {
                     let value = [entry[8], entry[9], entry[10], entry[11]];
                     (self.u16(entry), Entry { kind: self.u16(&entry[2..]), count: self.u32(&entry[4..]), value })
@@ -343,22 +356,31 @@ mod tests {
             let path = Path::new(c[0]).join(c[1]);
             let ext = path.extension().unwrap().to_string_lossy().to_ascii_lowercase();
             let (make, truth) = match ext.as_str() {
-                "arw" | "sr2" | "srf" => ("Sony", match c[2] {
-                    "-" => Style::Unknown,
-                    "Standard" if zero(c[3]) => Style::Neutral,
-                    style => Style::Other(style.into()),
-                }),
-                "cr2" | "cr3" => ("Canon", match c[4] {
-                    "-" | "n/a" => Style::Unknown,
-                    style if style.starts_with("Unknown (0xffff") => Style::Unknown,
-                    "Standard" if c[5..9].iter().all(|v| zero(v)) => Style::Neutral,
-                    style => Style::Other(style.into()),
-                }),
-                _ => ("Nikon", match c[9] {
-                    "-" => Style::Unknown,
-                    "Standard" if zero(c[10]) && (zero(c[11]) || c[11] == "n/a") => Style::Neutral,
-                    style => Style::Other(style.into()),
-                }),
+                "arw" | "sr2" | "srf" => (
+                    "Sony",
+                    match c[2] {
+                        "-" => Style::Unknown,
+                        "Standard" if zero(c[3]) => Style::Neutral,
+                        style => Style::Other(style.into()),
+                    },
+                ),
+                "cr2" | "cr3" => (
+                    "Canon",
+                    match c[4] {
+                        "-" | "n/a" => Style::Unknown,
+                        style if style.starts_with("Unknown (0xffff") => Style::Unknown,
+                        "Standard" if c[5..9].iter().all(|v| zero(v)) => Style::Neutral,
+                        style => Style::Other(style.into()),
+                    },
+                ),
+                _ => (
+                    "Nikon",
+                    match c[9] {
+                        "-" => Style::Unknown,
+                        "Standard" if zero(c[10]) && (zero(c[11]) || c[11] == "n/a") => Style::Neutral,
+                        style => Style::Other(style.into()),
+                    },
+                ),
             };
             rows.push((path, make, truth));
         }
@@ -371,7 +393,12 @@ mod tests {
         let ours: Vec<Style> = rows.iter().map(|(path, ..)| of(path)).collect();
         let (bytes, took) = (rchar() - bytes, start.elapsed());
         let files = rows.len().max(1) as f64;
-        println!("{} files: {:.0} bytes and {:.0} µs a file (warm cache)", rows.len(), bytes as f64 / files, took.as_micros() as f64 / files);
+        println!(
+            "{} files: {:.0} bytes and {:.0} µs a file (warm cache)",
+            rows.len(),
+            bytes as f64 / files,
+            took.as_micros() as f64 / files
+        );
 
         let kind = |s: &Style| match s {
             Style::Neutral => 0,

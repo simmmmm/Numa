@@ -30,8 +30,16 @@ fn main() {
             println!("{path}\tnot read");
             continue;
         };
-        let counts: Vec<String> = grid.iter().map(|&(r, m)| format!("{r}/{m}:{}", find(&raw, r, m).map_or(0, |f| f.len()))).collect();
-        println!("{path}\t{}x{}\trepair {:.1} ms\tfired {}\t{}", raw.width, raw.height, times[1], fired.len(), counts.join(" "));
+        let counts: Vec<String> =
+            grid.iter().map(|&(r, m)| format!("{r}/{m}:{}", find(&raw, r, m).map_or(0, |f| f.len()))).collect();
+        println!(
+            "{path}\t{}x{}\trepair {:.1} ms\tfired {}\t{}",
+            raw.width,
+            raw.height,
+            times[1],
+            fired.len(),
+            counts.join(" ")
+        );
         let RawImageData::Integer(pixels) = &raw.data else { continue };
         if std::env::var_os("INJECT").is_some() {
             println!("  injected found: {}", inject(&raw, pixels));
@@ -72,7 +80,10 @@ fn side_by_side(raw: &RawImage, before: &[u16], after: &[u16], at: usize) -> ima
     let (cx, cy) = (at % raw.width, at / raw.width);
     let (x0, y0) = (cx.saturating_sub(CROP / 2), cy.saturating_sub(CROP / 2));
     let (x1, y1) = ((x0 + CROP).min(raw.width), (y0 + CROP).min(raw.height));
-    let active = raw.active_area.unwrap_or(rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height)));
+    let active = raw.active_area.unwrap_or(rawler::imgop::Rect::new(
+        rawler::imgop::Point::new(0, 0),
+        rawler::imgop::Dim2::new(raw.width, raw.height),
+    ));
     let black = raw.blacklevel.max_level(0, active);
     let wb = if raw.wb_coeffs[0].is_nan() { [1.0; 4] } else { raw.wb_coeffs };
     let level = |data: &[u16], x: usize, y: usize| {
@@ -99,14 +110,21 @@ fn side_by_side(raw: &RawImage, before: &[u16], after: &[u16], at: usize) -> ima
         rgb
     };
 
-    let peak = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| develop(after, x, y).into_iter().fold(0f32, f32::max)).fold(1e-6, f32::max);
+    let peak = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| develop(after, x, y).into_iter().fold(0f32, f32::max))
+        .fold(1e-6, f32::max);
     for (offset, data) in [(0, before), (side + SCALE, after)] {
         for y in y0..y1 {
             for x in x0..x1 {
                 let rgb = develop(data, x, y).map(|v| ((v / peak).min(1.0).powf(1.0 / 2.2) * 255.0) as u8);
                 for dy in 0..SCALE {
                     for dx in 0..SCALE {
-                        out.put_pixel(offset + (x - x0) as u32 * SCALE + dx, (y - y0) as u32 * SCALE + dy, image::Rgb(rgb));
+                        out.put_pixel(
+                            offset + (x - x0) as u32 * SCALE + dx,
+                            (y - y0) as u32 * SCALE + dy,
+                            image::Rgb(rgb),
+                        );
                     }
                 }
             }
@@ -116,7 +134,10 @@ fn side_by_side(raw: &RawImage, before: &[u16], after: &[u16], at: usize) -> ima
 }
 
 fn inject(raw: &RawImage, pixels: &[u16]) -> String {
-    let active = raw.active_area.unwrap_or(rawler::imgop::Rect::new(rawler::imgop::Point::new(0, 0), rawler::imgop::Dim2::new(raw.width, raw.height)));
+    let active = raw.active_area.unwrap_or(rawler::imgop::Rect::new(
+        rawler::imgop::Point::new(0, 0),
+        rawler::imgop::Dim2::new(raw.width, raw.height),
+    ));
     let black = raw.blacklevel.max_level(0, active);
     let white = raw.whitelevel.0[0] as f32;
     let kinds: [(&str, Box<dyn Fn(u16) -> u16>); 5] = [
@@ -157,7 +178,9 @@ fn dump(raw: &RawImage, pixels: &[u16], at: usize) {
     let RawPhotometricInterpretation::Cfa(config) = &raw.photometric else { return };
     let (x, y) = (at % raw.width, at / raw.width);
     for yy in y - 3..=y + 3 {
-        let row: Vec<String> = (x - 3..=x + 3).map(|xx| format!("{}{:5}", ['R', 'G', 'B', 'g'][config.cfa.color_at(yy, xx)], pixels[yy * raw.width + xx])).collect();
+        let row: Vec<String> = (x - 3..=x + 3)
+            .map(|xx| format!("{}{:5}", ['R', 'G', 'B', 'g'][config.cfa.color_at(yy, xx)], pixels[yy * raw.width + xx]))
+            .collect();
         println!("    {}", row.join(" "));
     }
 }

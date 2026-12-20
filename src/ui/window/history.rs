@@ -1,8 +1,8 @@
 use super::*;
 
-pub(super) use numa::io::history::{EditState, History};
 #[cfg(test)]
 pub(super) use numa::io::history::HISTORY_KEPT;
+pub(super) use numa::io::history::{EditState, History};
 
 pub(super) type Geometry = (f32, Option<([f32; 4], f32)>, [f32; 2]);
 
@@ -119,7 +119,7 @@ pub(super) fn build_history(state: &App) -> gtk::Popover {
     column.set_margin_start(6);
     column.set_margin_end(6);
 
-    let heading = gtk::Label::new(Some("HISTORY"));
+    let heading = gtk::Label::new(Some("History"));
     heading.set_xalign(0.0);
     heading.add_css_class("section-header");
     column.append(&heading);
@@ -138,10 +138,11 @@ pub(super) fn build_history(state: &App) -> gtk::Popover {
     let note = gtk::Label::new(Some("Newest first. Click a step to go back to it."));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("profile-note");
     column.append(&note);
 
-    let heading = gtk::Label::new(Some("SNAPSHOTS"));
+    let heading = gtk::Label::new(Some("Snapshots"));
     heading.set_xalign(0.0);
     heading.add_css_class("section-header");
     column.append(&heading);
@@ -155,7 +156,8 @@ pub(super) fn build_history(state: &App) -> gtk::Popover {
     popover.set_child(Some(&column));
 
     popover.connect_show(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             refresh_history(&state);
             refresh_snapshots(&state, &snapshots);
@@ -181,13 +183,15 @@ pub(super) fn refresh_snapshots(state: &App, list: &gtk::ListBox) {
     button.set_valign(gtk::Align::Center);
     button.add_css_class("flat");
     save.add_suffix(&button);
-    let fallback = (saved.len() + 1..)
-        .map(|n| format!("Snapshot {n}"))
-        .find(|name| saved.iter().all(|(taken, _)| taken != name));
+    let fallback =
+        (saved.len() + 1..).map(|n| format!("Snapshot {n}")).find(|name| saved.iter().all(|(taken, _)| taken != name));
     let commit = glib::clone!(
-        #[strong] state,
-        #[weak] list,
-        #[weak] save,
+        #[strong]
+        state,
+        #[weak]
+        list,
+        #[weak]
+        save,
         move || {
             let text = save.text();
             let name = if text.trim().is_empty() { fallback.clone().unwrap_or_default() } else { text.to_string() };
@@ -198,20 +202,26 @@ pub(super) fn refresh_snapshots(state: &App, list: &gtk::ListBox) {
             }
         }
     );
-    save.connect_entry_activated(glib::clone!(#[strong] commit, move |_| commit()));
+    save.connect_entry_activated(glib::clone!(
+        #[strong]
+        commit,
+        move |_| commit()
+    ));
     button.connect_clicked(move |_| commit());
     list.append(&save);
 
     for (name, created) in saved {
         let row = adw::ActionRow::new();
         set_row_title(&row, &name);
-        if let Some(when) = glib::DateTime::from_unix_local(created).and_then(|t| t.format("%e %b %Y, %H:%M")).ok() {
+        if let Ok(when) = glib::DateTime::from_unix_local(created).and_then(|t| t.format("%e %b %Y, %H:%M")) {
             row.set_subtitle(when.trim());
         }
         row.set_activatable(true);
         row.connect_activated(glib::clone!(
-            #[strong] state,
-            #[strong] name,
+            #[strong]
+            state,
+            #[strong]
+            name,
             move |_| match state.catalog.load_snapshot(id, &name) {
                 Ok(document) => restore_snapshot(&state, &name, &document),
                 Err(err) => state.toast(&format!("Could not read the snapshot: {err}")),
@@ -223,8 +233,10 @@ pub(super) fn refresh_snapshots(state: &App, list: &gtk::ListBox) {
         delete.set_valign(gtk::Align::Center);
         delete.add_css_class("flat");
         delete.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] list,
+            #[strong]
+            state,
+            #[weak]
+            list,
             move |_| {
                 let Ok(document) = state.catalog.load_snapshot(id, &name) else { return };
                 if let Err(err) = state.catalog.delete_snapshot(id, &name) {
@@ -235,9 +247,12 @@ pub(super) fn refresh_snapshots(state: &App, list: &gtk::ListBox) {
                 let toast = adw::Toast::new(&format!("Deleted “{name}”"));
                 toast.set_button_label(Some("Undo"));
                 toast.connect_button_clicked(glib::clone!(
-                    #[strong] state,
-                    #[strong] name,
-                    #[weak] list,
+                    #[strong]
+                    state,
+                    #[strong]
+                    name,
+                    #[weak]
+                    list,
                     move |_| {
                         if let Err(err) = state.catalog.save_snapshot(id, &name, &document) {
                             state.toast(&err);
@@ -280,7 +295,8 @@ pub(super) fn refresh_history(state: &App) {
         row.set_title(step);
         row.set_activatable(true);
         row.connect_activated(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| jump_history(&state, index)
         ));
         if index == position {

@@ -5,11 +5,13 @@ pub(super) fn build_face_names_overlay(state: &App) -> gtk::DrawingArea {
     area.set_can_target(false);
     area.set_visible(false);
     state.canvas.connect_paintable_notify(glib::clone!(
-        #[weak] area,
+        #[weak]
+        area,
         move |_| area.queue_draw()
     ));
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |area, context, width, height| {
             let (x, y, w, h) = content_rect(&state, width as f64, height as f64);
 
@@ -35,8 +37,20 @@ pub(super) fn build_face_names_overlay(state: &App) -> gtk::DrawingArea {
                 let label_y = (face_y + face_h + 4.0).min(y + h - label_h);
                 let r = label_h / 2.0;
                 context.new_sub_path();
-                context.arc(label_x + label_w - r, label_y + r, r, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
-                context.arc(label_x + r, label_y + r, r, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2);
+                context.arc(
+                    label_x + label_w - r,
+                    label_y + r,
+                    r,
+                    -std::f64::consts::FRAC_PI_2,
+                    std::f64::consts::FRAC_PI_2,
+                );
+                context.arc(
+                    label_x + r,
+                    label_y + r,
+                    r,
+                    std::f64::consts::FRAC_PI_2,
+                    3.0 * std::f64::consts::FRAC_PI_2,
+                );
                 context.close_path();
                 context.set_source_rgba(0.078, 0.078, 0.078, 0.7);
                 let _ = context.fill();
@@ -71,9 +85,7 @@ pub(super) fn refresh_face_names(state: &App) {
             let here = named
                 .iter()
                 .filter(|(photo_id, _, _)| *photo_id == id)
-                .map(|(_, name, embedding)| {
-                    (name, cull::people::likeness(embedding, &seen.embedding))
-                })
+                .map(|(_, name, embedding)| (name, cull::people::likeness(embedding, &seen.embedding)))
                 .filter(|(_, alike)| *alike >= 0.8)
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(name, _)| name.clone());
@@ -107,11 +119,13 @@ pub(super) fn build_guides_overlay(state: &App) -> gtk::DrawingArea {
     area.set_visible(false);
 
     state.canvas.connect_paintable_notify(glib::clone!(
-        #[weak] area,
+        #[weak]
+        area,
         move |_| area.queue_draw()
     ));
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| {
             let (x, y, w, h) = content_rect(&state, width as f64, height as f64);
             let divisions = match state.overlays.guides.get() {
@@ -156,7 +170,8 @@ pub(super) fn build_crop_overlay(state: &App) -> gtk::DrawingArea {
     area.set_can_target(true);
 
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| {
             let content = content_rect(&state, width as f64, height as f64);
             draw_crop(context, width as f64, height as f64, content, state.crop.rect.get());
@@ -170,20 +185,20 @@ pub(super) fn build_crop_overlay(state: &App) -> gtk::DrawingArea {
 
     let drag = gtk::GestureDrag::new();
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
-        #[strong] guide_grab,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
+        #[strong]
+        guide_grab,
         move |gesture, x, y| {
             if state.crop.guided.is_active() {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 guide_drag_begin(&state, &guide_grab, x, y);
                 return;
             }
-            let (ox, oy, width, height) = content_rect(
-                &state,
-                state.crop.area.width() as f64,
-                state.crop.area.height() as f64,
-            );
+            let (ox, oy, width, height) =
+                content_rect(&state, state.crop.area.width() as f64, state.crop.area.height() as f64);
             if width <= 0.0 || height <= 0.0 {
                 return;
             }
@@ -198,30 +213,25 @@ pub(super) fn build_crop_overlay(state: &App) -> gtk::DrawingArea {
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
-        #[strong] guide_grab,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
+        #[strong]
+        guide_grab,
         move |_, dx, dy| {
             if guide_grab.get().is_some() {
                 guide_drag_update(&state, &guide_grab, dx, dy);
                 return;
             }
             let Some((handle, start, _, _)) = grabbed.get() else { return };
-            let (_, _, width, height) = content_rect(
-                &state,
-                state.crop.area.width() as f64,
-                state.crop.area.height() as f64,
-            );
+            let (_, _, width, height) =
+                content_rect(&state, state.crop.area.width() as f64, state.crop.area.height() as f64);
             if width <= 0.0 || height <= 0.0 {
                 return;
             }
 
-            let mut moved = move_handle(
-                start,
-                handle,
-                (dx / width) as f32,
-                (dy / height) as f32,
-            );
+            let mut moved = move_handle(start, handle, (dx / width) as f32, (dy / height) as f32);
 
             if let Some(ratio) = state.crop.ratio.get() {
                 if handle < 4 {
@@ -233,9 +243,12 @@ pub(super) fn build_crop_overlay(state: &App) -> gtk::DrawingArea {
         }
     ));
     drag.connect_drag_end(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
-        #[strong] guide_grab,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
+        #[strong]
+        guide_grab,
         move |_, _, _| {
             if state.crop.guided.is_active() {
                 guide_drag_end(&state, &guide_grab);
@@ -273,11 +286,14 @@ pub(super) fn guided_row(state: &App) -> gtk::Box {
     let note = gtk::Label::new(Some("Draw along up to four lines that should be upright or level."));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     note.set_visible(false);
     guided.connect_active_notify(glib::clone!(
-        #[strong] state,
-        #[weak] note,
+        #[strong]
+        state,
+        #[weak]
+        note,
         move |switch| {
             note.set_visible(switch.is_active());
             if !switch.is_active() {
@@ -288,7 +304,8 @@ pub(super) fn guided_row(state: &App) -> gtk::Box {
         }
     ));
     clear.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             state.crop.guide_lines.borrow_mut().clear();
             show_guides_clear(&state);
@@ -410,10 +427,8 @@ pub(super) fn draw_guide_lines(state: &App, context: &gtk::cairo::Context) {
         return;
     }
     let lines = state.crop.guide_lines.borrow().clone();
-    let ends: Vec<_> = lines
-        .iter()
-        .filter_map(|[a, b]| Some((guide_to_widget(state, *a)?, guide_to_widget(state, *b)?)))
-        .collect();
+    let ends: Vec<_> =
+        lines.iter().filter_map(|[a, b]| Some((guide_to_widget(state, *a)?, guide_to_widget(state, *b)?))).collect();
     for (colour, line, radius) in [((0.0, 0.0, 0.0, 0.6), 3.0, 5.5), ((1.0, 1.0, 1.0, 0.95), 1.5, 4.0)] {
         context.set_source_rgba(colour.0, colour.1, colour.2, colour.3);
         context.set_line_width(line);
@@ -436,10 +451,7 @@ pub(super) fn content_rect(state: &App, width: f64, height: f64) -> (f64, f64, f
     let Some(paintable) = state.canvas.paintable() else {
         return (0.0, 0.0, width, height);
     };
-    let (image_width, image_height) = (
-        paintable.intrinsic_width() as f64,
-        paintable.intrinsic_height() as f64,
-    );
+    let (image_width, image_height) = (paintable.intrinsic_width() as f64, paintable.intrinsic_height() as f64);
     if image_width <= 0.0 || image_height <= 0.0 || width <= 0.0 || height <= 0.0 {
         return (0.0, 0.0, width, height);
     }
@@ -448,22 +460,12 @@ pub(super) fn content_rect(state: &App, width: f64, height: f64) -> (f64, f64, f
     let shown_width = image_width * scale;
     let shown_height = image_height * scale;
 
-    (
-        (width - shown_width) / 2.0,
-        (height - shown_height) / 2.0,
-        shown_width,
-        shown_height,
-    )
+    ((width - shown_width) / 2.0, (height - shown_height) / 2.0, shown_width, shown_height)
 }
 
 pub(super) fn nearest_handle(rect: [f32; 4], x: f64, y: f64) -> usize {
     let [rx, ry, rw, rh] = rect.map(f64::from);
-    let corners = [
-        (rx, ry),
-        (rx + rw, ry),
-        (rx, ry + rh),
-        (rx + rw, ry + rh),
-    ];
+    let corners = [(rx, ry), (rx + rw, ry), (rx, ry + rh), (rx + rw, ry + rh)];
 
     const GRAB: f64 = 0.05;
 
@@ -483,10 +485,22 @@ pub(super) fn move_handle(rect: [f32; 4], handle: usize, dx: f32, dy: f32) -> [f
     let (mut left, mut top, mut right, mut bottom) = (x, y, x + w, y + h);
 
     match handle {
-        0 => { left += dx; top += dy; }
-        1 => { right += dx; top += dy; }
-        2 => { left += dx; bottom += dy; }
-        3 => { right += dx; bottom += dy; }
+        0 => {
+            left += dx;
+            top += dy;
+        }
+        1 => {
+            right += dx;
+            top += dy;
+        }
+        2 => {
+            left += dx;
+            bottom += dy;
+        }
+        3 => {
+            right += dx;
+            bottom += dy;
+        }
         _ => {
 
             let dx = dx.clamp(-left, 1.0 - right);
@@ -501,10 +515,18 @@ pub(super) fn move_handle(rect: [f32; 4], handle: usize, dx: f32, dy: f32) -> [f
     bottom = bottom.clamp(0.0, 1.0);
 
     if right - left < MIN {
-        if handle == 0 || handle == 2 { left = right - MIN; } else { right = left + MIN; }
+        if handle == 0 || handle == 2 {
+            left = right - MIN;
+        } else {
+            right = left + MIN;
+        }
     }
     if bottom - top < MIN {
-        if handle == 0 || handle == 1 { top = bottom - MIN; } else { bottom = top + MIN; }
+        if handle == 0 || handle == 1 {
+            top = bottom - MIN;
+        } else {
+            bottom = top + MIN;
+        }
     }
 
     [

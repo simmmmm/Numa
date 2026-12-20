@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) fn section_header(title: &str) -> gtk::Label {
-    let label = gtk::Label::new(Some(&title.to_uppercase()));
+
+    let label = gtk::Label::new(Some(title));
     label.set_xalign(0.0);
     label.add_css_class("section-header");
     label
@@ -134,7 +135,8 @@ fn header_line(column: &gtk::Box, widget: &gtk::Widget, label: &gtk::Label) -> g
 
 fn follow_rows(body: &gtk::Box) {
     let update = glib::clone!(
-        #[weak] body,
+        #[weak]
+        body,
         move || {
             let (mut any, mut controls) = (false, false);
             let mut child = body.first_child();
@@ -203,8 +205,10 @@ fn section_reset(line: &gtk::Box, body: &gtk::Box) {
     line.append(&slot);
     let moved = Rc::new(found);
     let update = glib::clone!(
-        #[strong] moved,
-        #[weak] button,
+        #[strong]
+        moved,
+        #[weak]
+        button,
         move || {
             let off = moved.iter().any(|scale| match neutral_of(scale) {
                 Some(rest) => (scale.value() - rest).abs() > 1e-4,
@@ -220,7 +224,8 @@ fn section_reset(line: &gtk::Box, body: &gtk::Box) {
     }
     update();
     button.connect_clicked(glib::clone!(
-        #[strong] moved,
+        #[strong]
+        moved,
         move |_| {
             for scale in moved.iter() {
                 let reset = RESETS.with(|resets| resets.borrow().get(&(scale.as_ptr() as usize)).cloned());
@@ -263,7 +268,8 @@ pub(super) fn dialog_header(dialog: &adw::Dialog, primary: &impl IsA<gtk::Widget
     header.set_show_end_title_buttons(false);
     let cancel = gtk::Button::with_label("Cancel");
     cancel.connect_clicked(glib::clone!(
-        #[weak] dialog,
+        #[weak]
+        dialog,
         move |_| {
             dialog.close();
         }
@@ -294,7 +300,8 @@ pub(super) const LIBRARY_NAME_LEAST: i32 = 72;
 
 pub(super) fn pin_foot(scroller: &gtk::ScrolledWindow, foot: &gtk::Box) {
     let rule = glib::clone!(
-        #[weak] foot,
+        #[weak]
+        foot,
         move |adjustment: &gtk::Adjustment| {
             match adjustment.value() + adjustment.page_size() < adjustment.upper() - 1.0 {
                 true => foot.add_css_class("ruled"),
@@ -357,7 +364,9 @@ pub(super) fn pass_right_clicks(popover: &impl IsA<gtk::Popover>) {
         let at = gtk::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
         let mut under = root.pick(at.x() as f64, at.y() as f64, gtk::PickFlags::DEFAULT);
         while let Some(widget) = under {
-            let open = MENUS.with_borrow(|menus| menus.iter().find(|(kept, _)| kept.upgrade().as_ref() == Some(&widget)).map(|(_, open)| open.clone()));
+            let open = MENUS.with_borrow(|menus| {
+                menus.iter().find(|(kept, _)| kept.upgrade().as_ref() == Some(&widget)).map(|(_, open)| open.clone())
+            });
             if let Some(open) = open {
                 let Some(point) = root.compute_point(&widget, &at) else { return };
                 glib::idle_add_local_once(move || open(point.x() as f64, point.y() as f64));
@@ -385,4 +394,69 @@ pub(super) fn glide(widget: &impl IsA<gtk::Widget>, adjustment: &gtk::Adjustment
         earlier.pause();
     }
     animation.play();
+}
+
+pub(super) fn empty_page(
+    page: numa::io::pages::Page,
+    act: impl Fn(numa::io::pages::Action) + 'static,
+) -> adw::StatusPage {
+    let status = adw::StatusPage::new();
+    fill_empty(&status, page, act);
+    status
+}
+
+pub(super) fn fill_empty(
+    status: &adw::StatusPage,
+    page: numa::io::pages::Page,
+    act: impl Fn(numa::io::pages::Action) + 'static,
+) {
+    use numa::io::pages;
+    let empty = pages::empty(page);
+    status.add_css_class("numa-empty");
+    match empty.symbol.gnome {
+        "mark" => status.set_paintable(mark_texture().as_ref()),
+        name => status.set_icon_name(Some(name)),
+    }
+    status.set_title(empty.title);
+    status.set_description(Some(&empty.text.replace("{device}", pages::device(pages::Client::Linux))));
+    status.set_vexpand(true);
+
+    status.set_child(gtk::Widget::NONE);
+    if !empty.buttons.is_empty() {
+        let act = Rc::new(act);
+        let buttons = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        buttons.set_halign(gtk::Align::Center);
+        for (at, button) in empty.buttons.iter().enumerate() {
+            let widget = match at {
+                0 => primary_button(button.label),
+                _ => gtk::Button::with_label(button.label),
+            };
+            widget.add_css_class("pill");
+            let action = button.action;
+            widget.connect_clicked(glib::clone!(
+                #[strong]
+                act,
+                move |_| act(action)
+            ));
+            buttons.append(&widget);
+        }
+        status.set_child(Some(&buttons));
+    }
+}
+
+pub(super) fn ask_for_word(dialog: &adw::AlertDialog, response: &str) {
+
+    let word = gtk::Entry::builder().placeholder_text("Type delete to confirm").activates_default(false).build();
+    let extra = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    extra.append(&word);
+    dialog.set_extra_child(Some(&extra));
+
+    dialog.set_prefer_wide_layout(true);
+    dialog.set_response_enabled(response, false);
+    let (asked, response) = (dialog.downgrade(), response.to_string());
+    word.connect_changed(move |word| {
+        if let Some(asked) = asked.upgrade() {
+            asked.set_response_enabled(&response, numa::io::catalog::says_delete(&word.text()));
+        }
+    });
 }

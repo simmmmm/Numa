@@ -20,7 +20,9 @@ left out):
     scale      a gtk::Scale made outside slider.rs, the slider's home
     size       a CSS font-size, border-radius, padding or margin off the scale:
                spacing 0 4 8 12 16 24 32, radius 3 6 8 14 22 999 (and 50 %),
-               font 10 12 13 15 20 26 px — an em or rem is off the scale too
+               font 7.5 9 9.75 11.25 15 19.5 pt (10 12 13 15 20 26 px at 96 dpi):
+               pt, so Large Text reaches them (GNOME HIG typography) — px, em or
+               rem is off the scale
     sans       cairo text set in "Sans" rather than the system face
     busy       a spinner or progress bar made outside busy.rs, whose three
                forms are the only ones: the loader toast, the progress toast
@@ -41,14 +43,14 @@ CHECKS = ("colour", "suggested", "scale", "size", "sans", "busy", "layout")
 
 SPACING = {0, 4, 8, 12, 16, 24, 32}
 RADIUS = {0, 3, 6, 8, 14, 22, 999}
-FONT = {10, 12, 13, 15, 20, 26}
+FONT = {7.5, 9, 9.75, 11.25, 15, 19.5}
 
 hex_colour = re.compile(r'(?<![\w&])#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3}(?:[0-9a-fA-F]{2})?)?\b')
 rgb_colour = re.compile(r'\brgba?\(')
 cairo_colour = re.compile(r'\b(?:set_source_rgba?|RGBA::new)\(\s*-?[0-9.]')
 css_size = re.compile(r'^\s*(font-size|border-radius|padding(?:-\w+)?|margin(?:-\w+)?)\s*:\s*([^;]+);', re.M)
 busy_widget = re.compile(r'\b(?:gtk|adw)::(?:Spinner|ProgressBar)::(?:new|builder)\b')
-number = re.compile(r'(-?[0-9.]+)(px|em|rem|%)?')
+number = re.compile(r'(-?[0-9.]+)(px|pt|em|rem|%)?')
 layout_one = re.compile(
     r'\b(?:set_)?(?:margin_(?:top|bottom|start|end)|spacing|row_spacing|column_spacing|width_request|height_request)\(\s*(-?\d+)\s*\)'
     r'|\bBox::new\(\s*(?:gtk::)?Orientation::\w+\s*,\s*(-?\d+)\s*\)')
@@ -61,7 +63,10 @@ def off_scale(prop, value):
     for amount, unit in number.findall(value):
         if unit == "%" and prop == "border-radius" and float(amount) == 50:
             continue
-        if unit in ("em", "rem", "%") or float(amount) not in allowed:
+        if prop == "font-size" and unit != "pt":
+            off += 1
+            continue
+        if unit in ("em", "rem", "%") or (unit == "pt") != (prop == "font-size") or float(amount) not in allowed:
             off += 1
     return off
 

@@ -83,12 +83,27 @@ fn tool_buttons(state: &App) -> gtk::Box {
         tools.append(pair);
     }
 
-    let buttons = [state.retouch.heal.clone(), state.retouch.clone_tool.clone(), state.retouch.remove.clone(), state.retouch.pet_eye.clone()];
+    let buttons = [
+        state.retouch.heal.clone(),
+        state.retouch.clone_tool.clone(),
+        state.retouch.remove.clone(),
+        state.retouch.pet_eye.clone(),
+    ];
     for (at, (button, label, tooltip, tool)) in [
         (&state.retouch.heal, "Heal", "The source's texture, this place's brightness", RetouchTool::Heal),
         (&state.retouch.clone_tool, "Clone", "The source exactly as it is", RetouchTool::Clone),
-        (&state.retouch.remove, "Remove", "Take out what is under the circle and fill it from around it", RetouchTool::Remove),
-        (&state.retouch.pet_eye, "Pet Eye", "Put the glow in an animal's eye out: a circle over the pupil", RetouchTool::PetEye),
+        (
+            &state.retouch.remove,
+            "Remove",
+            "Take out what is under the circle and fill it from around it",
+            RetouchTool::Remove,
+        ),
+        (
+            &state.retouch.pet_eye,
+            "Pet Eye",
+            "Put the glow in an animal's eye out: a circle over the pupil",
+            RetouchTool::PetEye,
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -99,7 +114,8 @@ fn tool_buttons(state: &App) -> gtk::Box {
         button.set_tooltip_text(Some(tooltip));
         let others: Vec<gtk::ToggleButton> = buttons.iter().filter(|other| *other != button).cloned().collect();
         button.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| {
                 if state.applying.get() {
                     return;
@@ -118,7 +134,9 @@ fn tool_buttons(state: &App) -> gtk::Box {
                 if button.is_active() && matches!(tool, RetouchTool::Heal | RetouchTool::Clone) {
                     if let Some(index) = state.retouch.selected_spot.get() {
                         let mut spots = current_spots(&state);
-                        if let Some(spot) = spots.get_mut(index).filter(|spot| spot.kind == numa::core::retouch::Kind::Patch) {
+                        if let Some(spot) =
+                            spots.get_mut(index).filter(|spot| spot.kind == numa::core::retouch::Kind::Patch)
+                        {
                             spot.heal = tool == RetouchTool::Heal;
                             write_spots(&state, spots, true);
                             refresh_retouch(&state);
@@ -139,6 +157,7 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     let note = gtk::Label::new(Some("Click a blemish, then drag to a clean spot."));
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     column.append(&note);
 
@@ -147,15 +166,12 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
         set_neutral(&state.retouch.sliders[index], value);
     }
 
-    let names = [
-        ("Size", Readout::Positive(1)),
-        ("Feather", Readout::Positive(0)),
-        ("Strength", Readout::Positive(0)),
-    ];
+    let names = [("Size", Readout::Positive(1)), ("Feather", Readout::Positive(0)), ("Strength", Readout::Positive(0))];
     for (index, (name, readout)) in names.into_iter().enumerate() {
         let scale = &state.retouch.sliders[index];
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |scale| {
                 if state.applying.get() {
                     return;
@@ -180,7 +196,8 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     let people = gtk::Button::with_label("Remove People");
     people.set_tooltip_text(Some("Take out everyone but the subject — the passers-by behind"));
     people.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
 
         move |_| busy_sync(&state, "Looking for people…", remove_people)
     ));
@@ -188,11 +205,11 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     dust.set_tooltip_text(Some("Heal the specks a dirty sensor leaves in skies and walls"));
     dust.update_property(&[gtk::accessible::Property::Label("Find Dust")]);
     dust.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| busy_sync(&state, "Looking for dust…", find_dust)
     ));
     for (name, button, width) in [("People", &people, 116), ("Sensor Dust", &dust, 88)] {
-        button.add_css_class("panel-action");
         button.set_size_request(width, -1);
         let row = named_row(name, button);
         row.add_css_class("pass-row");
@@ -202,13 +219,15 @@ pub(super) fn build_retouch(state: &App) -> gtk::Box {
     let ready = numa::render::remove::is_installed() && numa::render::distractions::is_installed();
     people.set_sensitive(ready);
     if !ready {
-        people.set_tooltip_text(Some("Needs LaMa and YOLOX — see Preferences"));
-        let missing = gtk::Label::new(Some("Remove People needs LaMa and YOLOX. Preferences says which and where."));
+        people.set_tooltip_text(Some("Needs the LaMa and YOLOX models"));
+        let missing = gtk::Label::new(Some("Remove People needs the LaMa and YOLOX models."));
         missing.set_xalign(0.0);
         missing.set_wrap(true);
+        missing.add_css_class("body");
         missing.add_css_class("note");
         missing.add_css_class("problem");
         column.append(&missing);
+        column.append(&super::downloads::get_models_button(state));
     }
 
     column.append(&section_header("Your spots"));
@@ -281,8 +300,15 @@ pub(super) fn build_face(state: &App) -> gtk::Box {
     let note = state.retouch.face_note.clone();
     note.set_xalign(0.0);
     note.set_wrap(true);
+    note.add_css_class("body");
     note.add_css_class("note");
     column.append(&note);
+    let get = super::downloads::get_models_button(state);
+    note.bind_property("label", &get, "visible")
+        .transform_to(|_, _: String| Some(!cull::faces::is_installed()))
+        .sync_create()
+        .build();
+    column.append(&get);
 
     let names = [
         ("Spots", "Take out what is small, dark and temporary — a pimple, not a freckle"),
@@ -295,7 +321,8 @@ pub(super) fn build_face(state: &App) -> gtk::Box {
         let scale = &state.retouch.face_sliders[index];
         scale.set_tooltip_text(Some(tooltip));
         scale.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if !state.applying.get() {
                     read_face(&state);

@@ -22,7 +22,7 @@ pub(super) struct Group {
 }
 
 pub(super) fn ask(state: &App, window: &adw::ApplicationWindow, album: &str) {
-    let kind = state.catalog.album_kind(album).unwrap_or(numa::io::catalog::AlbumKind::Album);
+    let kind = state.catalog.album_kind_shown(album).unwrap_or(numa::io::catalog::AlbumKind::Album);
     let chapters = state.catalog.chapters(album).map(|chapters| chapters.len()).unwrap_or(0);
     let first = Folders::first_for(kind, chapters);
     let count = match state.catalog.album_export_plan(album, first, false) {
@@ -32,7 +32,13 @@ pub(super) fn ask(state: &App, window: &adw::ApplicationWindow, album: &str) {
     if count == 0 {
         return state.toast("This album has no photographs to export");
     }
-    let name = state.catalog.albums().ok().and_then(|albums| albums.into_iter().find(|(key, _)| key == album)).map(|(_, name)| name).unwrap_or_default();
+    let name = state
+        .catalog
+        .albums()
+        .ok()
+        .and_then(|albums| albums.into_iter().find(|(key, _)| key == album))
+        .map(|(_, name)| name)
+        .unwrap_or_default();
     export_dialog_for(state, window, Vec::new(), Some(group(album, &name, count, first)));
 }
 

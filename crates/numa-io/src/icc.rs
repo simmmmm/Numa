@@ -24,7 +24,7 @@ pub fn profile(space: ColourSpace) -> Vec<u8> {
     let mut table = (tags.len() as u32).to_be_bytes().to_vec();
     let mut body = Vec::new();
     for (name, data) in &tags {
-        while (offset + body.len()) % 4 != 0 {
+        while !(offset + body.len()).is_multiple_of(4) {
             body.push(0);
         }
         let at = offset + body.len();
@@ -132,7 +132,7 @@ mod tests {
                 let at = 132 + tag * 12;
                 let offset = u32::from_be_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
                 let size = u32::from_be_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
-                assert!(offset + size <= bytes.len() && offset % 4 == 0, "{space:?} tag {tag}");
+                assert!(offset + size <= bytes.len() && offset.is_multiple_of(4), "{space:?} tag {tag}");
             }
         }
     }
@@ -143,7 +143,16 @@ mod tests {
         for screen in [ColourSpace::DisplayP3, ColourSpace::AdobeRgb] {
             let display = Display::from_icc(&profile(screen)).unwrap().expect("a wide screen is not sRGB");
             let matrix = ColourSpace::Srgb.convert_to(screen).unwrap();
-            for patch in [[255u8, 0, 0], [0, 255, 0], [0, 0, 255], [200, 120, 60], [128, 128, 128], [30, 200, 220], [0, 0, 0], [255, 255, 255]] {
+            for patch in [
+                [255u8, 0, 0],
+                [0, 255, 0],
+                [0, 0, 255],
+                [200, 120, 60],
+                [128, 128, 128],
+                [30, 200, 220],
+                [0, 0, 0],
+                [255, 255, 255],
+            ] {
                 let linear = patch.map(|code| ColourSpace::Srgb.decode(code as f32 / 255.0));
                 let expected: [u8; 3] = std::array::from_fn(|channel| {
                     let row = matrix[channel];
@@ -152,7 +161,10 @@ mod tests {
                 });
                 let got = display.pixel(patch);
                 for channel in 0..3 {
-                    assert!(got[channel].abs_diff(expected[channel]) <= 1, "{screen:?} {patch:?}: {got:?} against {expected:?}");
+                    assert!(
+                        got[channel].abs_diff(expected[channel]) <= 1,
+                        "{screen:?} {patch:?}: {got:?} against {expected:?}"
+                    );
                 }
             }
             assert_eq!(display.name, format!("Numa {}", screen.name()));

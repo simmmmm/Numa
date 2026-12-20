@@ -11,7 +11,8 @@ pub struct Stamp {
 }
 
 pub fn stamp(path: &Path) -> Stamp {
-    let read = || from_head(path).or_else(|| from_container(path)).or_else(|| from_raf(path)).or_else(|| from_raw(path));
+    let read =
+        || from_head(path).or_else(|| from_container(path)).or_else(|| from_raf(path)).or_else(|| from_raw(path));
     match std::panic::catch_unwind(read).ok().flatten() {
         Some((date, camera)) => Stamp { taken: unix_seconds(&date), camera },
         None => Stamp::default(),
@@ -31,14 +32,17 @@ fn ascii(exif: &::exif::Exif, number: u16) -> String {
     exif.fields()
         .find(|field| field.tag.number() == number)
         .and_then(|field| match &field.value {
-            ::exif::Value::Ascii(parts) => parts.first().map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()),
+            ::exif::Value::Ascii(parts) => {
+                parts.first().map(|bytes| String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string())
+            }
             _ => None,
         })
         .unwrap_or_default()
 }
 
 fn camera_in(exif: &::exif::Exif) -> String {
-    let serial = Some(ascii(exif, 0xa431)).filter(|serial| !serial.trim().is_empty()).unwrap_or_else(|| ascii(exif, 0xc62f));
+    let serial =
+        Some(ascii(exif, 0xa431)).filter(|serial| !serial.trim().is_empty()).unwrap_or_else(|| ascii(exif, 0xc62f));
     camera_key(&ascii(exif, 0x010f), &ascii(exif, 0x0110), &serial)
 }
 
@@ -153,18 +157,15 @@ fn from_raf(path: &Path) -> Option<(String, String)> {
     reader.seek(SeekFrom::Start(MAIN_TIFF_POINTER)).ok()?;
     let offset = reader.read_u32::<BigEndian>().ok()?;
 
-    let ifd = IFD::new_root_with_correction(
-        &mut reader,
-        0,
-        offset + TIFF_HEADER_SKIP,
-        0,
-        10,
-        &[EXIF_IFD],
-    )
-    .ok()?;
+    let ifd = IFD::new_root_with_correction(&mut reader, 0, offset.checked_add(TIFF_HEADER_SKIP)?, 0, 10, &[EXIF_IFD])
+        .ok()?;
 
     let text = |tag: u16| {
-        ifd.get_entry_recursive(tag).and_then(|entry| entry.value.as_string().cloned()).unwrap_or_default().trim().to_string()
+        ifd.get_entry_recursive(tag)
+            .and_then(|entry| entry.value.as_string().cloned())
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     };
     let date = Some(text(DATE_TIME_ORIGINAL)).filter(|date| !date.is_empty())?;
 
@@ -189,18 +190,47 @@ pub fn all(path: &Path) -> Vec<(String, String)> {
 const ABOUT_THE_FILE: [::exif::Tag; 41] = {
     use ::exif::Tag;
     [
-        Tag::ExifIFDPointer, Tag::GPSInfoIFDPointer, Tag::InteropIFDPointer,
-        Tag::BitsPerSample, Tag::Compression, Tag::PhotometricInterpretation,
-        Tag::StripOffsets, Tag::SamplesPerPixel, Tag::RowsPerStrip, Tag::StripByteCounts,
-        Tag::XResolution, Tag::YResolution, Tag::PlanarConfiguration, Tag::ResolutionUnit,
-        Tag::TransferFunction, Tag::WhitePoint, Tag::PrimaryChromaticities,
-        Tag::TileOffsets, Tag::TileByteCounts, Tag::JPEGInterchangeFormat, Tag::JPEGInterchangeFormatLength,
-        Tag::YCbCrCoefficients, Tag::YCbCrSubSampling, Tag::YCbCrPositioning, Tag::ReferenceBlackWhite,
-        Tag::ExifVersion, Tag::ComponentsConfiguration, Tag::CompressedBitsPerPixel,
-        Tag::SubSecTime, Tag::SubSecTimeOriginal, Tag::SubSecTimeDigitized, Tag::FlashpixVersion,
-        Tag::FocalPlaneXResolution, Tag::FocalPlaneYResolution, Tag::FocalPlaneResolutionUnit,
-        Tag::GPSVersionID, Tag::InteroperabilityIndex, Tag::InteroperabilityVersion,
-        Tag::RelatedImageFileFormat, Tag::RelatedImageWidth, Tag::RelatedImageLength,
+        Tag::ExifIFDPointer,
+        Tag::GPSInfoIFDPointer,
+        Tag::InteropIFDPointer,
+        Tag::BitsPerSample,
+        Tag::Compression,
+        Tag::PhotometricInterpretation,
+        Tag::StripOffsets,
+        Tag::SamplesPerPixel,
+        Tag::RowsPerStrip,
+        Tag::StripByteCounts,
+        Tag::XResolution,
+        Tag::YResolution,
+        Tag::PlanarConfiguration,
+        Tag::ResolutionUnit,
+        Tag::TransferFunction,
+        Tag::WhitePoint,
+        Tag::PrimaryChromaticities,
+        Tag::TileOffsets,
+        Tag::TileByteCounts,
+        Tag::JPEGInterchangeFormat,
+        Tag::JPEGInterchangeFormatLength,
+        Tag::YCbCrCoefficients,
+        Tag::YCbCrSubSampling,
+        Tag::YCbCrPositioning,
+        Tag::ReferenceBlackWhite,
+        Tag::ExifVersion,
+        Tag::ComponentsConfiguration,
+        Tag::CompressedBitsPerPixel,
+        Tag::SubSecTime,
+        Tag::SubSecTimeOriginal,
+        Tag::SubSecTimeDigitized,
+        Tag::FlashpixVersion,
+        Tag::FocalPlaneXResolution,
+        Tag::FocalPlaneYResolution,
+        Tag::FocalPlaneResolutionUnit,
+        Tag::GPSVersionID,
+        Tag::InteroperabilityIndex,
+        Tag::InteroperabilityVersion,
+        Tag::RelatedImageFileFormat,
+        Tag::RelatedImageWidth,
+        Tag::RelatedImageLength,
     ]
 };
 
@@ -228,11 +258,15 @@ pub fn photograph_and_file(path: &Path) -> (Vec<(String, String)>, Vec<(String, 
                 None => (2, format!("Tag 0x{:04X}", field.tag.number())),
             };
 
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+            let text = |bytes: &[u8]| {
+                String::from_utf8_lossy(bytes).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()
+            };
             let shown = field.display_value().with_unit(exif).to_string();
             let value = match &field.value {
 
-                Value::Ascii(parts) if shown.starts_with('"') => parts.iter().map(|part| text(part)).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", "),
+                Value::Ascii(parts) if shown.starts_with('"') => {
+                    parts.iter().map(|part| text(part)).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
+                }
 
                 Value::Undefined(bytes, _) if field.tag == Tag::UserComment => text(bytes.get(8..).unwrap_or_default()),
 
@@ -252,7 +286,8 @@ pub fn photograph_and_file(path: &Path) -> (Vec<(String, String)>, Vec<(String, 
     }
 
     rows.sort_by_key(|(kind, ..)| *kind);
-    let (photograph, file): (Vec<_>, Vec<_>) = rows.into_iter().map(|(kind, name, value)| (kind, (name, value))).partition(|(kind, _)| *kind == 0);
+    let (photograph, file): (Vec<_>, Vec<_>) =
+        rows.into_iter().map(|(kind, name, value)| (kind, (name, value))).partition(|(kind, _)| *kind == 0);
     let rows = |part: Vec<(u8, (String, String))>| part.into_iter().map(|(_, row)| row).collect();
     (rows(photograph), rows(file))
 }
@@ -267,7 +302,11 @@ fn exifs(path: &Path) -> Vec<::exif::Exif> {
 
             for name in [b"CMT1", b"CMT2", b"CMT4"] {
                 let Some(at) = head.windows(4).position(|w| w == name) else { continue };
-                let Some(size) = head.get(at.saturating_sub(4)..at).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes) else { continue };
+                let Some(size) =
+                    head.get(at.saturating_sub(4)..at).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes)
+                else {
+                    continue;
+                };
                 if let Some(exif) = head.get(at + 4..(at + size as usize).saturating_sub(4)).and_then(directories) {
                     found.push(exif);
                 }
@@ -300,23 +339,49 @@ fn exifs(path: &Path) -> Vec<::exif::Exif> {
 
 fn gps_pointer(tiff: &[u8]) -> Option<u64> {
     let little = tiff.first() == Some(&b'I');
-    let u16_at = |at: usize| tiff.get(at..at + 2).map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
-    let u32_at = |at: usize| tiff.get(at..at + 4).map(|b| if little { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+    let u16_at = |at: usize| {
+        tiff.get(at..at + 2).map(|b| {
+            if little {
+                u16::from_le_bytes([b[0], b[1]])
+            } else {
+                u16::from_be_bytes([b[0], b[1]])
+            }
+        })
+    };
+    let u32_at = |at: usize| {
+        tiff.get(at..at + 4).map(|b| {
+            if little {
+                u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+            } else {
+                u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+            }
+        })
+    };
     let first = u32_at(4)? as usize;
-    (0..u16_at(first)? as usize).map(|n| first + 2 + n * 12).find(|&entry| u16_at(entry) == Some(0x8825)).and_then(|entry| u32_at(entry + 8)).map(u64::from)
+    (0..u16_at(first)? as usize)
+        .map(|n| first + 2 + n * 12)
+        .find(|&entry| u16_at(entry) == Some(0x8825))
+        .and_then(|entry| u32_at(entry + 8))
+        .map(u64::from)
 }
 
 pub fn position(path: &Path) -> Option<(f64, f64)> {
     let found = exifs(path);
 
     let within = |number: u16, context: ::exif::Context| {
-        found.iter().flat_map(|exif| exif.fields()).find(|field| field.tag.number() == number && field.ifd_num == ::exif::In::PRIMARY && field.tag.context() == context)
+        found.iter().flat_map(|exif| exif.fields()).find(|field| {
+            field.tag.number() == number && field.ifd_num == ::exif::In::PRIMARY && field.tag.context() == context
+        })
     };
-    let gps = (2..=4).step_by(2).all(|number| matches!(within(number, ::exif::Context::Gps).map(|field| &field.value), Some(::exif::Value::Rational(_))));
+    let gps = (2..=4).step_by(2).all(|number| {
+        matches!(within(number, ::exif::Context::Gps).map(|field| &field.value), Some(::exif::Value::Rational(_)))
+    });
     let context = if gps { ::exif::Context::Gps } else { ::exif::Context::Tiff };
     let field = |number: u16| within(number, context);
     let degrees = |number: u16| match &field(number)?.value {
-        ::exif::Value::Rational(parts) if parts.len() >= 3 => Some(parts[0].to_f64() + parts[1].to_f64() / 60.0 + parts[2].to_f64() / 3600.0),
+        ::exif::Value::Rational(parts) if parts.len() >= 3 => {
+            Some(parts[0].to_f64() + parts[1].to_f64() / 60.0 + parts[2].to_f64() / 3600.0)
+        }
         _ => None,
     };
     let south = |number: u16| field(number).is_some_and(|field| field.display_value().to_string().contains(['S', 'W']));
@@ -324,7 +389,11 @@ pub fn position(path: &Path) -> Option<(f64, f64)> {
     let latitude = if south(1) { -latitude } else { latitude };
     let longitude = if south(3) { -longitude } else { longitude };
 
-    (latitude.is_finite() && longitude.is_finite() && (latitude, longitude) != (0.0, 0.0) && latitude.abs() <= 90.0 && longitude.abs() <= 180.0)
+    (latitude.is_finite()
+        && longitude.is_finite()
+        && (latitude, longitude) != (0.0, 0.0)
+        && latitude.abs() <= 90.0
+        && longitude.abs() <= 180.0)
         .then_some((latitude, longitude))
 }
 
@@ -399,7 +468,9 @@ mod tests {
     fn gps_is_read_past_the_head_and_not_taken_from_a_panasonic_first_directory() {
         let dir = std::env::temp_dir().join(format!("numa-exif-gps-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let near = |at: Option<(f64, f64)>| at.is_some_and(|(lat, lon)| (lat - 52.3702).abs() < 1e-4 && (lon - 4.8952).abs() < 1e-4);
+        let near = |at: Option<(f64, f64)>| {
+            at.is_some_and(|(lat, lon)| (lat - 52.3702).abs() < 1e-4 && (lon - 4.8952).abs() < 1e-4)
+        };
 
         let rw2 = dir.join("P1000001.RW2");
         std::fs::write(&rw2, gps_tiff(*b"U\0", 4_096)).unwrap();

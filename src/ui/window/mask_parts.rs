@@ -106,7 +106,13 @@ fn refresh_subtract(state: &App, masks: &[Mask], index: usize) -> Vec<String> {
             chosen.push(label.clone());
         }
         let state = state.clone();
-        item(&others, format!("minus-mask-{other}"), &label, on, Box::new(move || subtract_mask_from(&state, index, other, !on)));
+        item(
+            &others,
+            format!("minus-mask-{other}"),
+            &label,
+            on,
+            Box::new(move || subtract_mask_from(&state, index, other, !on)),
+        );
     }
     let found = gio::Menu::new();
 
@@ -117,14 +123,20 @@ fn refresh_subtract(state: &App, masks: &[Mask], index: usize) -> Vec<String> {
             chosen.push(name.to_string());
         }
         let (state, classes) = (state.clone(), classes.to_vec());
-        item(&found, format!("minus-preset-{at}"), name, on, Box::new(move || {
-            let Some(mut minus) = mask_at(&state, index).map(|mask| mask.minus) else { return };
-            minus.retain(|class| !classes.contains(class));
-            if !on {
-                minus.extend(&classes);
-            }
-            subtract_from_mask(&state, index, minus);
-        }));
+        item(
+            &found,
+            format!("minus-preset-{at}"),
+            name,
+            on,
+            Box::new(move || {
+                let Some(mut minus) = mask_at(&state, index).map(|mask| mask.minus) else { return };
+                minus.retain(|class| !classes.contains(class));
+                if !on {
+                    minus.extend(&classes);
+                }
+                subtract_from_mask(&state, index, minus);
+            }),
+        );
     }
     bar.subtract_menu.append_section(None, &others);
     bar.subtract_menu.append_section(None, &found);
@@ -156,16 +168,18 @@ fn list_mask_parts(state: &App, mask: &Mask) -> Vec<(String, MaskPart, bool)> {
                     let doing = if point.subtract { "Without" } else { "With" };
                     match named {
                         Some(name) => format!("{doing} {name}"),
-                        None => format!(
-                            "{doing} what is at {:.0} %, {:.0} %",
-                            point.at[0] * 100.0,
-                            point.at[1] * 100.0
-                        ),
+                        None => {
+                            format!("{doing} what is at {:.0} %, {:.0} %", point.at[0] * 100.0, point.at[1] * 100.0)
+                        }
                     }
                 }
                 MaskPart::Stroke { at, run } => {
                     let name = kind(&mask.strokes[at]);
-                    if run > 1 { format!("{name} \u{00d7}{run}") } else { name.to_string() }
+                    if run > 1 {
+                        format!("{name} \u{00d7}{run}")
+                    } else {
+                        name.to_string()
+                    }
                 }
             };
             (name, row.part, row.on)
@@ -173,14 +187,7 @@ fn list_mask_parts(state: &App, mask: &Mask) -> Vec<(String, MaskPart, bool)> {
         .collect()
 }
 
-fn append_mask_part_row(
-    state: &App,
-    index: usize,
-    last: bool,
-    name: String,
-    part: MaskPart,
-    enabled: bool,
-) {
+fn append_mask_part_row(state: &App, index: usize, last: bool, name: String, part: MaskPart, enabled: bool) {
     let row = adw::ActionRow::new();
 
     row.set_title_lines(1);
@@ -195,7 +202,8 @@ fn append_mask_part_row(
     on.add_css_class("flat");
     on.set_tooltip_text(Some(if enabled { "Switch this part off" } else { "Switch it back on" }));
     on.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if !state.applying.get() && button.is_active() != enabled {
                 toggle_mask_part(&state, index, part);
@@ -211,7 +219,8 @@ fn append_mask_part_row(
     remove.set_sensitive(!(last && matches!(part, MaskPart::Class(_))));
     remove.set_tooltip_text(Some("Take this back out of the mask"));
     remove.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| remove_mask_part(&state, index, part)
     ));
     row.add_suffix(&remove);

@@ -138,10 +138,29 @@ function lastNight(night) {
   ];
 }
 
-const SAFE = ['/safe', '/accounts', '/sign-in', '/cameras', '/reach', '/activity'];
+const SAFE = ['/safe', '/accounts', '/sign-in', '/cameras', '/reach', '/activity', '/experiments'];
 
 const settingsTabs = () => [[S.safeAtHome, '/safe'], state.me.admin && [S.accounts, '/accounts'], [S.signInTab, '/sign-in'], state.me.admin && [S.cameras, '/cameras'], state.me.admin && [S.reachable, '/reach'],
-  [S.activity, '/activity']].filter(Boolean);
+  [S.activity, '/activity'], [S.experiments, '/experiments']].filter(Boolean);
+
+const tripsOn = () => !!state.me.experiments?.trips;
+const proofsOn = () => !!state.me.experiments?.proofs;
+
+const shownKind = kind => kind === 'trip' && !tripsOn() ? 'album' : kind || 'album';
+function experimentsPage(main) {
+  const row = (key, title, text) => {
+    const box = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!state.me.experiments?.[key], 'aria-label': title, onchange: async () => {
+      try {
+        await api('me', { method: 'PUT', body: JSON.stringify({ [key]: box.checked }) });
+        state.me.experiments = { ...state.me.experiments, [key]: box.checked };
+        render();
+      } catch (error) { box.checked = !box.checked; toast(error.message); }
+    } });
+    return h('li', {}, h('div', {}, h('div', { class: 'name' }, title), h('div', { class: 'caption' }, text)), box);
+  };
+  main.append(h('div', { class: 'safe devices' }, h('p', { class: 'body' }, S.experimentsNote),
+    h('ul', {}, row('trips', S.experimentTrips, S.experimentTripsText), row('proofs', S.experimentProofs, S.experimentProofsText))));
+}
 function safeHead(path) {
   const tabs = settingsTabs();
   if (!tabs.some(([, to]) => to === path)) return null;

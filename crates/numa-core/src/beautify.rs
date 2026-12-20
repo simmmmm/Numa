@@ -25,11 +25,7 @@ pub struct Beautify {
 
 impl Beautify {
     pub fn is_identity(&self) -> bool {
-        self.spots <= 0.0
-            && self.skin <= 0.0
-            && self.evenness <= 0.0
-            && self.red_eye <= 0.0
-            && self.teeth <= 0.0
+        self.spots <= 0.0 && self.skin <= 0.0 && self.evenness <= 0.0 && self.red_eye <= 0.0 && self.teeth <= 0.0
     }
 
     pub fn wants_skin(&self) -> bool {
@@ -73,12 +69,7 @@ pub fn mouth_at(face: &Portrait, u: f32, v: f32) -> f32 {
 
     let half_height = (half_width * 0.45).max(1e-4);
 
-    ellipse(
-        [centre[0] - half_width, centre[1] - half_height, half_width * 2.0, half_height * 2.0],
-        u,
-        v,
-        MOUTH_FILL,
-    )
+    ellipse([centre[0] - half_width, centre[1] - half_height, half_width * 2.0, half_height * 2.0], u, v, MOUTH_FILL)
 }
 
 const MOUTH_FILL: f32 = 0.6;

@@ -70,7 +70,8 @@ pub(super) fn build(state: &App) -> gtk::Grid {
     let swipe = gtk::GestureSwipe::new();
     swipe.set_touch_only(true);
     swipe.connect_swipe(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, x, y| {
             if x.abs() > y.abs() && x.abs() > 300.0 {
                 page(&state, x < 0.0);
@@ -163,7 +164,8 @@ pub(super) fn build_button(state: &App) -> gtk::ToggleButton {
     button.set_tooltip_text(Some("Compare the burst\u{2019}s frames side by side (C)"));
     button.set_visible(false);
     button.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |button| {
             if button.is_active() != comparing(&state) {
                 toggle(&state);
@@ -251,12 +253,12 @@ pub(super) fn refresh(state: &App) {
     let common = mark(state);
     say(state, at, common);
     state.loupe.stage.queue_allocate();
-    state.loupe.picked_frame.queue_draw();
 }
 
 fn aspect_of(state: &App, at: usize) -> f64 {
     let id = id_at(state, at);
-    id.and_then(|id| state.grid.cards.borrow().get(&id).and_then(|photo| photo.aspect)).map_or(1.5, |aspect| aspect as f64)
+    id.and_then(|id| state.grid.cards.borrow().get(&id).and_then(|photo| photo.aspect))
+        .map_or(1.5, |aspect| aspect as f64)
 }
 
 fn columns(state: &App, count: usize, aspect: f64) -> usize {
@@ -282,7 +284,8 @@ fn lay_out(state: &App, members: &[usize], columns: usize) {
     }
     let aspect = aspect_of(state, members[0]) as f32;
 
-    let offset = series(state, members[0]).and_then(|all| all.iter().position(|index| *index == members[0])).unwrap_or(0);
+    let offset =
+        series(state, members[0]).and_then(|all| all.iter().position(|index| *index == members[0])).unwrap_or(0);
     let mut frames = Vec::new();
     for (n, &at) in members.iter().enumerate() {
         let view = compare::view::View::default();
@@ -305,7 +308,8 @@ fn lay_out(state: &App, members: &[usize], columns: usize) {
 
         let click = gtk::GestureClick::new();
         click.connect_pressed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, presses, _, _| {
                 if state.loupe.at.get() != Some(at) {
                     go_to(&state, at);
@@ -339,7 +343,11 @@ fn mark(state: &App) -> Option<String> {
             .map(|issue| sentence(issue.split(" \u{b7} ").next().unwrap_or_default()))
     };
     let words: Vec<Option<String>> = frames.iter().map(|frame| first_word(frame.at)).collect();
-    let common = words.first().cloned().flatten().filter(|word| words.iter().all(|other| other.as_deref() == Some(word.as_str())));
+    let common = words
+        .first()
+        .cloned()
+        .flatten()
+        .filter(|word| words.iter().all(|other| other.as_deref() == Some(word.as_str())));
     for (frame, word) in frames.iter().zip(words) {
         match Some(frame.at) == at {
             true => frame.frame.add_css_class("current"),
@@ -362,7 +370,11 @@ fn mark(state: &App) -> Option<String> {
         frame.mark.set_text(&marks.join("\u{2002}"));
 
         let word = word.filter(|_| common.is_none());
-        let word = word.or_else(|| photo.best_of_burst.then(|| if photo.face_sharpness.is_some() { "Sharpest face" } else { "Sharpest" }.to_string()));
+        let word = word.or_else(|| {
+            photo
+                .best_of_burst
+                .then(|| if photo.face_sharpness.is_some() { "Sharpest face" } else { "Sharpest" }.to_string())
+        });
         frame.note.set_visible(word.is_some());
         frame.note.set_text(word.as_deref().unwrap_or_default());
     }
@@ -384,7 +396,10 @@ fn say(state: &App, at: usize, common: Option<String>) {
     let scale = state.libraries.scale.get();
     let mut said: Vec<String> = {
         let cards = state.grid.cards.borrow();
-        id_at(state, at).and_then(|id| cards.get(&id)).map(|photo| numa::io::notes::issues(photo, &scale)).unwrap_or_default()
+        id_at(state, at)
+            .and_then(|id| cards.get(&id))
+            .map(|photo| numa::io::notes::issues(photo, &scale))
+            .unwrap_or_default()
     };
     said.extend(echo_note(state, at));
     let Some(first) = said.first() else {
@@ -427,16 +442,21 @@ fn link_zoom(state: &App, picture: &gtk::Picture, view: &compare::view::View) {
     let pointer: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.0, 0.0)));
     let follow = gtk::EventControllerMotion::new();
     follow.connect_motion(glib::clone!(
-        #[strong] pointer,
+        #[strong]
+        pointer,
         move |_, x, y| pointer.set((x, y))
     ));
     picture.add_controller(follow);
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     wheel.connect_scroll(glib::clone!(
-        #[strong] state,
-        #[weak] picture,
-        #[weak] view,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[strong]
+        state,
+        #[weak]
+        picture,
+        #[weak]
+        view,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, _, dy| {
             let Some(size) = view.size() else { return glib::Propagation::Stop };
             let group = &state.loupe.group;
@@ -454,14 +474,19 @@ fn link_zoom(state: &App, picture: &gtk::Picture, view: &compare::view::View) {
     let drag = gtk::GestureDrag::new();
     let from: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.5, 0.5)));
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] from,
+        #[strong]
+        state,
+        #[strong]
+        from,
         move |_, _, _| from.set(state.loupe.group.centre.get())
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[weak] picture,
-        #[weak] view,
+        #[strong]
+        state,
+        #[weak]
+        picture,
+        #[weak]
+        view,
         move |_, dx, dy| {
             let group = &state.loupe.group;
             let Some(size) = view.size().filter(|_| group.zoom.get() > 1.0) else { return };

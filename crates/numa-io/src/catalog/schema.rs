@@ -83,11 +83,7 @@ CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);
 
 pub(super) fn migrate(conn: &Connection) -> Result<(), String> {
     let existing: String = conn
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'photos'",
-            [],
-            |row| row.get(0),
-        )
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'photos'", [], |row| row.get(0))
         .map_err(|err| err.to_string())?;
 
     conn.execute(
@@ -121,7 +117,7 @@ pub(super) fn migrate(conn: &Connection) -> Result<(), String> {
         .unwrap_or(true);
     if !has_name {
         conn.execute("ALTER TABLE libraries ADD COLUMN name TEXT", [])
-            .map_err(|err| format!("could not add the library name column: {err}"))?;
+            .map_err(|err| format!("could not add the folder name column: {err}"))?;
     }
 
     if !existing.contains("path       TEXT NOT NULL UNIQUE") {
@@ -257,6 +253,15 @@ CREATE TABLE IF NOT EXISTS album_days (
     text    TEXT NOT NULL DEFAULT '',
     changed INTEGER NOT NULL,
     PRIMARY KEY (album, chapter, day)
+);
+-- A day's cover, chosen with Use as Cover: the photograph by its id here.
+-- Without a row, or once that photograph is off the day, its first stays the
+-- cover. A table of its own and no new catalog version.
+CREATE TABLE IF NOT EXISTS album_covers (
+    album TEXT NOT NULL,
+    day   INTEGER NOT NULL,
+    photo INTEGER NOT NULL,
+    PRIMARY KEY (album, day)
 );
 "#;
 
@@ -503,6 +508,33 @@ BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE i
 CREATE TRIGGER IF NOT EXISTS labels_taken AFTER DELETE ON labels
 BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = OLD.photo_id; END;
 
+-- LIB-075: a photograph's time set by hand (Adjust Date and Time…), in the
+-- seconds `taken` has, and the zone it was in ("+09:00"); one the file's
+-- time is right for has no row. `was` is `taken` before it was first set,
+-- what a photograph with no camera time goes back to. A table of its own and
+-- no new version, as `labels` is. The triggers write it into `taken`, put
+-- the file's time with its camera's clock back when it goes, keep it there
+-- whatever else writes `taken` (an older Numa's scan), and date the change
+-- as a mark's.
+CREATE TABLE IF NOT EXISTS times (
+    photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    seconds  INTEGER NOT NULL,
+    zone     TEXT,
+    was      INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS times_added AFTER INSERT ON times
+BEGIN UPDATE photos SET taken = NEW.seconds, changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS times_changed AFTER UPDATE ON times WHEN OLD.seconds IS NOT NEW.seconds OR OLD.zone IS NOT NEW.zone
+BEGIN UPDATE photos SET taken = NEW.seconds, changed = CAST(strftime('%s', 'now') AS INTEGER) WHERE id = NEW.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS times_taken AFTER DELETE ON times
+BEGIN UPDATE photos SET changed = CAST(strftime('%s', 'now') AS INTEGER),
+    taken = CASE WHEN camera_time IS NULL THEN OLD.was
+        ELSE camera_time + IFNULL((SELECT seconds FROM clocks WHERE clocks.camera = photos.camera AND applied), 0) END
+    WHERE id = OLD.photo_id; END;
+CREATE TRIGGER IF NOT EXISTS times_kept AFTER UPDATE OF taken ON photos
+WHEN (SELECT seconds FROM times WHERE photo_id = NEW.id) IS NOT NULL AND (SELECT seconds FROM times WHERE photo_id = NEW.id) IS NOT NEW.taken
+BEGIN UPDATE photos SET taken = (SELECT seconds FROM times WHERE photo_id = NEW.id) WHERE id = NEW.id; END;
+
 -- LIB-067: what a photograph is filed under and who owns it: a title, a
 -- copyright, a place in words, and keywords one per line, each a path with
 -- `|` between its levels ("Places|Japan|Kyoto"). Its caption is `captions`.
@@ -527,6 +559,26 @@ CREATE TABLE IF NOT EXISTS chapter_photos (
 );
 CREATE INDEX IF NOT EXISTS chapter_photos_photo ON chapter_photos(photo_id);
 
+-- TRIP-011: a photograph of an album put on a day by hand stands on that day
+-- (a day number, seconds / 86 400), whatever its capture date. A table of
+-- its own and no new version, as `chapter_photos` is.
+CREATE TABLE IF NOT EXISTS album_placed (
+    album    TEXT NOT NULL,
+    photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    day      INTEGER NOT NULL,
+    PRIMARY KEY (album, photo_id)
+);
+
+-- TRIP-022: a day of an album put in its own order: each photograph's place
+-- in its day, the lowest first. A day without rows is in time order. A table
+-- of its own and no new version, as `album_placed` is.
+CREATE TABLE IF NOT EXISTS album_order (
+    album    TEXT NOT NULL,
+    photo_id INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (album, photo_id)
+);
+
 -- HOME-051: photographs of a Numa Home library whose originals are not on
 -- this computer: each one's id on the server and the original's size. The
 -- row in `photos` is ordinary; this says its file is not meant to be there,
@@ -549,9 +601,17 @@ CREATE TABLE IF NOT EXISTS auto_read (
 );
 "#;
 
-pub(super) const LIBRARY_VERSION: u32 = 1;
+pub(super) const LIBRARY_VERSION: u32 = 2;
 
-pub(super) const LIBRARY_MIGRATIONS: &[(u32, &str)] = &[];
+pub(super) const LIBRARY_MIGRATIONS: &[(u32, &str)] = &[
+
+    (
+        2,
+        "ALTER TABLE faces ADD COLUMN model TEXT NOT NULL DEFAULT 'sface'; \
+         ALTER TABLE named_faces ADD COLUMN model TEXT NOT NULL DEFAULT 'sface'; \
+         ALTER TABLE ignored_faces ADD COLUMN model TEXT NOT NULL DEFAULT 'sface'",
+    ),
+];
 
 pub(super) const HOME_VERSION: u32 = 1;
 pub(super) const HOME_MIGRATIONS: &[(u32, &str)] = &[];

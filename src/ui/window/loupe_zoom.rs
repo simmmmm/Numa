@@ -51,7 +51,8 @@ pub(super) fn build(state: &App) -> gtk::ScrolledWindow {
     let double = gtk::GestureClick::new();
     double.set_button(gtk::gdk::BUTTON_PRIMARY);
     double.connect_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, presses, x, y| {
             if presses == 2 {
                 one_to_one(&state, x, y);
@@ -62,7 +63,8 @@ pub(super) fn build(state: &App) -> gtk::ScrolledWindow {
 
     let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     wheel.connect_scroll(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, dy| {
             let now = match zoomed(&state) {
                 true => state.loupe.zoom.level.get(),
@@ -78,11 +80,13 @@ pub(super) fn build(state: &App) -> gtk::ScrolledWindow {
     for adjustment in [scroller.hadjustment(), scroller.vadjustment()] {
 
         adjustment.connect_value_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| state.loupe.stage.queue_allocate()
         ));
         adjustment.connect_changed(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 let state = state.clone();
                 glib::idle_add_local_once(move || settle(&state));
@@ -93,12 +97,15 @@ pub(super) fn build(state: &App) -> gtk::ScrolledWindow {
     let drag = gtk::GestureDrag::new();
     let anchor: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
     drag.connect_drag_begin(glib::clone!(
-        #[strong] anchor,
+        #[strong]
+        anchor,
         move |_, _, _| anchor.set(None)
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] anchor,
+        #[strong]
+        state,
+        #[strong]
+        anchor,
         move |_, dx, dy| {
             let scroller = &state.loupe.zoom.scroller;
             let (x, y) = match anchor.get() {
@@ -298,7 +305,11 @@ pub(super) fn stepped(state: &App, centre: Option<(f64, f64)>) {
     if !zoomed(state) {
         return;
     }
-    let keep_ids: Vec<i64> = state.loupe.at.get().map_or(Vec::new(), |at| near(state, at).into_iter().filter_map(|index| id_at(state, index)).collect());
+    let keep_ids: Vec<i64> = state
+        .loupe
+        .at
+        .get()
+        .map_or(Vec::new(), |at| near(state, at).into_iter().filter_map(|index| id_at(state, index)).collect());
     state.loupe.zoom.full.borrow_mut().retain(|id, _| keep_ids.contains(id));
     apply(state);
     if let Some(point) = centre {
@@ -346,7 +357,11 @@ fn develop_next(state: &App) {
         match developed {
             Ok(Ok(image)) => {
 
-                let wanted = state.loupe.at.get().is_some_and(|at| near(&state, at).into_iter().any(|index| id_at(&state, index) == Some(id)));
+                let wanted = state
+                    .loupe
+                    .at
+                    .get()
+                    .is_some_and(|at| near(&state, at).into_iter().any(|index| id_at(&state, index) == Some(id)));
                 if zoomed(&state) && wanted {
                     state.loupe.zoom.long_edge.set(Some(image.width().max(image.height())));
                     let centre = centre(&state);

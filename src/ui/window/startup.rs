@@ -1,14 +1,15 @@
 use gtk::{glib, prelude::*};
 
 use super::{
-    build_editor_page, consider_update_check, downloads, integrate_appimage, key_toast, offer_crash_report,
-    open_requested, reload_libraries, report_panel, request_render, show_place, watch_cards, App, Place,
+    build_editor_page, consider_update_check, downloads, integrate_appimage, offer_crash_report, open_requested,
+    reload_libraries, report_panel, request_render, show_place, watch_cards, App, Place,
 };
 
 pub(super) fn fill_the_window(state: &App, window: &adw::ApplicationWindow) {
 
     crate::ui::display::watch(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || request_render(&state)
     ));
 
@@ -22,22 +23,28 @@ pub(super) fn fill_the_window(state: &App, window: &adw::ApplicationWindow) {
         true => state.stack.set_visible_child_name("today"),
         false => show_place(state, Place::Everywhere),
     }
-    after_first_frame(window, glib::clone!(
-        #[strong] state,
-        move || {
+    after_first_frame(
+        window,
+        glib::clone!(
+            #[strong]
+            state,
+            move || {
 
-            if today && state.stack.visible_child_name().as_deref() == Some("today") {
-                super::today::show(&state);
+                if today && state.stack.visible_child_name().as_deref() == Some("today") {
+                    super::today::show(&state);
+                }
+                glib::idle_add_local_once(move || super::places_page::count_at_start(&state));
             }
-            glib::idle_add_local_once(move || super::places_page::count_at_start(&state));
-        }
-    ));
+        ),
+    );
 
     if !state.grid.welcome.get_visible() {
         state.grid.wall.grab_focus();
     }
 
     watch_cards(state);
+
+    super::album_round::after_a_round(state);
 
     super::home_sync::keep_in_step(state);
 
@@ -66,7 +73,8 @@ fn after_first_frame(window: &adw::ApplicationWindow, then: impl FnOnce() + 'sta
         let then = std::cell::Cell::new(then.take());
         let painted: std::rc::Rc<std::cell::Cell<Option<glib::SignalHandlerId>>> = Default::default();
         let id = clock.connect_after_paint(glib::clone!(
-            #[strong] painted,
+            #[strong]
+            painted,
             move |clock| {
                 if let Some(id) = painted.take() {
                     clock.disconnect(id);
@@ -74,7 +82,11 @@ fn after_first_frame(window: &adw::ApplicationWindow, then: impl FnOnce() + 'sta
                 log::info!("first frame: {} ms after the window was filled", started.elapsed().as_millis());
                 if super::timing() {
                     super::feel::watch_frames(clock);
-                    eprintln!("FEEL start window {:.1} ms, cpu {:.0} ms", super::since_start_ms(), numa::io::raw::cpu_ms());
+                    eprintln!(
+                        "FEEL start window {:.1} ms, cpu {:.0} ms",
+                        super::since_start_ms(),
+                        numa::io::raw::cpu_ms()
+                    );
                 }
                 if let Some(then) = then.take() {
                     glib::idle_add_local_once(then);
@@ -91,11 +103,6 @@ pub(super) fn show_editor(state: &App) {
 
     super::filmstrip::back_home(state);
     state.stack.set_visible_child_name("editor");
-    key_toast(
-        state,
-        "hint-editor-keys",
-        "Hold Space to compare with the original · double-click a slider to reset it · I shows the camera's details",
-    );
 }
 
 pub(super) fn ensure_editor_page(state: &App) {

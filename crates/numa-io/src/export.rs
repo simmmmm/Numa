@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use std::borrow::Cow;
 
-use image::{ImageEncoder, RgbImage};
+use crate::catalog::SetTime;
 use image::codecs::png::PngEncoder;
+use image::{ImageEncoder, RgbImage};
 use numa_core::image::LinearImage;
 use numa_render::{Frame, RenderInputs};
 use rawler::formats::tiff::writer::TiffWriter;
@@ -57,6 +58,26 @@ pub enum Size {
     LongEdge(u32),
 
     Double,
+
+    Print(crate::print::PrintSize),
+}
+
+impl Size {
+
+    pub fn long_edge(self) -> Option<u32> {
+        match self {
+            Size::LongEdge(edge) => Some(edge),
+            Size::Print(print) => Some(print.pixels()),
+            Size::Full | Size::Double => None,
+        }
+    }
+
+    pub fn print(self) -> Option<crate::print::PrintSize> {
+        match self {
+            Size::Print(print) => Some(print),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,7 +164,12 @@ impl Corner {
     }
 }
 
-pub fn stamp(frame: &mut Developed, watermark: &Watermark, fallback: &str, set: impl Fn(&str, f64) -> Option<(Vec<u8>, i64, i64)>) {
+pub fn stamp(
+    frame: &mut Developed,
+    watermark: &Watermark,
+    fallback: &str,
+    set: impl Fn(&str, f64) -> Option<(Vec<u8>, i64, i64)>,
+) {
     let text = match watermark.text.trim() {
         "" => fallback.trim(),
         text => text,
@@ -152,7 +178,8 @@ pub fn stamp(frame: &mut Developed, watermark: &Watermark, fallback: &str, set: 
         return;
     }
     let (width, height) = frame.size();
-    let Some((stamp, stamp_width, stamp_height)) = set(text, width.max(height) as f64 * watermark.size as f64 / 1000.0) else {
+    let Some((stamp, stamp_width, stamp_height)) = set(text, width.max(height) as f64 * watermark.size as f64 / 1000.0)
+    else {
         return;
     };
     let inset = (width.min(height) as f64 / 40.0) as i64;
@@ -182,7 +209,9 @@ pub fn stamp(frame: &mut Developed, watermark: &Watermark, fallback: &str, set: 
                     let pixel = image.get_pixel_mut(x as u32, y as u32);
                     over(x - left, y - top, &mut |[r, g, b, a]| {
                         for (channel, source) in pixel.0.iter_mut().zip([r, g, b]) {
-                            *channel = ((source + *channel as f32 / 255.0 * (1.0 - a)) * 255.0).round().clamp(0.0, 255.0) as u8;
+                            *channel = ((source + *channel as f32 / 255.0 * (1.0 - a)) * 255.0)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
                         }
                     });
                 }
@@ -190,7 +219,9 @@ pub fn stamp(frame: &mut Developed, watermark: &Watermark, fallback: &str, set: 
                     let pixel = image.get_pixel_mut(x as u32, y as u32);
                     over(x - left, y - top, &mut |[r, g, b, a]| {
                         for (channel, source) in pixel.0.iter_mut().zip([r, g, b]) {
-                            *channel = ((source + *channel as f32 / 65535.0 * (1.0 - a)) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                            *channel = ((source + *channel as f32 / 65535.0 * (1.0 - a)) * 65535.0)
+                                .round()
+                                .clamp(0.0, 65535.0) as u16;
                         }
                     });
                 }
@@ -213,6 +244,8 @@ pub struct Description {
     pub label: crate::catalog::Label,
 
     pub info: crate::catalog::Info,
+
+    pub time: Option<crate::catalog::SetTime>,
 }
 
 impl Default for ExportSettings {
@@ -256,9 +289,12 @@ impl ExportSettings {
             Size::Full => "full size".to_string(),
             Size::LongEdge(edge) => format!("{edge} px"),
             Size::Double => "twice the size".to_string(),
+            Size::Print(print) => format!("{} at {} ppi", print.name(), print.ppi),
         };
         let size = match self.proof_applies() {
-            Some(target) => format!("{size}, for {}", Path::new(&target.file).file_stem().unwrap_or_default().to_string_lossy()),
+            Some(target) => {
+                format!("{size}, for {}", Path::new(&target.file).file_stem().unwrap_or_default().to_string_lossy())
+            }
             None => size,
         };
         match self.format {
@@ -299,13 +335,7 @@ impl ExportSettings {
 
 pub fn render_name(template: &str, source: &Path, index: u32, format: Format) -> String {
     let stem = source.file_stem().and_then(|stem| stem.to_str()).unwrap_or("image");
-    format!(
-        "{}.{}",
-        template
-            .replace("{stem}", stem)
-            .replace("{index}", &format!("{index:03}")),
-        format.extension()
-    )
+    format!("{}.{}", template.replace("{stem}", stem).replace("{index}", &format!("{index:03}")), format.extension())
 }
 
 pub fn next_path(dir: &Path, source: &Path, settings: &ExportSettings) -> Result<PathBuf, String> {
@@ -331,7 +361,7 @@ pub fn fit<T: Channel>(image: Frame<T>, settings: &ExportSettings) -> Frame<T>
 where
     image::Rgb<T>: image::Pixel<Subpixel = T>,
 {
-    let Size::LongEdge(edge) = settings.size else { return image };
+    let Some(edge) = settings.size.long_edge() else { return image };
     let longest = image.width().max(image.height());
     if edge == 0 || longest <= edge {
         return image;
@@ -340,28 +370,35 @@ where
     let scale = edge as f32 / longest as f32;
     let width = ((image.width() as f32 * scale).round() as u32).max(1);
     let height = ((image.height() as f32 * scale).round() as u32).max(1);
-    let mut reduced =
-        image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
+    let mut reduced = image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
 
-    if settings.sharpen {
-        sharpen_for_output(&mut reduced);
+    if settings.sharpen && settings.size.print().is_none() {
+        sharpen_for_output(&mut reduced, 0.35, 0.7, 0.08);
     }
     reduced
 }
 
-fn sharpen_for_output<T: Channel>(image: &mut Frame<T>)
+pub fn sharpen_for_print<T: Channel>(image: &mut Frame<T>, settings: &ExportSettings)
 where
     image::Rgb<T>: image::Pixel<Subpixel = T>,
 {
-    const AMOUNT: f32 = 0.35;
-    const RADIUS: f32 = 0.7;
+    if let Some((radius, amount, threshold)) = settings.size.print().and_then(crate::print::PrintSize::sharpening) {
+        sharpen_for_output(image, amount, radius, threshold);
+    }
+}
 
-    const THRESHOLD: f32 = 0.08;
-
+fn sharpen_for_output<T: Channel>(image: &mut Frame<T>, amount: f32, radius: f32, threshold: f32)
+where
+    image::Rgb<T>: image::Pixel<Subpixel = T>,
+{
     let (width, height) = (image.width() as usize, image.height() as usize);
     let to_linear = |v: T| {
         let v = v.unit();
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
     };
     let to_display = |v: f32| {
         let v = v.clamp(0.0, 1.0);
@@ -369,7 +406,7 @@ where
     };
 
     let mut data: Vec<f32> = image.iter().map(|value| to_linear(*value)).collect();
-    numa_render::detail::sharpen(&mut data, width, height, AMOUNT, RADIUS, THRESHOLD, 1.0);
+    numa_render::detail::sharpen(&mut data, width, height, amount, radius, threshold, 1.0);
     for (byte, value) in image.iter_mut().zip(data) {
         *byte = to_display(value);
     }
@@ -439,7 +476,8 @@ pub fn develop<'a>(
     if settings.hdr && settings.format == Format::Jpeg && settings.proof_applies().is_none() {
         let (frame, gains) = numa_render::develop_hdr(document, source, inputs, scale);
         let gains = crate::gainmap::Gains::from_raw(frame.width(), frame.height(), gains).expect("a gain per pixel");
-        let frame = fit(frame, settings);
+        let mut frame = fit(frame, settings);
+        sharpen_for_print(&mut frame, settings);
 
         const RANGE: f32 = 8.0;
         let (width, height) = (frame.width().div_ceil(2), frame.height().div_ceil(2));
@@ -451,9 +489,58 @@ pub fn develop<'a>(
         return Developed::Hdr(frame, gains);
     }
     match settings.format.is_deep() {
-        true => Developed::Sixteen(fit(numa_render::develop16_at(document, source, inputs, scale), settings)),
-        false => Developed::Eight(fit(numa_render::develop_at(document, source, inputs, scale), settings)),
+        true => {
+            let mut frame = fit(numa_render::develop16_at(document, source, inputs, scale), settings);
+            sharpen_for_print(&mut frame, settings);
+            Developed::Sixteen(frame)
+        }
+        false => {
+            let mut frame = fit(numa_render::develop_at(document, source, inputs, scale), settings);
+            sharpen_for_print(&mut frame, settings);
+            Developed::Eight(frame)
+        }
     }
+}
+
+#[cfg(feature = "gpu")]
+pub fn develop_on_card(
+    document: &numa_core::document::Document,
+    source: &LinearImage,
+    inputs: &RenderInputs,
+    settings: &ExportSettings,
+) -> Option<Developed> {
+    if settings.format.is_deep() || settings.format == Format::Dng || settings.hdr || settings.proof_applies().is_some()
+    {
+        return None;
+    }
+    if !numa_gpu::render_enabled() {
+        return None;
+    }
+    let (source, scale) = for_size(document, Cow::Borrowed(source), settings);
+    let plan = numa_render::card::plan(document, &source, inputs, scale).ok()?;
+    let _card = numa_infer::card_within(std::time::Duration::from_millis(1500))?;
+    let rendered = numa_gpu::render(&source, &plan, 0, crate::raw::card_frugal(), numa_gpu::Output::ReadBack);
+    numa_gpu::forget_frame(&source);
+    let rendered = match rendered {
+        Ok(rendered) => rendered,
+        Err(err) => {
+            log::info!("export on the card: {err}; on the processor");
+            return None;
+        }
+    };
+
+    #[allow(irrefutable_let_patterns)]
+    let numa_gpu::Pixels::Rgba { bytes, stride } = rendered.pixels
+    else {
+        return None;
+    };
+    let width = rendered.width as usize;
+    let rgb = bytes
+        .chunks_exact(stride)
+        .flat_map(|row| row[..width * 4].as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]))
+        .collect();
+    let frame = RgbImage::from_raw(rendered.width, rendered.height, rgb)?;
+    Some(Developed::Eight(fit(frame, settings)))
 }
 
 pub fn develop_merge(
@@ -481,16 +568,10 @@ fn for_size<'a>(
     source: Cow<'a, LinearImage>,
     settings: &ExportSettings,
 ) -> (Cow<'a, LinearImage>, f32) {
-    let Size::LongEdge(edge) = settings.size else { return (source, 1.0) };
+    let Some(edge) = settings.size.long_edge() else { return (source, 1.0) };
     let (width, height) = (source.width as f32, source.height as f32);
-
-    let (width_turned, height_turned) = match document.rotation() as i32 {
-        90 | 270 => (height, width),
-        _ => (width, height),
-    };
-    let kept = document
-        .crop()
-        .map_or(width_turned.max(height_turned), |(rect, _)| (rect[2] * width_turned).max(rect[3] * height_turned));
+    let (kept_width, kept_height) = kept_size(document, source.width, source.height);
+    let kept = kept_width.max(kept_height) as f32;
     let scale = edge as f32 * DEVELOP_MARGIN / kept.max(1.0);
 
     if edge == 0 || scale > 0.6 {
@@ -506,19 +587,45 @@ fn for_size<'a>(
     }
 }
 
-pub fn enlarge(frame: Developed, settings: &ExportSettings, mut progress: impl FnMut(usize, usize) -> bool) -> Result<Developed, String> {
+pub fn kept_size(document: &numa_core::document::Document, width: u32, height: u32) -> (u32, u32) {
+    let (width, height) = match document.rotation() as i32 {
+        90 | 270 => (height as f32, width as f32),
+        _ => (width as f32, height as f32),
+    };
+    match document.crop() {
+        Some((rect, _)) => ((rect[2] * width).round() as u32, (rect[3] * height).round() as u32),
+        None => (width as u32, height as u32),
+    }
+}
+
+pub fn enlarge(
+    frame: Developed,
+    settings: &ExportSettings,
+    mut progress: impl FnMut(usize, usize) -> bool,
+) -> Result<Developed, String> {
     if settings.size != Size::Double {
         return Ok(frame);
     }
     let stopped = || "stopped".to_string();
     Ok(match frame {
-        Developed::Eight(image) => Developed::Eight(crate::upscale::double(&image, &mut progress)?.ok_or_else(stopped)?),
-        Developed::Sixteen(image) => Developed::Sixteen(crate::upscale::double(&image, &mut progress)?.ok_or_else(stopped)?),
+        Developed::Eight(image) => {
+            Developed::Eight(crate::upscale::double(&image, &mut progress)?.ok_or_else(stopped)?)
+        }
+        Developed::Sixteen(image) => {
+            Developed::Sixteen(crate::upscale::double(&image, &mut progress)?.ok_or_else(stopped)?)
+        }
         Developed::Hdr(image, gains) => {
             let image = crate::upscale::double(&image, &mut progress)?.ok_or_else(stopped)?;
 
-            let stops = crate::gainmap::Gains::from_fn(gains.width(), gains.height(), |x, y| image::Luma([gains.get_pixel(x, y).0[0].log2() / 8.0]));
-            let mut gains = image::imageops::resize(&stops, image.width().div_ceil(2), image.height().div_ceil(2), image::imageops::FilterType::Triangle);
+            let stops = crate::gainmap::Gains::from_fn(gains.width(), gains.height(), |x, y| {
+                image::Luma([gains.get_pixel(x, y).0[0].log2() / 8.0])
+            });
+            let mut gains = image::imageops::resize(
+                &stops,
+                image.width().div_ceil(2),
+                image.height().div_ceil(2),
+                image::imageops::FilterType::Triangle,
+            );
             gains.pixels_mut().for_each(|gain| gain.0[0] = (gain.0[0] * 8.0).exp2());
             Developed::Hdr(image, gains)
         }
@@ -526,7 +633,13 @@ pub fn enlarge(frame: Developed, settings: &ExportSettings, mut progress: impl F
     })
 }
 
-pub fn write(frame: &Developed, path: &Path, settings: &ExportSettings, source: Option<&Path>, about: &Description) -> Result<(), String> {
+pub fn write(
+    frame: &Developed,
+    path: &Path,
+    settings: &ExportSettings,
+    source: Option<&Path>,
+    about: &Description,
+) -> Result<(), String> {
     let converted;
     let frame = match settings.proof_applies() {
         Some(target) => {
@@ -554,15 +667,36 @@ pub fn write(frame: &Developed, path: &Path, settings: &ExportSettings, source: 
     }
 }
 
-fn carried_exif(settings: &ExportSettings, source: Option<&Path>, position: Option<(f64, f64)>) -> Option<Vec<u8>> {
-    let block = source.filter(|_| settings.metadata).and_then(exif_block)?;
-    if !settings.strip_location && !settings.strip_serials && position.is_none() {
+fn carried_exif(
+    settings: &ExportSettings,
+    source: Option<&Path>,
+    position: Option<(f64, f64)>,
+    time: Option<&SetTime>,
+) -> Option<Vec<u8>> {
+    let block = source.filter(|_| settings.metadata).and_then(exif_block);
+
+    let own = resolution(settings);
+    if !own.is_empty() {
+        let root = block.and_then(|block| {
+            let mut reader = std::io::Cursor::new(block.get(10..)?.to_vec());
+            IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()
+        });
+        return app1_with(root.as_ref(), Carry::of(settings), own, position, time);
+    }
+    let block = block?;
+    if !settings.strip_location && !settings.strip_serials && position.is_none() && time.is_none() {
         return Some(block);
     }
     use std::io::Cursor;
     let mut reader = Cursor::new(block.get(10..)?.to_vec());
     let root = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()?;
-    app1_with(Some(&root), Carry::of(settings), Vec::new(), position)
+    app1_with(Some(&root), Carry::of(settings), Vec::new(), position, time)
+}
+
+fn resolution(settings: &ExportSettings) -> Vec<(u16, Value)> {
+    let Some(print) = settings.size.print() else { return Vec::new() };
+    let ppi = || Value::Rational(vec![rawler::formats::tiff::Rational::new(print.ppi as u32, 1)]);
+    vec![(0x011A, ppi()), (0x011B, ppi()), (0x0128, Value::Short(vec![2]))]
 }
 
 fn described_exif(settings: &ExportSettings, source: Option<&Path>, about: &Description) -> Option<Vec<u8>> {
@@ -592,21 +726,27 @@ fn described_exif(settings: &ExportSettings, source: Option<&Path>, about: &Desc
         }
     }
     if own.is_empty() {
-        return carried_exif(settings, source, about.position);
+        return carried_exif(settings, source, about.position, about.time.as_ref());
     }
     let block = source.filter(|_| settings.metadata).and_then(exif_block);
     let root = block.and_then(|block| {
         let mut reader = std::io::Cursor::new(block.get(10..)?.to_vec());
         IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()
     });
-    app1_with(root.as_ref(), Carry::of(settings), own, about.position)
+    app1_with(root.as_ref(), Carry::of(settings), own, about.position, about.time.as_ref())
 }
 
-fn save_coded(image: &Frame<u16>, path: &Path, settings: &ExportSettings, source: Option<&Path>, about: &Description) -> Result<(), String> {
+fn save_coded(
+    image: &Frame<u16>,
+    path: &Path,
+    settings: &ExportSettings,
+    source: Option<&Path>,
+    about: &Description,
+) -> Result<(), String> {
     let fail = |err: String| format!("{}: {}", path.display(), err);
     let block = match settings.format {
         Format::Avif => described_exif(settings, source, about),
-        _ => carried_exif(settings, source, about.position),
+        _ => carried_exif(settings, source, about.position, about.time.as_ref()),
     };
     let exif = block.as_deref().and_then(|block| block.get(10..));
     let (width, height) = image.dimensions();
@@ -614,19 +754,32 @@ fn save_coded(image: &Frame<u16>, path: &Path, settings: &ExportSettings, source
     let xmp = crate::xmp::description(settings, about, None).map(|description| crate::xmp::packet(&description));
     let bytes = match settings.format {
         Format::Avif => crate::avif::encode(image.as_raw(), width, height, space, settings.quality, exif),
-        _ => crate::jxl::encode(image.as_raw(), width, height, space, settings.quality, exif, xmp.as_deref().map(str::as_bytes)),
+        _ => crate::jxl::encode(
+            image.as_raw(),
+            width,
+            height,
+            space,
+            settings.quality,
+            exif,
+            xmp.as_deref().map(str::as_bytes),
+        ),
     }
     .map_err(fail)?;
     std::fs::write(path, bytes).map_err(|err| fail(err.to_string()))
 }
 
-pub fn save(
+pub fn save(image: &RgbImage, path: &Path, settings: &ExportSettings, source: Option<&Path>) -> Result<(), String> {
+    save_jpeg_or_png(image, None, path, settings, source, &Description::default())
+}
+
+pub fn save_described(
     image: &RgbImage,
     path: &Path,
     settings: &ExportSettings,
     source: Option<&Path>,
+    about: &Description,
 ) -> Result<(), String> {
-    save_jpeg_or_png(image, None, path, settings, source, &Description::default())
+    save_jpeg_or_png(image, None, path, settings, source, about)
 }
 
 fn save_jpeg_or_png(
@@ -650,8 +803,14 @@ fn save_jpeg_or_png(
             };
             let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, settings.quality.clamp(1, 100));
             encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+
+            if let Some(print) = settings.size.print() {
+                encoder.set_density(jpeg_encoder::Density::Inch { x: print.ppi, y: print.ppi });
+            }
             encoder.add_icc_profile(&icc).map_err(|err| fail(err.to_string()))?;
-            encoder.encode(image.as_raw(), width, height, jpeg_encoder::ColorType::Rgb).map_err(|err| fail(err.to_string()))?
+            encoder
+                .encode(image.as_raw(), width, height, jpeg_encoder::ColorType::Rgb)
+                .map_err(|err| fail(err.to_string()))?
         }
         Format::Png => {
             let mut encoder = PngEncoder::new(&mut bytes);
@@ -665,7 +824,7 @@ fn save_jpeg_or_png(
     }
 
     if settings.format == Format::Jpeg {
-        if let Some(exif) = carried_exif(settings, source, about.position) {
+        if let Some(exif) = carried_exif(settings, source, about.position, about.time.as_ref()) {
             bytes = with_exif(bytes, &exif);
         }
 
@@ -682,11 +841,13 @@ fn save_jpeg_or_png(
     std::fs::write(path, &bytes).map_err(|err| fail(err.to_string()))
 }
 
-pub fn save_tiff(image: &Frame<u16>, path: &Path, settings: &ExportSettings, source: Option<&Path>) -> Result<(), String> {
-    save_tiff_with(image, path, settings, source, &Description::default())
-}
-
-fn save_tiff_with(image: &Frame<u16>, path: &Path, settings: &ExportSettings, source: Option<&Path>, about: &Description) -> Result<(), String> {
+fn save_tiff_with(
+    image: &Frame<u16>,
+    path: &Path,
+    settings: &ExportSettings,
+    source: Option<&Path>,
+    about: &Description,
+) -> Result<(), String> {
     use std::io::Cursor;
     let fail = |err: String| format!("{}: {}", path.display(), err);
     let (width, height) = image.dimensions();
@@ -698,7 +859,7 @@ fn save_tiff_with(image: &Frame<u16>, path: &Path, settings: &ExportSettings, so
         true => source.and_then(exif_block).and_then(|block| {
             let mut reader = Cursor::new(block.get(10..)?.to_vec());
             let root = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()?;
-            carry_tags(&root, &mut tiff, Carry::of(settings), about.position)
+            carry_tags(&root, &mut tiff, Carry::of(settings), about.position, about.time.as_ref())
         }),
         false => None,
     };
@@ -729,7 +890,8 @@ fn save_tiff_with(image: &Frame<u16>, path: &Path, settings: &ExportSettings, so
     }
 
     let mut ifd0 = tiff.new_directory();
-    for (tag, value) in carried.unwrap_or_default() {
+
+    for (tag, value) in carried.unwrap_or_default().into_iter().chain(resolution(settings)) {
         ifd0.add_untyped_tag(tag, value);
     }
     ifd0.add_untyped_tag(0x0100, Value::Long(vec![width]));
@@ -748,6 +910,7 @@ fn save_tiff_with(image: &Frame<u16>, path: &Path, settings: &ExportSettings, so
     ifd0.add_untyped_tag(0x8773, Value::Undefined(settings.embedded().map_err(fail)?));
     if let Some(description) = crate::xmp::description(settings, about, None) {
         ifd0.add_untyped_tag(0x02BC, Value::Byte(crate::xmp::packet(&description).into_bytes()));
+
     }
     tiff.build(ifd0).map_err(|err| fail(err.to_string()))?;
 
@@ -777,6 +940,7 @@ fn carry_tags<W: std::io::Write + std::io::Seek>(
     tiff: &mut TiffWriter<W>,
     carry: Carry,
     position: Option<(f64, f64)>,
+    time: Option<&SetTime>,
 ) -> Option<Vec<(u16, Value)>> {
 
     const MAKER_NOTE: u16 = 0x927C;
@@ -804,13 +968,23 @@ fn carry_tags<W: std::io::Write + std::io::Seek>(
         if tag == GPS_IFD && !carry.location {
             continue;
         }
-        let Some(source) = root.get_sub_ifd(tag) else { continue };
+        let source = root.get_sub_ifd(tag);
+        if source.is_none() && (tag != EXIF_IFD || time.is_none()) {
+            continue;
+        }
         let mut sub = tiff.new_directory();
-        for (entry, value) in source.value_iter() {
+        for (entry, value) in source.into_iter().flat_map(IFD::value_iter) {
             if matches!(*entry, MAKER_NOTE | INTEROP_IFD) || (!carry.serials && SERIALS.contains(entry)) {
                 continue;
             }
             sub.add_untyped_tag(*entry, value.clone());
+        }
+
+        if let (EXIF_IFD, Some(time)) = (tag, time) {
+            sub.add_untyped_tag(0x9003, Value::from(exif_date(time.seconds).as_str()));
+            if let Some(zone) = &time.zone {
+                sub.add_untyped_tag(0x9011, Value::from(zone.as_str()));
+            }
         }
         if sub.is_empty() {
             continue;
@@ -829,7 +1003,10 @@ fn carry_tags<W: std::io::Write + std::io::Seek>(
     Some(carried)
 }
 
-fn gps_directory<W: std::io::Write + std::io::Seek>(tiff: &mut TiffWriter<W>, (latitude, longitude): (f64, f64)) -> Option<u32> {
+fn gps_directory<W: std::io::Write + std::io::Seek>(
+    tiff: &mut TiffWriter<W>,
+    (latitude, longitude): (f64, f64),
+) -> Option<u32> {
     use rawler::formats::tiff::Rational;
     let dms = |degrees: f64| {
         let degrees = degrees.abs();
@@ -893,14 +1070,26 @@ fn exif_from_tiff(source: &Path) -> Option<Vec<u8>> {
     let file = std::fs::File::open(source).ok()?;
     let mut reader = std::io::BufReader::new(file);
     let root = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()?;
-    app1_with(Some(&root), Carry::ALL, Vec::new(), None)
+    app1_with(Some(&root), Carry::ALL, Vec::new(), None, None)
 }
 
-fn app1_with(root: Option<&IFD>, carry: Carry, own: Vec<(u16, Value)>, position: Option<(f64, f64)>) -> Option<Vec<u8>> {
+fn exif_date(seconds: i64) -> String {
+    let (year, month, day) = crate::import::civil(seconds);
+    let time = seconds.rem_euclid(86_400);
+    format!("{year:04}:{month:02}:{day:02} {:02}:{:02}:{:02}", time / 3600, time / 60 % 60, time % 60)
+}
+
+fn app1_with(
+    root: Option<&IFD>,
+    carry: Carry,
+    own: Vec<(u16, Value)>,
+    position: Option<(f64, f64)>,
+    time: Option<&SetTime>,
+) -> Option<Vec<u8>> {
     use std::io::Cursor;
     let mut buffer = Cursor::new(Vec::new());
     let mut tiff = TiffWriter::new(&mut buffer).ok()?;
-    let carried = root.and_then(|root| carry_tags(root, &mut tiff, carry, position));
+    let carried = root.and_then(|root| carry_tags(root, &mut tiff, carry, position, time));
     if carried.is_none() && own.is_empty() {
         return None;
     }
@@ -945,7 +1134,11 @@ fn tidy_exif(exif: &mut [u8]) {
     };
     let read_u32 = |bytes: &[u8]| {
         let raw = [bytes[0], bytes[1], bytes[2], bytes[3]];
-        if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) }
+        if big {
+            u32::from_be_bytes(raw)
+        } else {
+            u32::from_le_bytes(raw)
+        }
     };
 
     let ifd0 = TIFF + read_u32(&header[4..8]) as usize;
@@ -968,7 +1161,7 @@ fn tidy_exif(exif: &mut [u8]) {
     }
 }
 
-pub fn restamped(jpeg: &[u8], settings: &ExportSettings) -> Option<Vec<u8>> {
+pub fn restamped(jpeg: &[u8], settings: &ExportSettings, time: Option<&SetTime>) -> Option<Vec<u8>> {
     if jpeg.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
@@ -990,16 +1183,40 @@ pub fn restamped(jpeg: &[u8], settings: &ExportSettings) -> Option<Vec<u8>> {
     }
     kept.extend_from_slice(&jpeg[at..]);
     let root = exif.filter(|_| settings.metadata).and_then(|segment| {
-        IFD::new_root_with_correction(&mut std::io::Cursor::new(segment.get(10..)?.to_vec()), 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()
+        IFD::new_root_with_correction(
+            &mut std::io::Cursor::new(segment.get(10..)?.to_vec()),
+            0,
+            0,
+            0,
+            10,
+            &[EXIF_IFD, GPS_IFD],
+        )
+        .ok()
     });
-    let turn = root.as_ref().and_then(|root| root.get_entry(ORIENTATION)).map(|entry| (ORIENTATION, entry.value.clone()));
-    if let Some(block) = root.as_ref().and_then(|root| app1_with(Some(root), Carry::of(settings), turn.into_iter().collect(), None)) {
+    let turn =
+        root.as_ref().and_then(|root| root.get_entry(ORIENTATION)).map(|entry| (ORIENTATION, entry.value.clone()));
+    if let Some(block) = root
+        .as_ref()
+        .and_then(|root| app1_with(Some(root), Carry::of(settings), turn.into_iter().collect(), None, time))
+    {
         kept = with_exif(kept, &block);
     }
     if let Some(description) = crate::xmp::description(settings, &Description::default(), None) {
         kept = crate::gainmap::with_segment(kept, &crate::xmp::segment(&description));
     }
     Some(kept)
+}
+
+pub(crate) fn upright_with_exif(jpeg: Vec<u8>, source: &Path) -> Vec<u8> {
+    let block = exif_block(source).and_then(|block| {
+        let mut reader = std::io::Cursor::new(block.get(10..)?.to_vec());
+        let root = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD, GPS_IFD]).ok()?;
+        app1_with(Some(&root), Carry::ALL, Vec::new(), None, None)
+    });
+    match block {
+        Some(block) => with_exif(jpeg, &block),
+        None => jpeg,
+    }
 }
 
 fn with_exif(jpeg: Vec<u8>, exif: &[u8]) -> Vec<u8> {
@@ -1020,8 +1237,20 @@ mod tests {
     #[test]
     fn a_print_profile_applies_to_what_a_lab_takes() {
         let target = crate::print::Target { file: "Lab Lustre.icc".into(), perceptual: true };
-        for (format, applies) in [(Format::Jpeg, true), (Format::Png, true), (Format::Tiff, true), (Format::Avif, false), (Format::Jxl, false), (Format::Dng, false)] {
-            let settings = ExportSettings { format, space: numa_core::space::ColourSpace::AdobeRgb, proof: Some(target.clone()), ..ExportSettings::default() };
+        for (format, applies) in [
+            (Format::Jpeg, true),
+            (Format::Png, true),
+            (Format::Tiff, true),
+            (Format::Avif, false),
+            (Format::Jxl, false),
+            (Format::Dng, false),
+        ] {
+            let settings = ExportSettings {
+                format,
+                space: numa_core::space::ColourSpace::AdobeRgb,
+                proof: Some(target.clone()),
+                ..ExportSettings::default()
+            };
             assert_eq!(settings.proof_applies().is_some(), applies, "{format:?}");
             if applies {
                 assert_eq!(settings.written_space(), numa_core::space::ColourSpace::Srgb);
@@ -1039,7 +1268,13 @@ mod tests {
             copyright: "© 2026 Sam".into(),
             ..ExportSettings::default()
         };
-        let about = Description { rating: 4, people: vec!["Alex".into()], albums: vec!["Beach best".into()], caption: Some("The tide going out.".into()), ..Description::default() };
+        let about = Description {
+            rating: 4,
+            people: vec!["Alex".into()],
+            albums: vec!["Beach best".into()],
+            caption: Some("The tide going out.".into()),
+            ..Description::default()
+        };
         let block = described_exif(&settings, None, &about).expect("an EXIF block");
         let exif = ::exif::Reader::new().read_raw(block[10..].to_vec()).expect("a TIFF a reader can read");
 
@@ -1054,7 +1289,8 @@ mod tests {
         assert_eq!(rating.value.get_uint(0), Some(4));
         let keywords = exif.fields().find(|field| field.tag.number() == 0x9C9E).expect("XPKeywords");
         let ::exif::Value::Byte(bytes) = &keywords.value else { panic!("{:?}", keywords.value) };
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> =
+            bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
         assert_eq!(String::from_utf16_lossy(&units), "Alex;Beach best\0");
 
         let bare = ExportSettings { keywords: false, ..ExportSettings::default() };
@@ -1086,15 +1322,9 @@ mod tests {
         let source = Path::new("/photos/DSCF5591.RAF");
         let settings = ExportSettings::default();
 
-        assert_eq!(
-            render_name(&settings.template, source, 7, Format::Jpeg),
-            "DSCF5591 - edited #007.jpg"
-        );
+        assert_eq!(render_name(&settings.template, source, 7, Format::Jpeg), "DSCF5591 - edited #007.jpg");
 
-        assert_eq!(
-            render_name(&settings.template, source, 7, Format::Png),
-            "DSCF5591 - edited #007.png"
-        );
+        assert_eq!(render_name(&settings.template, source, 7, Format::Png), "DSCF5591 - edited #007.png");
 
         let first = next_path(&dir, source, &settings).unwrap();
         assert_eq!(first.file_name().unwrap(), "DSCF5591 - edited #001.jpg");
@@ -1140,11 +1370,7 @@ mod tests {
 
     #[test]
     fn fitting_shrinks_and_never_enlarges() {
-        let at = |edge: u32| ExportSettings {
-            size: Size::LongEdge(edge),
-            sharpen: false,
-            ..Default::default()
-        };
+        let at = |edge: u32| ExportSettings { size: Size::LongEdge(edge), sharpen: false, ..Default::default() };
         let wide = RgbImage::from_pixel(400, 200, image::Rgb([1, 2, 3]));
 
         let small = fit(wide.clone(), &at(100));
@@ -1178,37 +1404,29 @@ mod tests {
     #[test]
     fn a_reduced_frame_comes_out_sharper_than_the_reduction_left_it() {
 
-        let full = RgbImage::from_fn(400, 80, |x, _| {
-            if x < 200 { image::Rgb([20, 20, 20]) } else { image::Rgb([220, 220, 220]) }
-        });
+        let full =
+            RgbImage::from_fn(
+                400,
+                80,
+                |x, _| {
+                    if x < 200 {
+                        image::Rgb([20, 20, 20])
+                    } else {
+                        image::Rgb([220, 220, 220])
+                    }
+                },
+            );
 
-        let soft = fit(full.clone(), &ExportSettings {
-            size: Size::LongEdge(100),
-            sharpen: false,
-            ..Default::default()
-        });
-        let crisp = fit(full.clone(), &ExportSettings {
-            size: Size::LongEdge(100),
-            sharpen: true,
-            ..Default::default()
-        });
+        let soft =
+            fit(full.clone(), &ExportSettings { size: Size::LongEdge(100), sharpen: false, ..Default::default() });
+        let crisp =
+            fit(full.clone(), &ExportSettings { size: Size::LongEdge(100), sharpen: true, ..Default::default() });
 
-        let step = |image: &RgbImage| {
-            image.get_pixel(51, 10)[0] as i32 - image.get_pixel(48, 10)[0] as i32
-        };
-        assert!(
-            step(&crisp) > step(&soft),
-            "sharpening did nothing: {} against {}",
-            step(&crisp),
-            step(&soft)
-        );
+        let step = |image: &RgbImage| image.get_pixel(51, 10)[0] as i32 - image.get_pixel(48, 10)[0] as i32;
+        assert!(step(&crisp) > step(&soft), "sharpening did nothing: {} against {}", step(&crisp), step(&soft));
 
         let flat = RgbImage::from_pixel(400, 80, image::Rgb([128, 128, 128]));
-        let out = fit(flat, &ExportSettings {
-            size: Size::LongEdge(100),
-            sharpen: true,
-            ..Default::default()
-        });
+        let out = fit(flat, &ExportSettings { size: Size::LongEdge(100), sharpen: true, ..Default::default() });
         assert!(out.pixels().all(|p| (p[0] as i32 - 128).abs() <= 1), "flat grey was not left alone");
 
         let untouched = fit(full.clone(), &ExportSettings::default());
@@ -1278,7 +1496,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn pentax_raw(dir: &Path) -> PathBuf {
+    pub(super) fn pentax_raw(dir: &Path) -> PathBuf {
         use rawler::formats::tiff::writer::TiffWriter;
         use rawler::formats::tiff::Value;
         use std::io::Cursor;
@@ -1324,9 +1542,7 @@ mod tests {
 
         let mut reader = Cursor::new(block[10..].to_vec());
         let read = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[0x8769]).unwrap();
-        let text = |tag: u16| {
-            read.get_entry_recursive(tag).map(|entry| format!("{:?}", entry.value))
-        };
+        let text = |tag: u16| read.get_entry_recursive(tag).map(|entry| format!("{:?}", entry.value));
         assert!(text(0x010F).unwrap().contains("PENTAX"), "the make did not survive");
         assert!(text(0x0110).unwrap().contains("K-1"));
         assert!(text(0x8827).unwrap().contains("200"), "the Exif directory did not survive");
@@ -1347,19 +1563,41 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = pentax_raw(&dir);
         let settings = ExportSettings::default();
-        let block = carried_exif(&settings, Some(&path), Some((35.0116, -135.5))).expect("a block");
+        let block = carried_exif(&settings, Some(&path), Some((35.0116, -135.5)), None).expect("a block");
         let exif = ::exif::Reader::new().read_raw(block[10..].to_vec()).unwrap();
         let field = |tag| exif.get_field(tag, ::exif::In::PRIMARY).map(|field| field.display_value().to_string());
         assert_eq!(field(::exif::Tag::GPSLatitudeRef).as_deref(), Some("N"));
         assert_eq!(field(::exif::Tag::GPSLongitudeRef).as_deref(), Some("W"));
-        let ::exif::Value::Rational(latitude) = &exif.get_field(::exif::Tag::GPSLatitude, ::exif::In::PRIMARY).unwrap().value else { panic!() };
+        let ::exif::Value::Rational(latitude) =
+            &exif.get_field(::exif::Tag::GPSLatitude, ::exif::In::PRIMARY).unwrap().value
+        else {
+            panic!()
+        };
         let degrees = latitude[0].to_f64() + latitude[1].to_f64() / 60.0 + latitude[2].to_f64() / 3600.0;
         assert!((degrees - 35.0116).abs() < 1e-6, "{degrees}");
         assert!(field(::exif::Tag::Make).unwrap().contains("PENTAX"), "the camera's tags stay");
         let behind = ExportSettings { strip_location: true, ..ExportSettings::default() };
-        let block = carried_exif(&behind, Some(&path), Some((35.0, 135.0))).expect("a block");
+        let block = carried_exif(&behind, Some(&path), Some((35.0, 135.0)), None).expect("a block");
         let exif = ::exif::Reader::new().read_raw(block[10..].to_vec()).unwrap();
         assert!(exif.get_field(::exif::Tag::GPSLatitude, ::exif::In::PRIMARY).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_time_set_by_hand_is_the_exports() {
+        let dir = std::env::temp_dir().join(format!("numa-exif-time-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = pentax_raw(&dir);
+        let before = std::fs::read(&path).unwrap();
+        let time = SetTime { seconds: 1_785_592_920, zone: Some("+09:00".into()) };
+        let block = carried_exif(&ExportSettings::default(), Some(&path), None, Some(&time)).expect("a block");
+        let exif = ::exif::Reader::new().read_raw(block[10..].to_vec()).unwrap();
+        let field = |tag| exif.get_field(tag, ::exif::In::PRIMARY).map(|field| field.display_value().to_string());
+        assert_eq!(field(::exif::Tag::DateTimeOriginal).as_deref(), Some("2026-08-01 14:02:00"));
+        assert_eq!(field(::exif::Tag::OffsetTimeOriginal).as_deref(), Some("\"+09:00\""));
+        assert!(field(::exif::Tag::Make).unwrap().contains("PENTAX"), "the camera's tags stay");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1370,7 +1608,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = pentax_raw(&dir);
         let read = |settings: &ExportSettings| {
-            let block = carried_exif(settings, Some(&path), None).expect("a block");
+            let block = carried_exif(settings, Some(&path), None, None).expect("a block");
             ::exif::Reader::new().read_raw(block[10..].to_vec()).unwrap()
         };
         let kept = read(&ExportSettings::default());
@@ -1378,7 +1616,10 @@ mod tests {
         let gone = read(&ExportSettings { strip_serials: true, ..ExportSettings::default() });
         assert!(gone.get_field(::exif::Tag::BodySerialNumber, ::exif::In::PRIMARY).is_none());
         assert!(gone.get_field(::exif::Tag::LensSerialNumber, ::exif::In::PRIMARY).is_none());
-        assert!(gone.get_field(::exif::Tag::PhotographicSensitivity, ::exif::In::PRIMARY).is_some(), "the rest travels");
+        assert!(
+            gone.get_field(::exif::Tag::PhotographicSensitivity, ::exif::In::PRIMARY).is_some(),
+            "the rest travels"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1409,13 +1650,17 @@ mod tests {
         jpeg.extend_from_slice(&scan);
 
         let home = ExportSettings { strip_location: true, strip_serials: true, ..ExportSettings::default() };
-        let out = restamped(&jpeg, &home).expect("a JPEG");
+        let out = restamped(&jpeg, &home, None).expect("a JPEG");
         assert!(out.ends_with(&scan), "the pixels stay as they were");
         let found = out.windows(6).position(|bytes| bytes == b"Exif\0\0").expect("EXIF");
         let read = ::exif::Reader::new().read_raw(out[found + 6..].to_vec()).unwrap();
         let field = |tag| read.get_field(tag, ::exif::In::PRIMARY);
         assert!(field(::exif::Tag::GPSLatitude).is_none() && field(::exif::Tag::BodySerialNumber).is_none());
-        assert_eq!(field(::exif::Tag::Orientation).and_then(|field| field.value.get_uint(0)), Some(6), "the camera's turn stays");
+        assert_eq!(
+            field(::exif::Tag::Orientation).and_then(|field| field.value.get_uint(0)),
+            Some(6),
+            "the camera's turn stays"
+        );
         assert!(String::from_utf8_lossy(&out).contains("DMI-PROHIBITED-AIMLTRAINING"));
     }
 
@@ -1465,7 +1710,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let raw = pentax_raw(&dir);
 
-        let frame = Frame::<u16>::from_fn(7, 150, |x, y| image::Rgb([x as u16 * 9000, y as u16 * 200, 65535 - x as u16]));
+        let frame =
+            Frame::<u16>::from_fn(7, 150, |x, y| image::Rgb([x as u16 * 9000, y as u16 * 200, 65535 - x as u16]));
         let settings = ExportSettings {
             format: Format::Tiff,
             space: numa_core::space::ColourSpace::DisplayP3,
@@ -1501,7 +1747,7 @@ mod tests {
             let strip = &bytes[at as usize..(at + count) as usize];
             let mut plain = Vec::new();
             std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(strip), &mut plain).unwrap();
-            samples.extend(plain.chunks_exact(2).map(|pair| match little {
+            samples.extend(plain.as_chunks::<2>().0.iter().map(|pair| match little {
                 true => u16::from_le_bytes([pair[0], pair[1]]),
                 false => u16::from_be_bytes([pair[0], pair[1]]),
             }));
@@ -1517,7 +1763,14 @@ mod tests {
         assert_eq!(samples, frame.into_raw(), "the pixels read back are not the frame's");
 
         let bare = dir.join("bare.tif");
-        write(&Developed::Sixteen(Frame::<u16>::new(2, 2)), &bare, &ExportSettings { metadata: false, ..settings }, Some(&raw), &Description::default()).unwrap();
+        write(
+            &Developed::Sixteen(Frame::<u16>::new(2, 2)),
+            &bare,
+            &ExportSettings { metadata: false, ..settings },
+            Some(&raw),
+            &Description::default(),
+        )
+        .unwrap();
         let mut file = std::io::BufReader::new(std::fs::File::open(&bare).unwrap());
         let read = IFD::new_root_with_correction(&mut file, 0, 0, 0, 10, &[EXIF_IFD]).unwrap();
         assert!(read.get_entry_recursive(0x010Fu16).is_none(), "metadata off, and the make went anyway");
@@ -1542,7 +1795,12 @@ mod watermark_tests {
         let mut frame = blank();
         stamp(&mut frame, &mark, "", set);
         let Developed::Eight(image) = frame else { unreachable!() };
-        let lit = |x0: u32, y0: u32| (x0..x0 + 200).flat_map(|x| (y0..y0 + 150).map(move |y| (x, y))).filter(|&(x, y)| image.get_pixel(x, y)[0] > 60).count();
+        let lit = |x0: u32, y0: u32| {
+            (x0..x0 + 200)
+                .flat_map(|x| (y0..y0 + 150).map(move |y| (x, y)))
+                .filter(|&(x, y)| image.get_pixel(x, y)[0] > 60)
+                .count()
+        };
         assert!(lit(200, 150) > 100, "no text in the bottom right");
         assert_eq!(lit(0, 0), 0, "text outside its corner");
 
@@ -1550,5 +1808,143 @@ mod watermark_tests {
         stamp(&mut untouched, &Watermark { text: String::new(), ..mark }, "", set);
         let Developed::Eight(image) = untouched else { unreachable!() };
         assert!(image.pixels().all(|pixel| pixel[0] == 20));
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+    use crate::print::{Paper, PrintSize, Strength};
+    use rawler::formats::tiff::Rational;
+
+    fn print(paper: Paper, strength: Strength, ppi: u16) -> ExportSettings {
+
+        let size = PrintSize { paper, strength, ..PrintSize::of(crate::print::papers(false)[4], ppi) };
+        ExportSettings { size: Size::Print(size), ..Default::default() }
+    }
+
+    fn edge() -> Frame<u16> {
+        Frame::<u16>::from_fn(64, 8, |x, _| if x < 32 { image::Rgb([16000; 3]) } else { image::Rgb([40000; 3]) })
+    }
+
+    fn sharpened(settings: &ExportSettings) -> Frame<u16> {
+        let mut frame = edge();
+        sharpen_for_print(&mut frame, settings);
+        frame
+    }
+
+    fn overshoot(frame: &Frame<u16>) -> i32 {
+        (32..64).map(|x| frame.get_pixel(x, 4)[0] as i32).max().unwrap() - 40000
+    }
+
+    fn halo(frame: &Frame<u16>) -> usize {
+        let plain = edge();
+        (0..64).filter(|&x| (frame.get_pixel(x, 4)[0] as i32 - plain.get_pixel(x, 4)[0] as i32).abs() > 64).count()
+    }
+
+    #[test]
+    fn each_paper_and_strength_sharpens_in_order() {
+        assert_eq!(sharpened(&print(Paper::None, Strength::High, 300)), edge(), "None sharpened");
+        for paper in [Paper::Matte, Paper::Glossy] {
+            let amounts: Vec<i32> =
+                Strength::ALL.iter().map(|&strength| overshoot(&sharpened(&print(paper, strength, 300)))).collect();
+            assert!(amounts[0] > 0, "{paper:?} Low did nothing: {amounts:?}");
+            assert!(amounts[0] < amounts[1] && amounts[1] < amounts[2], "{paper:?}: {amounts:?}");
+        }
+        for strength in Strength::ALL {
+            let (matte, glossy) = (
+                overshoot(&sharpened(&print(Paper::Matte, strength, 300))),
+                overshoot(&sharpened(&print(Paper::Glossy, strength, 300))),
+            );
+            assert!(matte > glossy, "{strength:?}: matte {matte}, glossy {glossy}");
+        }
+        let mut flat = Frame::<u16>::from_pixel(64, 8, image::Rgb([30000; 3]));
+        sharpen_for_print(&mut flat, &print(Paper::Matte, Strength::High, 300));
+        assert!(flat.pixels().all(|p| (p[0] as i32 - 30000).abs() <= 2), "a flat field changed");
+    }
+
+    #[test]
+    fn the_radius_follows_the_ppi() {
+        let (low, high) = (
+            halo(&sharpened(&print(Paper::Glossy, Strength::Standard, 240))),
+            halo(&sharpened(&print(Paper::Glossy, Strength::Standard, 360))),
+        );
+        assert!(high > low, "240 ppi: {low} columns, 360 ppi: {high}");
+    }
+
+    #[test]
+    fn a_print_is_sharpened_once() {
+        let full = RgbImage::from_fn(400, 80, |x, _| if x < 200 { image::Rgb([20; 3]) } else { image::Rgb([220; 3]) });
+
+        let small = PrintSize::of(crate::print::papers(false)[0], 240);
+        let big = image::imageops::resize(&full, 2000, 400, image::imageops::FilterType::Nearest);
+        let plain =
+            fit(big.clone(), &ExportSettings { size: Size::Print(small), sharpen: false, ..Default::default() });
+        let asked = fit(big, &ExportSettings { size: Size::Print(small), sharpen: true, ..Default::default() });
+        assert_eq!(plain, asked, "the resize sharpening ran on a print");
+    }
+
+    fn ppi_of(value: Option<Value>) -> Option<u32> {
+        match value? {
+            Value::Rational(values) => values.first().map(|r: &Rational| r.n / r.d.max(1)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_ppi_goes_into_the_file() {
+        let dir = std::env::temp_dir().join(format!("numa-print-ppi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = super::tests::pentax_raw(&dir);
+        let settings = print(Paper::None, Strength::Standard, 360);
+
+        let jpeg = dir.join("print.jpg");
+        write(&Developed::Eight(RgbImage::new(8, 8)), &jpeg, &settings, Some(&raw), &Description::default()).unwrap();
+        let bytes = std::fs::read(&jpeg).unwrap();
+        let jfif = bytes.windows(5).position(|w| w == b"JFIF\0").expect("a JFIF segment");
+        assert_eq!(bytes[jfif + 7], 1, "density in dots per inch");
+        assert_eq!(u16::from_be_bytes([bytes[jfif + 8], bytes[jfif + 9]]), 360);
+        let exif = bytes.windows(6).position(|w| w == b"Exif\0\0").expect("an Exif block") + 6;
+        let mut reader = std::io::Cursor::new(bytes[exif..].to_vec());
+        let read = IFD::new_root_with_correction(&mut reader, 0, 0, 0, 10, &[EXIF_IFD]).unwrap();
+        assert_eq!(ppi_of(read.get_entry(0x011Au16).map(|e| e.value.clone())), Some(360), "Exif XResolution");
+        assert_eq!(ppi_of(read.get_entry(0x011Bu16).map(|e| e.value.clone())), Some(360), "Exif YResolution");
+        assert!(
+            format!("{:?}", read.get_entry_recursive(0x010Fu16).map(|e| e.value.clone())).contains("PENTAX"),
+            "the camera's data went"
+        );
+
+        let plain = dir.join("plain.jpg");
+        write(
+            &Developed::Eight(RgbImage::new(8, 8)),
+            &plain,
+            &ExportSettings::default(),
+            Some(&raw),
+            &Description::default(),
+        )
+        .unwrap();
+        let bytes = std::fs::read(&plain).unwrap();
+        let jfif = bytes.windows(5).position(|w| w == b"JFIF\0").unwrap();
+        assert_eq!(bytes[jfif + 7], 0, "a screen's export says no density");
+
+        let tiff = dir.join("print.tif");
+        write(
+            &Developed::Sixteen(Frame::<u16>::new(4, 4)),
+            &tiff,
+            &ExportSettings { format: Format::Tiff, ..settings },
+            Some(&raw),
+            &Description::default(),
+        )
+        .unwrap();
+        let mut file = std::io::BufReader::new(std::fs::File::open(&tiff).unwrap());
+        let read = IFD::new_root_with_correction(&mut file, 0, 0, 0, 10, &[EXIF_IFD]).unwrap();
+        assert_eq!(ppi_of(read.get_entry(0x011Au16).map(|e| e.value.clone())), Some(360));
+        assert!(
+            matches!(read.get_entry(0x0128u16).map(|e| e.value.clone()), Some(Value::Short(unit)) if unit == [2]),
+            "inches"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

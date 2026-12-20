@@ -159,8 +159,10 @@ fn build_looks(state: &App, presets: &gtk::Box) -> gtk::Box {
             button.set_group(Some(first));
         }
         button.connect_toggled(glib::clone!(
-            #[strong] state,
-            #[weak] kinds,
+            #[strong]
+            state,
+            #[weak]
+            kinds,
             move |button| {
                 if button.is_active() {
 
@@ -303,11 +305,8 @@ pub(super) fn apply_aspect(state: &App, ratio: f32) {
     let (centre_x, centre_y) = (x + width / 2.0, y + height / 2.0);
 
     let target = ratio / frame_aspect(state);
-    let (mut new_width, mut new_height) = if width / height > target {
-        (height * target, height)
-    } else {
-        (width, width / target)
-    };
+    let (mut new_width, mut new_height) =
+        if width / height > target { (height * target, height) } else { (width, width / target) };
 
     new_width = new_width.min(1.0);
     new_height = new_height.min(1.0);
@@ -333,9 +332,7 @@ pub(super) fn narrow_dropdown(picker: &gtk::DropDown) {
         label.set_xalign(0.0);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_max_width_chars(12);
-        item.downcast_ref::<gtk::ListItem>()
-            .expect("a list item")
-            .set_child(Some(&label));
+        item.downcast_ref::<gtk::ListItem>().expect("a list item").set_child(Some(&label));
     });
     factory.connect_bind(|_, item| {
         let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");

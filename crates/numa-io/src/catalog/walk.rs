@@ -83,18 +83,21 @@ fn scan_in(root: &Path, known: &Known, videos: bool, walk: Option<&Walk>) -> Sca
         Some((path, mtime, stamp))
     };
 
-    let files: Vec<(PathBuf, i64, crate::exif::Stamp)> = match rayon::ThreadPoolBuilder::new().num_threads(rayon::current_num_threads().min(8)).build() {
-        Ok(pool) => pool.install(|| {
-            use rayon::prelude::*;
-            paths.into_par_iter().filter_map(read).collect()
-        }),
-        Err(_) => paths.into_iter().map_while(read).collect(),
-    };
+    let files: Vec<(PathBuf, i64, crate::exif::Stamp)> =
+        match rayon::ThreadPoolBuilder::new().num_threads(rayon::current_num_threads().min(8)).build() {
+            Ok(pool) => pool.install(|| {
+                use rayon::prelude::*;
+                paths.into_par_iter().filter_map(read).collect()
+            }),
+            Err(_) => paths.into_iter().map_while(read).collect(),
+        };
     complete &= files.len() == all;
 
     let unchanged = complete
         && files.len() == known.len()
-        && files.iter().all(|(path, mtime, _)| known.get(path).is_some_and(|(was, stamp)| was == mtime && stamp.is_some()));
+        && files
+            .iter()
+            .all(|(path, mtime, _)| known.get(path).is_some_and(|(was, stamp)| was == mtime && stamp.is_some()));
     let sidecars = sidecars::read_new(&files, known);
     let mut scan = Scan { files, complete, unchanged, folders, videos, sidecars };
     if videos {
@@ -137,9 +140,22 @@ pub fn skipped(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy();
     matches!(
         name.as_ref(),
-        "edited" | LIBRARY_DIR | "@eaDir" | "#recycle" | "#snapshot" | "@Recycle" | "@Recently-Snapshot" | ".@__thumb"
-            | "$RECYCLE.BIN" | "System Volume Information" | "lost+found" | ".AppleDouble" | ".Spotlight-V100"
-            | ".fseventsd" | ".Trashes" | ".thumbnails"
+        "edited"
+            | LIBRARY_DIR
+            | "@eaDir"
+            | "#recycle"
+            | "#snapshot"
+            | "@Recycle"
+            | "@Recently-Snapshot"
+            | ".@__thumb"
+            | "$RECYCLE.BIN"
+            | "System Volume Information"
+            | "lost+found"
+            | ".AppleDouble"
+            | ".Spotlight-V100"
+            | ".fseventsd"
+            | ".Trashes"
+            | ".thumbnails"
     ) || name.starts_with(".Trash-")
 }
 
@@ -155,7 +171,11 @@ pub fn photo_folders(root: &Path) -> Vec<(PathBuf, usize)> {
     counts.into_iter().collect()
 }
 
-fn walk_images(root: &Path, videos: bool, walk: Option<&Walk>) -> (Vec<PathBuf>, bool, Vec<(PathBuf, Option<std::time::SystemTime>)>) {
+fn walk_images(
+    root: &Path,
+    videos: bool,
+    walk: Option<&Walk>,
+) -> (Vec<PathBuf>, bool, Vec<(PathBuf, Option<std::time::SystemTime>)>) {
     let mut found = Vec::new();
     let mut complete = true;
     let mut pending = vec![root.to_path_buf()];
@@ -239,7 +259,14 @@ mod tests {
     fn photo_folders_count_what_is_directly_in_each_folder() {
         let root = std::env::temp_dir().join(format!("numa-photo-folders-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for name in ["2024/Japan/A.RAF", "2024/Japan/B.JPG", "2024/Rome/C.NEF", "top.JPG", "2024/Rome/@eaDir/D.JPG", "notes.txt"] {
+        for name in [
+            "2024/Japan/A.RAF",
+            "2024/Japan/B.JPG",
+            "2024/Rome/C.NEF",
+            "top.JPG",
+            "2024/Rome/@eaDir/D.JPG",
+            "notes.txt",
+        ] {
             std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
             std::fs::write(root.join(name), b"").unwrap();
         }

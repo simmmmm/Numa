@@ -112,7 +112,10 @@ fn run(server: &Arc<Server>, pool: &rayon::ThreadPool) {
             continue;
         }
         let done = pool.install(|| {
-            ahead(server, plan.thumbnails, &mut failed) && analyse(server, plan.analyse, &mut failed) && read_words(server, plan.words) && see_things(server)
+            ahead(server, plan.thumbnails, &mut failed)
+                && analyse(server, plan.analyse, &mut failed)
+                && read_words(server, plan.words)
+                && see_things(server)
         }) && crate::copy::by_day(server);
         if done {
             let next = EVERY.saturating_sub(scanned.map_or(Duration::ZERO, |at| at.elapsed()));
@@ -195,7 +198,13 @@ fn walk(server: &Arc<Server>, library: Library, full: bool) -> Option<Result<num
     })
 }
 
-pub fn touch_marked(store: &crate::store::Store, catalog: &numa_io::catalog::Catalog, library: i64, found: &numa_io::catalog::Scan, changes: &numa_io::catalog::Changes) {
+pub fn touch_marked(
+    store: &crate::store::Store,
+    catalog: &numa_io::catalog::Catalog,
+    library: i64,
+    found: &numa_io::catalog::Scan,
+    changes: &numa_io::catalog::Changes,
+) {
     if !changes.sidecars.any() {
         return;
     }
@@ -227,7 +236,15 @@ fn plan(server: &Arc<Server>, failed: &HashSet<i64>) -> Plan {
     let photos = all.iter().map(|(_, photos)| photos.len()).sum();
     let thumbnails: Thumbnails = all
         .iter()
-        .map(|(library, photos)| (library.clone(), missing_thumbnails(server, photos.iter().filter(|photo| !failed.contains(&photo.id)).cloned().collect())))
+        .map(|(library, photos)| {
+            (
+                library.clone(),
+                missing_thumbnails(
+                    server,
+                    photos.iter().filter(|photo| !failed.contains(&photo.id)).cloned().collect(),
+                ),
+            )
+        })
         .collect();
     let faces = cull::faces::is_installed() && cull::people::is_installed();
     let analyse: Vec<(Library, Vec<Photo>)> = match faces {
@@ -236,8 +253,17 @@ fn plan(server: &Arc<Server>, failed: &HashSet<i64>) -> Plan {
             .iter()
             .map(|(library, _)| {
                 let id = library.id;
-                let pending = server.home.blocking(move |catalog| catalog.unanalysed(id, cull::VERSION).unwrap_or_default()).unwrap_or_default();
-                (library.clone(), pending.into_iter().filter(|photo| !failed.contains(&photo.id) && !numa_io::video::is_video(&photo.path)).collect())
+                let pending = server
+                    .home
+                    .blocking(move |catalog| catalog.unanalysed(id, cull::VERSION).unwrap_or_default())
+                    .unwrap_or_default();
+                (
+                    library.clone(),
+                    pending
+                        .into_iter()
+                        .filter(|photo| !failed.contains(&photo.id) && !numa_io::video::is_video(&photo.path))
+                        .collect(),
+                )
             })
             .collect(),
     };
@@ -249,7 +275,13 @@ fn plan(server: &Arc<Server>, failed: &HashSet<i64>) -> Plan {
             all.into_iter()
                 .map(|(library, photos)| {
                     let index = &indexes[&library.id];
-                    let pending = photos.into_iter().filter(|photo| !numa_io::video::is_video(&photo.path) && index.get(&photo.path, photo.mtime).is_none()).map(|photo| (photo.path, photo.mtime)).collect();
+                    let pending = photos
+                        .into_iter()
+                        .filter(|photo| {
+                            !numa_io::video::is_video(&photo.path) && index.get(&photo.path, photo.mtime).is_none()
+                        })
+                        .map(|photo| (photo.path, photo.mtime))
+                        .collect();
                     (library, pending)
                 })
                 .collect()
@@ -261,7 +293,11 @@ fn plan(server: &Arc<Server>, failed: &HashSet<i64>) -> Plan {
     }
     activity.plan(Kind::Thumbnails, thumbnails.iter().map(|(_, list)| list.len()).sum(), None);
     let waits = |installed: bool, why| (!installed).then_some(why);
-    activity.plan(Kind::Analyse, analyse.iter().map(|(_, list)| list.len()).sum(), waits(faces, "Waits for the face models to download"));
+    activity.plan(
+        Kind::Analyse,
+        analyse.iter().map(|(_, list)| list.len()).sum(),
+        waits(faces, "Waits for the face models to download"),
+    );
     let reading = numa_io::words::installed();
     let reading_total = words.iter().map(|(_, list)| list.len()).sum();
     activity.plan(Kind::Words, reading_total, waits(reading, "Waits for SigLIP 2 to download"));
@@ -333,11 +369,13 @@ fn ahead(server: &Arc<Server>, plan: Thumbnails, failed: &mut HashSet<i64>) -> b
                     };
                     let large = loaded.map_err(|err| log::info!("{}: {err}", path.display())).map_err(|()| photo.id)?;
                     if !thumbs::is_cached(path, photo.mtime, thumbs::LIBRARY_EDGE, edits) {
-                        let small = thumbs::shrunk(image::DynamicImage::ImageRgb8(large.clone()), thumbs::LIBRARY_EDGE).into_rgb8();
+                        let small = thumbs::shrunk(image::DynamicImage::ImageRgb8(large.clone()), thumbs::LIBRARY_EDGE)
+                            .into_rgb8();
                         thumbs::store(path, photo.mtime, thumbs::LIBRARY_EDGE, edits, &small);
                     }
                     let shape = large.width() as f32 / large.height().max(1) as f32;
-                    Ok((large.height() > 0 && crate::photos::reshaped(photo.aspect, shape)).then_some((photo.id, shape)))
+                    Ok((large.height() > 0 && crate::photos::reshaped(photo.aspect, shape))
+                        .then_some((photo.id, shape)))
                 })
                 .collect();
             made += done.len();
@@ -402,7 +440,9 @@ fn analyse(server: &Arc<Server>, plan: Vec<(Library, Vec<Photo>)>, failed: &mut 
                     }
                 }
             }
-            server.home.blocking(move |catalog| catalog.save_analysis_batch(cull::VERSION, &batch).map_err(|err| log::warn!("{err}")));
+            server.home.blocking(move |catalog| {
+                catalog.save_analysis_batch(cull::VERSION, &batch).map_err(|err| log::warn!("{err}"))
+            });
         }
         server.activity.at(Kind::Analyse, id, Some("Grouping bursts"));
         let home = server.clone();
@@ -411,7 +451,12 @@ fn analyse(server: &Arc<Server>, plan: Vec<(Library, Vec<Photo>)>, failed: &mut 
             home.shelve(Some(id), catalog);
         });
         server.tidy.stale();
-        log::info!("analyse: {} photographs of {} in {:.1} s", pending.len(), library.label(), started.elapsed().as_secs_f32());
+        log::info!(
+            "analyse: {} photographs of {} in {:.1} s",
+            pending.len(),
+            library.label(),
+            started.elapsed().as_secs_f32()
+        );
     }
     server.activity.finish(Kind::Analyse);
     true
@@ -449,7 +494,12 @@ fn read_words(server: &Arc<Server>, plan: Vec<(Library, Vec<(PathBuf, i64)>)>) -
             }
             server.activity.add(Kind::Words, chunk.len());
         }
-        log::info!("words: {} photographs of {} in {:.1} s", pending.len(), library.label(), started.elapsed().as_secs_f32());
+        log::info!(
+            "words: {} photographs of {} in {:.1} s",
+            pending.len(),
+            library.label(),
+            started.elapsed().as_secs_f32()
+        );
     }
     server.activity.finish(Kind::Words);
     true

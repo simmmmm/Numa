@@ -104,8 +104,10 @@ pub(super) fn word_or_spinner(button: &gtk::Button, word: &str, waiting: &Waitin
     content.add_child(&word);
     content.add_child(&spinner);
     spinner.connect_visible_notify(glib::clone!(
-        #[weak] content,
-        #[weak] word,
+        #[weak]
+        content,
+        #[weak]
+        word,
         move |spinner| match spinner.get_visible() {
             true => content.set_visible_child(spinner),
             false => content.set_visible_child(&word),
@@ -196,7 +198,8 @@ pub(super) fn progress_toast(state: &App, cancel: &Cancel) -> (adw::Toast, gtk::
     toast.set_timeout(0);
     toast.set_button_label(Some("Stop"));
     toast.connect_button_clicked(glib::clone!(
-        #[strong] cancel,
+        #[strong]
+        cancel,
         move |_| cancel.stop()
     ));
     state.toasts.add_toast(toast.clone());
@@ -217,9 +220,12 @@ pub(super) fn busy_until<T: Send + 'static>(
         glib::timeout_add_local_once(
             after,
             glib::clone!(
-                #[strong] done,
-                #[strong] shown,
-                #[strong] state,
+                #[strong]
+                done,
+                #[strong]
+                shown,
+                #[strong]
+                state,
                 move || {
                     if done.get() {
                         return;

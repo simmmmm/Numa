@@ -1,9 +1,9 @@
 use super::*;
 
-pub(super) const ROWS: [&str; 3] = ["marks-stars", "marks-flags", "marks-labels"];
+pub(super) const ROWS: [&str; 1] = ["marks"];
 
 pub(super) struct MenuMarks {
-    pub(super) rows: [gtk::Box; 3],
+    pub(super) rows: [gtk::Box; 1],
     stars: Vec<gtk::Button>,
     flags: Vec<(gtk::Button, Flag)>,
     labels: Vec<(gtk::Button, Label)>,
@@ -27,45 +27,46 @@ fn row(name: &str) -> gtk::Box {
     row
 }
 
-fn button(icon: &str, tip: &str) -> gtk::Button {
-    let button = gtk::Button::from_icon_name(icon);
-    button.add_css_class("flat");
-    button.set_tooltip_text(Some(tip));
-    button.update_property(&[gtk::accessible::Property::Label(tip)]);
-    button
-}
-
 pub(super) fn build(state: &App, popover: &gtk::PopoverMenu) -> Rc<MenuMarks> {
-    let stars_row = row("Rating");
+    let marks_row = row("Rating, flag and colour label");
+    let gap = || {
+        let line = gtk::Separator::new(gtk::Orientation::Vertical);
+        line.set_margin_start(4);
+        line.set_margin_end(4);
+        line
+    };
+    let stars_row = &marks_row;
     let stars: Vec<gtk::Button> = (1..=5)
         .map(|n| {
             let tip = if n == 1 { "1 Star (1)".to_string() } else { format!("{n} Stars ({n})") };
-            let star = button("non-starred-symbolic", &tip);
+            let star = cullbar::glyph("non-starred-symbolic", &tip);
             stars_row.append(&star);
             star
         })
         .collect();
-    let flags_row = row("Flag");
-    let flags: Vec<(gtk::Button, Flag)> = [
-        ("emoji-flags-symbolic", "Pick (P)", Flag::Picked),
-        ("window-close-symbolic", "Reject (X)", Flag::Rejected),
-        ("edit-clear-symbolic", "Clear Flag (U)", Flag::None),
-    ]
-    .into_iter()
-    .map(|(icon, tip, flag)| {
-        let flag_button = button(icon, tip);
-        if flag == Flag::Picked {
-            flag_button.add_css_class("flag-pick");
-        }
-        flags_row.append(&flag_button);
-        (flag_button, flag)
-    })
-    .collect();
-    let labels_row = row("Colour Label");
+    marks_row.append(&gap());
+    let flags_row = &marks_row;
+    let flags: Vec<(gtk::Button, Flag)> =
+        [("emoji-flags-symbolic", "Pick (P)", Flag::Picked), ("window-close-symbolic", "Reject (X)", Flag::Rejected)]
+            .into_iter()
+            .map(|(icon, tip, flag)| {
+                let flag_button = cullbar::glyph(icon, tip);
+                if flag == Flag::Picked {
+                    flag_button.add_css_class("flag-pick");
+                }
+                flags_row.append(&flag_button);
+                (flag_button, flag)
+            })
+            .collect();
+    marks_row.append(&gap());
+    let labels_row = &marks_row;
     let labels: Vec<(gtk::Button, Label)> = Label::ALL
         .into_iter()
         .map(|label| {
-            let dot = button("media-record-symbolic", &format!("{} ({})", label.word(), label.key().unwrap_or_default()));
+            let dot = cullbar::glyph(
+                "media-record-symbolic",
+                &format!("{} ({})", label.word(), label.key().unwrap_or_default()),
+            );
             dot.add_css_class("label-dot");
             dot.add_css_class(&format!("label-{}", label.name()));
             labels_row.append(&dot);
@@ -73,12 +74,14 @@ pub(super) fn build(state: &App, popover: &gtk::PopoverMenu) -> Rc<MenuMarks> {
         })
         .collect();
 
-    let marks = Rc::new(MenuMarks { rows: [stars_row, flags_row, labels_row], stars, flags, labels });
+    let marks = Rc::new(MenuMarks { rows: [marks_row.clone()], stars, flags, labels });
     for (index, star) in marks.stars.iter().enumerate() {
         let value = index as i32 + 1;
         star.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] popover,
+            #[strong]
+            state,
+            #[weak]
+            popover,
             move |star| {
 
                 let now = common(&state, |photo| photo.rating);
@@ -91,8 +94,10 @@ pub(super) fn build(state: &App, popover: &gtk::PopoverMenu) -> Rc<MenuMarks> {
     for (flag_button, flag) in &marks.flags {
         let flag = *flag;
         flag_button.connect_clicked(glib::clone!(
-            #[strong] state,
-            #[weak] popover,
+            #[strong]
+            state,
+            #[weak]
+            popover,
             move |flag_button| {
                 let flag = match toggled(&state, &selected_ids(&state), Action::Flag(flag)) {
                     Action::Flag(Flag::Picked) => "pick",
@@ -107,7 +112,8 @@ pub(super) fn build(state: &App, popover: &gtk::PopoverMenu) -> Rc<MenuMarks> {
     for (dot, label) in &marks.labels {
         let name = label.name();
         dot.connect_clicked(glib::clone!(
-            #[weak] popover,
+            #[weak]
+            popover,
             move |dot| {
 
                 popover.popdown();
@@ -135,7 +141,11 @@ fn lit(widget: &gtk::Button, on: bool) {
         true => widget.add_css_class("rated"),
         false => widget.remove_css_class("rated"),
     }
-    widget.update_state(&[gtk::accessible::State::Pressed(if on { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
+    widget.update_state(&[gtk::accessible::State::Pressed(if on {
+        gtk::AccessibleTristate::True
+    } else {
+        gtk::AccessibleTristate::False
+    })]);
 }
 
 impl MenuMarks {
@@ -151,10 +161,13 @@ impl MenuMarks {
         for (button, which) in &self.flags {
             lit(button, *which != Flag::None && flag == Some(*which));
         }
+
         let rejected = flag == Some(Flag::Rejected);
-        match rejected {
-            true => self.rows[1].add_css_class("rejected"),
-            false => self.rows[1].remove_css_class("rejected"),
+        for (button, which) in &self.flags {
+            match rejected && *which == Flag::Rejected {
+                true => button.add_css_class("rejected"),
+                false => button.remove_css_class("rejected"),
+            }
         }
         let label = common(state, |photo| photo.label);
         for (dot, which) in &self.labels {
@@ -163,7 +176,11 @@ impl MenuMarks {
                 true => dot.add_css_class("labelled"),
                 false => dot.remove_css_class("labelled"),
             }
-            dot.update_state(&[gtk::accessible::State::Pressed(if on { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False })]);
+            dot.update_state(&[gtk::accessible::State::Pressed(if on {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            })]);
         }
     }
 }
@@ -198,9 +215,12 @@ pub(super) fn copy_row(state: &App, popover: &gtk::PopoverMenu) {
     row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     row.append(&sizes);
     let say = glib::clone!(
-        #[strong] state,
-        #[weak] words,
-        #[weak] row,
+        #[strong]
+        state,
+        #[weak]
+        words,
+        #[weak]
+        row,
         move || {
             words.set_label(&format!("Copy \u{b7} {} px", exporting::copy_edge(&state.catalog)));
             row.set_visible(state.export.copy.is_enabled());
@@ -211,8 +231,10 @@ pub(super) fn copy_row(state: &App, popover: &gtk::PopoverMenu) {
     state.export.copy.connect_notify_local(Some("state"), move |_, _| again());
     popover.connect_show(move |_| say());
     words.connect_clicked(glib::clone!(
-        #[strong] state,
-        #[weak] popover,
+        #[strong]
+        state,
+        #[weak]
+        popover,
         move |_| {
             popover.popdown();
             state.export.copy.activate(Some(&exporting::copy_edge(&state.catalog).to_variant()));
@@ -220,13 +242,16 @@ pub(super) fn copy_row(state: &App, popover: &gtk::PopoverMenu) {
     ));
 
     state.export.copy.connect_activate(glib::clone!(
-        #[weak] popover,
+        #[weak]
+        popover,
         move |_, _| popover.popdown()
     ));
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[weak] sizes,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[weak]
+        sizes,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, key, _, _| match key {
             gtk::gdk::Key::Right | gtk::gdk::Key::KP_Right => {
                 sizes.popup();

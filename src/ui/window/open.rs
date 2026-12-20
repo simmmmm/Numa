@@ -61,10 +61,8 @@ pub(super) fn visible_rect(state: &App) -> Option<[f32; 4]> {
 
     let left = (-bounds.x() as f64).clamp(0.0, shown_width);
     let top = (-bounds.y() as f64).clamp(0.0, shown_height);
-    let right =
-        (state.zooming.scroller.width() as f64 - bounds.x() as f64).clamp(left, shown_width);
-    let bottom =
-        (state.zooming.scroller.height() as f64 - bounds.y() as f64).clamp(top, shown_height);
+    let right = (state.zooming.scroller.width() as f64 - bounds.x() as f64).clamp(left, shown_width);
+    let bottom = (state.zooming.scroller.height() as f64 - bounds.y() as f64).clamp(top, shown_height);
 
     Some([
         (left / shown_width) as f32,
@@ -144,7 +142,12 @@ fn grid_place(state: &App, id: i64) -> Option<usize> {
     place_in(&order, id, || state.catalog.taken_of(id), |card| cards.get(&card).and_then(|photo| photo.taken))
 }
 
-fn place_in(order: &[i64], current: i64, taken: impl FnOnce() -> Option<i64>, taken_of: impl Fn(i64) -> Option<i64>) -> Option<usize> {
+fn place_in(
+    order: &[i64],
+    current: i64,
+    taken: impl FnOnce() -> Option<i64>,
+    taken_of: impl Fn(i64) -> Option<i64>,
+) -> Option<usize> {
     if let Some(at) = order.iter().position(|id| *id == current) {
         return Some(at);
     }
@@ -230,7 +233,13 @@ pub(super) fn open_photo(state: &App, id: i64) {
             }
         };
 
-        prefetch::remember(&state.render.prefetch, &photo.path, photo.mtime, edge, &(proxy.clone(), full_size, summary.clone(), lens_corrected));
+        prefetch::remember(
+            &state.render.prefetch,
+            &photo.path,
+            photo.mtime,
+            edge,
+            &(proxy.clone(), full_size, summary.clone(), lens_corrected),
+        );
         let basic = document.basic();
 
         let as_shot = proxy
@@ -286,12 +295,7 @@ pub(super) fn open_photo(state: &App, id: i64) {
     });
 }
 
-pub(super) fn give_back_freed_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    std::thread::spawn(|| unsafe {
-        libc::malloc_trim(0);
-    });
-}
+pub(super) use crate::ui::power::give_back_freed_memory;
 
 fn clear_editor_for(state: &App, id: i64, photo: &Photo) {
 
@@ -326,10 +330,7 @@ fn stored_document(state: &App, photo: &Photo) -> (Document, bool) {
         log::warn!("{}: could not read the stored edits: {err}", photo.path.display());
         state.toast("This photograph's stored edits could not be read — opening without them");
     }
-    let document = loaded
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| Document::new(photo.path.to_string_lossy().to_string()));
+    let document = loaded.ok().flatten().unwrap_or_else(|| Document::new(photo.path.to_string_lossy().to_string()));
     (document, edits_unreadable)
 }
 
@@ -339,7 +340,16 @@ fn decode_for_open(
     (ai_denoised, ai_sharpened): (bool, bool),
     ahead: Option<std::sync::mpsc::Receiver<prefetch::Decoded>>,
     (document, edits): (Document, Option<String>),
-) -> Result<(Arc<LinearImage>, (u32, u32), Option<raw::Summary>, bool, (render::RenderInputs, Arc<LinearImage>, Option<prefetch::First>)), String> {
+) -> Result<
+    (
+        Arc<LinearImage>,
+        (u32, u32),
+        Option<raw::Summary>,
+        bool,
+        (render::RenderInputs, Arc<LinearImage>, Option<prefetch::First>),
+    ),
+    String,
+> {
     let ((proxy, full_size, summary, corrected), coloured) = match ahead.and_then(|decoded| decoded.recv().ok()) {
         Some(decoded) => decoded?,
         None => (prefetch::prepare(&path, edge)?, None),
@@ -458,8 +468,13 @@ pub(super) fn stand_at(state: &App, id: i64) {
         glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
             let value = state.grid.wall.vadjustment().map_or(f64::NAN, |adjustment| adjustment.value());
             let place = state.grid.wall.card_view(at);
-            let inside = place.is_some_and(|(top, bottom, view_top, view_bottom)| top >= view_top - 0.5 && bottom <= view_bottom + 0.5);
-            eprintln!("grid-return from=editor at={at} inside={inside} selected={} value={value:.0} place={place:?}", state.grid.wall.is_selected(at));
+            let inside = place.is_some_and(|(top, bottom, view_top, view_bottom)| {
+                top >= view_top - 0.5 && bottom <= view_bottom + 0.5
+            });
+            eprintln!(
+                "grid-return from=editor at={at} inside={inside} selected={} value={value:.0} place={place:?}",
+                state.grid.wall.is_selected(at)
+            );
         });
     }
     let wall = state.grid.wall.clone();

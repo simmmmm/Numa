@@ -31,7 +31,11 @@ impl Artists {
 }
 
 fn artist_of(path: &Path) -> Option<String> {
-    numa_io::exif::all(path).into_iter().find(|(name, _)| name == "Artist").map(|(_, value)| value).filter(|value| !value.is_empty())
+    numa_io::exif::all(path)
+        .into_iter()
+        .find(|(name, _)| name == "Artist")
+        .map(|(_, value)| value)
+        .filter(|value| !value.is_empty())
 }
 
 pub fn learn(server: &Server) {
@@ -43,15 +47,21 @@ pub fn learn(server: &Server) {
         for camera in bodies.values().filter(|camera| !camera.is_empty()) {
             *counts.entry(camera.clone()).or_default() += 1;
         }
-        let paths: HashMap<i64, std::path::PathBuf> = server.home.files(id).into_iter().map(|photo| (photo.id, photo.path)).collect();
+        let paths: HashMap<i64, std::path::PathBuf> =
+            server.home.files(id).into_iter().map(|photo| (photo.id, photo.path)).collect();
         let mut of: HashMap<String, Vec<i64>> = HashMap::new();
         for (photo, camera) in bodies.into_iter().filter(|(_, camera)| !camera.is_empty() && !known.contains(camera)) {
             of.entry(camera).or_default().push(photo);
         }
         for (camera, mut photos) in of {
             photos.sort_unstable();
-            let read: Vec<String> = photos.iter().rev().take(SAMPLE).filter_map(|photo| artist_of(paths.get(photo)?)).collect();
-            let most = read.iter().max_by_key(|artist| read.iter().filter(|other| other == artist).count()).cloned().unwrap_or_default();
+            let read: Vec<String> =
+                photos.iter().rev().take(SAMPLE).filter_map(|photo| artist_of(paths.get(photo)?)).collect();
+            let most = read
+                .iter()
+                .max_by_key(|artist| read.iter().filter(|other| other == artist).count())
+                .cloned()
+                .unwrap_or_default();
             server.artists.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(camera).or_insert(most);
         }
     }
@@ -62,22 +72,30 @@ pub fn learn(server: &Server) {
 
 fn named(artist: &str, accounts: &[String]) -> Option<String> {
     let artist = folded(artist.trim());
-    accounts.iter().find(|account| {
-        let account = folded(account);
-        artist == account || artist.starts_with(&format!("{account} "))
-    }).cloned()
+    accounts
+        .iter()
+        .find(|account| {
+            let account = folded(account);
+            artist == account || artist.starts_with(&format!("{account} "))
+        })
+        .cloned()
 }
 
 pub async fn owners(server: &Arc<Server>, libraries: &[Library]) -> Result<HashMap<i64, String>, Fail> {
-    let accounts: Vec<String> = server.store.accounts().map_err(Fail::internal)?.into_iter().map(|account| account.name).collect();
+    let accounts: Vec<String> =
+        server.store.accounts().map_err(Fail::internal)?.into_iter().map(|account| account.name).collect();
     let spelled = |name: &str| accounts.iter().find(|account| account.eq_ignore_ascii_case(name)).cloned();
     let links = server.store.cameras();
 
     let chosen = server.store.authors();
     let artists = server.artists.all();
-    let sent: HashMap<(i64, String), String> = server.store.sendings().into_iter().map(|(name, library, path)| ((library, path), name)).collect();
+    let sent: HashMap<(i64, String), String> =
+        server.store.sendings().into_iter().map(|(name, library, path)| ((library, path), name)).collect();
     let ids: Vec<i64> = libraries.iter().map(|library| library.id).collect();
-    let bodies = server.home.ask(move |catalog| ids.into_iter().filter_map(|id| catalog.bodies(id).ok()).collect::<Vec<_>>()).await?;
+    let bodies = server
+        .home
+        .ask(move |catalog| ids.into_iter().filter_map(|id| catalog.bodies(id).ok()).collect::<Vec<_>>())
+        .await?;
     let mut owners = HashMap::new();
     for (library, bodies) in libraries.iter().zip(bodies) {
 
@@ -112,7 +130,8 @@ fn admin(me: &crate::store::Account) -> Result<(), Fail> {
 pub async fn cameras(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
     admin(&me)?;
     let counts = server.artists.counts();
-    let accounts: Vec<String> = server.store.accounts().map_err(Fail::internal)?.into_iter().map(|account| account.name).collect();
+    let accounts: Vec<String> =
+        server.store.accounts().map_err(Fail::internal)?.into_iter().map(|account| account.name).collect();
     let (links, artists) = (server.store.cameras(), server.artists.all());
     let rows = counts.into_iter().map(|(key, count)| {
         let mut parts = key.splitn(3, '|');
@@ -132,7 +151,11 @@ pub struct Link {
     account: Option<String>,
 }
 
-pub async fn link(State(server): State<Arc<Server>>, Signed(me): Signed, Json(link): Json<Link>) -> Result<StatusCode, Fail> {
+pub async fn link(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(link): Json<Link>,
+) -> Result<StatusCode, Fail> {
     admin(&me)?;
     let account = match link.account.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => Some(server.store.account(name).ok_or_else(|| Fail::bad("There is no such account."))?.0),

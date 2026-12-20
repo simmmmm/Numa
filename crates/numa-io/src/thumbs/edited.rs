@@ -8,8 +8,7 @@ use crate::raw;
 const RENDER_EDGE: u32 = 1024;
 
 pub(super) fn render(path: &Path, max_edge: u32, edits: &str) -> Result<RgbImage, String> {
-    let mut document: Document =
-        serde_json::from_str(edits).map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut document: Document = serde_json::from_str(edits).map_err(|err| format!("{}: {err}", path.display()))?;
 
     if let Err(why) = crate::camera_look::fill(&mut document) {
         log::info!("{}: As Shot left out: {why}", path.display());
@@ -30,9 +29,5 @@ pub(super) fn render(path: &Path, max_edge: u32, edits: &str) -> Result<RgbImage
 }
 
 fn inputs(document: &Document) -> numa_render::RenderInputs {
-    numa_render::RenderInputs {
-        profile: crate::inputs::chosen_profile(document),
-        denoised: None,
-        sharpened: None,
-    }
+    numa_render::RenderInputs { profile: crate::inputs::chosen_profile(document), denoised: None, sharpened: None }
 }

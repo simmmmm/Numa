@@ -53,14 +53,18 @@ pub(super) fn build(state: &App) {
     root.set_visible(false);
 
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let title = section_header("How It Was Made");
+    let title = section_header("How it was made");
     title.set_margin_top(0);
     title.set_hexpand(true);
     let exit = gtk::Button::from_icon_name("window-close-symbolic");
     exit.add_css_class("flat");
     exit.add_css_class("circular");
     exit.set_tooltip_text(Some("Close"));
-    exit.connect_clicked(glib::clone!(#[strong] state, move |_| close(&state)));
+    exit.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| close(&state)
+    ));
     head.append(&title);
     head.append(&exit);
     root.append(&head);
@@ -90,9 +94,21 @@ pub(super) fn build(state: &App) {
     }
     root.append(&foot);
 
-    back.connect_clicked(glib::clone!(#[strong] state, move |_| step(&state, -1)));
-    forward.connect_clicked(glib::clone!(#[strong] state, move |_| step(&state, 1)));
-    play.connect_clicked(glib::clone!(#[strong] state, move |_| toggle_play(&state)));
+    back.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| step(&state, -1)
+    ));
+    forward.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| step(&state, 1)
+    ));
+    play.connect_clicked(glib::clone!(
+        #[strong]
+        state,
+        move |_| toggle_play(&state)
+    ));
 
     let fader = gtk::Picture::new();
     fader.set_can_shrink(true);
@@ -171,6 +187,7 @@ fn row_of(step: &made::MadeStep) -> gtk::Box {
     what.add_css_class("made-what");
     what.set_xalign(0.0);
     what.set_wrap(true);
+    what.add_css_class("body");
     line.append(&what);
     if !step.tab.is_empty() {
         let tab = gtk::Label::new(Some(&format!("· {}", step.tab)));
@@ -183,6 +200,7 @@ fn row_of(step: &made::MadeStep) -> gtk::Box {
         why.add_css_class("made-why");
         why.set_xalign(0.0);
         why.set_wrap(true);
+        why.add_css_class("body");
         text.append(&why);
     }
     row.append(&dot);
@@ -195,7 +213,8 @@ fn start(state: &App) {
     let timer = glib::timeout_add_local(
         std::time::Duration::from_millis(STEP_MS),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
                 let next = PLAYING.with(|playing| playing.borrow().as_ref().map(|p| (p.at + 1, p.made.steps.len())));
                 match next {
@@ -243,7 +262,8 @@ fn toggle_play(state: &App) {
 
 fn step(state: &App, by: isize) {
     stop_timer();
-    let landing = PLAYING.with(|playing| playing.borrow().as_ref().map(|p| p.at.saturating_add_signed(by).min(p.made.steps.len())));
+    let landing = PLAYING
+        .with(|playing| playing.borrow().as_ref().map(|p| p.at.saturating_add_signed(by).min(p.made.steps.len())));
     if let Some(at) = landing {
         show(state, at, true);
     }
@@ -259,7 +279,10 @@ fn show(state: &App, at: usize, fade: bool) {
         let card = card.borrow();
         let Some(card) = card.as_ref() else { return };
 
-        if fade && changed == Some(true) && gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations()) {
+        if fade
+            && changed == Some(true)
+            && gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
+        {
             if let Some(frame) = state.canvas.paintable() {
                 card.fader.set_content_fit(state.canvas.content_fit());
                 card.fader.set_paintable(Some(&frame.current_image()));
@@ -268,19 +291,27 @@ fn show(state: &App, at: usize, fade: bool) {
                 let armed = ARMED.get().wrapping_add(1).max(1);
                 ARMED.set(armed);
 
-                glib::timeout_add_local_once(std::time::Duration::from_millis(1500), glib::clone!(
-                    #[weak(rename_to = fader)] card.fader,
-                    move || if ARMED.get() == armed {
-                        ARMED.set(0);
-                        fader.set_visible(false);
-                    }
-                ));
+                glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(1500),
+                    glib::clone!(
+                        #[weak(rename_to = fader)]
+                        card.fader,
+                        move || if ARMED.get() == armed {
+                            ARMED.set(0);
+                            fader.set_visible(false);
+                        }
+                    ),
+                );
             }
         }
         let mut row = card.rows.first_child();
         let mut index = 0;
         while let Some(widget) = row {
-            if index < at { widget.add_css_class("shown") } else { widget.remove_css_class("shown") }
+            if index < at {
+                widget.add_css_class("shown")
+            } else {
+                widget.remove_css_class("shown")
+            }
             if index + 1 == at {
                 scroll_to(&card.scroller, &card.rows, &widget);
             }
@@ -337,10 +368,18 @@ pub(super) fn presented() {
         let card = card.borrow();
         let Some(card) = card.as_ref() else { return };
         let fader = card.fader.clone();
-        let target = adw::CallbackAnimationTarget::new(glib::clone!(#[weak] fader, move |value| fader.set_opacity(value)));
+        let target = adw::CallbackAnimationTarget::new(glib::clone!(
+            #[weak]
+            fader,
+            move |value| fader.set_opacity(value)
+        ));
         let fade = adw::TimedAnimation::new(&card.fader, 1.0, 0.0, FADE_MS, target);
         fade.set_easing(adw::Easing::EaseOutCubic);
-        fade.connect_done(glib::clone!(#[weak] fader, move |_| fader.set_visible(false)));
+        fade.connect_done(glib::clone!(
+            #[weak]
+            fader,
+            move |_| fader.set_visible(false)
+        ));
         fade.play();
     });
 }

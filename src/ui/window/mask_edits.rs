@@ -19,16 +19,14 @@ pub(super) fn pick_range(state: &App, u: f32, v: f32) {
         match &mut mask.shape {
             Shape::ColourRange { hue, saturation, picked, .. } => {
                 *picked = true;
-                let [sampled, sampled_saturation, value] =
-                    numa::core::profile::rgb_to_hsv(rgb);
+                let [sampled, sampled_saturation, value] = numa::core::profile::rgb_to_hsv(rgb);
 
                 if sampled_saturation < 0.08 || value < 0.04 {
                     None
                 } else {
                     *hue = sampled * 60.0;
 
-                    *saturation =
-                        saturation.min((sampled_saturation * 0.6).clamp(0.05, 0.9));
+                    *saturation = saturation.min((sampled_saturation * 0.6).clamp(0.05, 0.9));
                     Some(format!("Matching this colour — {:.0}°", sampled * 60.0))
                 }
             }
@@ -260,12 +258,7 @@ pub(super) fn move_mask(state: &App, from: usize, to: usize) {
 }
 
 pub(super) fn index_limit(state: &App) -> usize {
-    state
-        .open
-        .borrow()
-        .as_ref()
-        .map(|photo| photo.document.masks().len().saturating_sub(1))
-        .unwrap_or(0)
+    state.open.borrow().as_ref().map(|photo| photo.document.masks().len().saturating_sub(1)).unwrap_or(0)
 }
 
 pub(super) fn toggle_mask_part(state: &App, index: usize, part: MaskPart) {
@@ -416,6 +409,6 @@ pub(super) fn tint_mixer(state: &App) {
         scale.add_css_class(&format!("band-{band}"));
     }
 
-    let name = BANDS[band].0.to_uppercase();
-    state.colour.mixer_header.set_label(&format!("MIXER · {name}"));
+    let name = BANDS[band].0.to_lowercase();
+    state.colour.mixer_header.set_label(&format!("Mixer · {name}"));
 }

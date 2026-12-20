@@ -6,7 +6,9 @@ use numa_render::RenderInputs;
 pub fn render_inputs(document: &Document) -> RenderInputs {
     RenderInputs {
         profile: chosen_profile(document),
-        denoised: (document.ai_denoise > 0.0).then(|| crate::denoised::load(Path::new(&document.source.path))).flatten(),
+        denoised: (document.ai_denoise > 0.0)
+            .then(|| crate::denoised::load(Path::new(&document.source.path)))
+            .flatten(),
 
         sharpened: (document.ai_sharpen > 0.0)
             .then(|| crate::denoised::load_sharpened(Path::new(&document.source.path), document.ai_denoise > 0.0))

@@ -59,8 +59,8 @@ pub fn level(scene: &Scene, rect: [f32; 4], from: f32, to: f32, perspective: Per
                 }
             }
         }
-        if best.is_some() {
-            return Ok(best.expect("just found"));
+        if let Some(best) = best {
+            return Ok(best);
         }
     }
     Err((cut, largest))
@@ -77,7 +77,13 @@ pub(super) struct Crowd {
     pub(super) subject: Vec<usize>,
 }
 
-pub(super) fn cuts(scene: &Scene, old: ([f32; 4], f32), new: ([f32; 4], f32), perspective: Perspective, crowd: Option<&Crowd>) -> Option<Cut> {
+pub(super) fn cuts(
+    scene: &Scene,
+    old: ([f32; 4], f32),
+    new: ([f32; 4], f32),
+    perspective: Perspective,
+    crowd: Option<&Crowd>,
+) -> Option<Cut> {
     let through = crowd.is_some();
     let (width, height) = (scene.size[0] as f32, scene.size[1] as f32);
     let at = |frame: ([f32; 4], f32), point: [f32; 2]| into_crop(width, height, frame.0, frame.1, perspective, point);
@@ -119,19 +125,28 @@ pub(super) fn cuts(scene: &Scene, old: ([f32; 4], f32), new: ([f32; 4], f32), pe
 
         let person = through && part.iter().any(|&(x, y, added)| !added && class(x, y) == 12);
 
-        let feet = part.iter().filter(|cell| !cell.2).map(|&(x, y, _)| centre(x, y)).max_by(|a, b| a[1].total_cmp(&b[1]));
-        let feet = feet.filter(|p| inside(at(old, *p)) && depth(old, at(old, *p)) >= 0.75).map(|p| p[1] + 0.5 / ch as f32);
+        let feet =
+            part.iter().filter(|cell| !cell.2).map(|&(x, y, _)| centre(x, y)).max_by(|a, b| a[1].total_cmp(&b[1]));
+        let feet =
+            feet.filter(|p| inside(at(old, *p)) && depth(old, at(old, *p)) >= 0.75).map(|p| p[1] + 0.5 / ch as f32);
 
         let joint_rule = |p: [f32; 2]| {
             let now = at(new, p);
             if !through || !(0.0..=1.0).contains(&now[0]) || now[1] <= 1.0 {
                 return None;
             }
-            let &[fx, fy, fw, fh] = scene.faces.iter().find(|&&[fx, fy, fw, fh]| p[1] > fy + fh && (p[0] - fx - fw / 2.0).abs() <= 2.0 * fw)?;
+            let &[fx, fy, fw, fh] = scene
+                .faces
+                .iter()
+                .find(|&&[fx, fy, fw, fh]| p[1] > fy + fh && (p[0] - fx - fw / 2.0).abs() <= 2.0 * fw)?;
             let (column, chin) = (fx + fw / 2.0, fy + fh);
             let standing = feet.is_some_and(|feet| (feet - chin) / fh >= STANDING);
             let edge = |below: f32| at(new, [column, chin + below * fh])[1];
-            Some(edge(0.0) < 1.0 && (standing || edge(UNKNOWN_POSTURE) > 1.0) && JOINTS.iter().all(|&(a, b)| !(edge(a) < 1.0 && edge(b) > 1.0)))
+            Some(
+                edge(0.0) < 1.0
+                    && (standing || edge(UNKNOWN_POSTURE) > 1.0)
+                    && JOINTS.iter().all(|&(a, b)| !(edge(a) < 1.0 && edge(b) > 1.0)),
+            )
         };
 
         if (cut_already || person) && !subject(i) && part.iter().all(|&(x, y, _)| !inside(at(new, centre(x, y)))) {
@@ -163,7 +178,11 @@ pub(super) fn cuts(scene: &Scene, old: ([f32; 4], f32), new: ([f32; 4], f32), pe
     None
 }
 
-pub(super) fn subjects(width: usize, height: usize, class: &dyn Fn(usize, usize) -> u16) -> Vec<Vec<(usize, usize, bool)>> {
+pub(super) fn subjects(
+    width: usize,
+    height: usize,
+    class: &dyn Fn(usize, usize) -> u16,
+) -> Vec<Vec<(usize, usize, bool)>> {
     let mut what = vec![0u8; width * height];
     for y in 0..height {
         for x in 0..width {
@@ -201,7 +220,11 @@ pub(super) fn subjects(width: usize, height: usize, class: &dyn Fn(usize, usize)
             }
             part.push((at % width, at / width, what[at] == 3));
             what[at] = 0;
-            stack.extend(neighbours(at % width, at / width, width, height).map(|(x, y)| y * width + x).filter(|&n| what[n] != 0 && (what[n] == 1) == (kind == 1)));
+            stack.extend(
+                neighbours(at % width, at / width, width, height)
+                    .map(|(x, y)| y * width + x)
+                    .filter(|&n| what[n] != 0 && (what[n] == 1) == (kind == 1)),
+            );
         }
         parts.push(part);
     }
@@ -218,13 +241,19 @@ pub(super) fn people(scene: &Scene) -> Crowd {
     let class = |x: usize, y: usize| classes[y * cw + x] as u16;
     let held = |b: &[f32; 4], [u, v]: [f32; 2]| (b[0]..=b[0] + b[2]).contains(&u) && (b[1]..=b[1] + b[3]).contains(&v);
     let area = |b: &[f32; 4]| b[2] * b[3];
-    let shared = |a: &[f32; 4], b: &[f32; 4]| ((a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0])).max(0.0) * ((a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1])).max(0.0);
+    let shared = |a: &[f32; 4], b: &[f32; 4]| {
+        ((a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0])).max(0.0)
+            * ((a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1])).max(0.0)
+    };
     let boxes: Vec<[f32; 4]> = scene.objects.iter().filter(|(class, _)| *class == 0).map(|(_, b)| *b).collect();
     let faced = |b: &[f32; 4]| scene.faces.iter().any(|[x, y, w, h]| held(b, [x + w / 2.0, y + h / 2.0]));
 
     let mut figures: Vec<[f32; 4]> = boxes
         .iter()
-        .filter(|a| !boxes.iter().any(|b| area(b) > area(a) && shared(a, b) >= 0.7 * area(a) && area(a) >= 0.2 * area(b)) || faced(a))
+        .filter(|a| {
+            !boxes.iter().any(|b| area(b) > area(a) && shared(a, b) >= 0.7 * area(a) && area(a) >= 0.2 * area(b))
+                || faced(a)
+        })
         .copied()
         .collect();
     for &[x, y, w, h] in &scene.faces {
@@ -237,7 +266,9 @@ pub(super) fn people(scene: &Scene) -> Crowd {
     for part in subjects(cw, ch, &class) {
         let person = part.iter().any(|&(x, y, added)| !added && class(x, y) == 12);
         let owner = |&(x, y, _): &(usize, usize, bool)| {
-            (0..figures.len()).filter(|&f| held(&figures[f], centre(x, y))).min_by(|&a, &b| (figures[a][2] * figures[a][3]).total_cmp(&(figures[b][2] * figures[b][3])))
+            (0..figures.len())
+                .filter(|&f| held(&figures[f], centre(x, y)))
+                .min_by(|&a, &b| (figures[a][2] * figures[a][3]).total_cmp(&(figures[b][2] * figures[b][3])))
         };
         let mut owners: Vec<usize> = part.iter().filter_map(owner).collect();
         owners.sort_unstable();
@@ -268,7 +299,12 @@ pub(super) fn people(scene: &Scene) -> Crowd {
 }
 
 fn neighbours(x: usize, y: usize, width: usize, height: usize) -> impl Iterator<Item = (usize, usize)> {
-    (-1isize..=1).flat_map(move |dy| (-1isize..=1).map(move |dx| (x as isize + dx, y as isize + dy)))
-        .filter(move |&(nx, ny)| (nx, ny) != (x as isize, y as isize) && (0..width as isize).contains(&nx) && (0..height as isize).contains(&ny))
+    (-1isize..=1)
+        .flat_map(move |dy| (-1isize..=1).map(move |dx| (x as isize + dx, y as isize + dy)))
+        .filter(move |&(nx, ny)| {
+            (nx, ny) != (x as isize, y as isize)
+                && (0..width as isize).contains(&nx)
+                && (0..height as isize).contains(&ny)
+        })
         .map(|(nx, ny)| (nx as usize, ny as usize))
 }

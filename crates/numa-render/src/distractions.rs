@@ -22,7 +22,8 @@ fn model() -> Option<std::sync::Arc<Model>> {
 }
 
 pub fn people(frame: &RgbImage) -> Option<Vec<Spot>> {
-    let boxes: Vec<[f32; 4]> = objects(frame)?.into_iter().filter(|(class, _)| *class == 0).map(|(_, box_)| box_).collect();
+    let boxes: Vec<[f32; 4]> =
+        objects(frame)?.into_iter().filter(|(class, _)| *class == 0).map(|(_, box_)| box_).collect();
     Some(passers_by(&boxes, frame.width() as f32, frame.height() as f32))
 }
 
@@ -58,14 +59,23 @@ pub fn objects(frame: &RgbImage) -> Option<Vec<(usize, [f32; 4])>> {
             for cx in 0..cells {
                 let prediction = values.get(row * 85..row * 85 + 85)?;
                 row += 1;
-                let (class, best) = prediction[5..].iter().enumerate().fold((0, 0.0f32), |a, (i, p)| if *p > a.1 { (i, *p) } else { a });
+                let (class, best) =
+                    prediction[5..]
+                        .iter()
+                        .enumerate()
+                        .fold((0, 0.0f32), |a, (i, p)| if *p > a.1 { (i, *p) } else { a });
                 let score = prediction[4] * best;
                 if score < SURE {
                     continue;
                 }
                 let centre = [(prediction[0] + cx as f32) * stride as f32, (prediction[1] + cy as f32) * stride as f32];
                 let size = [prediction[2].exp() * stride as f32, prediction[3].exp() * stride as f32];
-                let corners = [centre[0] - size[0] / 2.0, centre[1] - size[1] / 2.0, centre[0] + size[0] / 2.0, centre[1] + size[1] / 2.0];
+                let corners = [
+                    centre[0] - size[0] / 2.0,
+                    centre[1] - size[1] / 2.0,
+                    centre[0] + size[0] / 2.0,
+                    centre[1] + size[1] / 2.0,
+                ];
                 found.push((score, class, corners.map(|value| value / scale)));
             }
         }
@@ -98,7 +108,10 @@ fn passers_by(boxes: &[[f32; 4]], width: f32, height: f32) -> Vec<Spot> {
         .filter(|box_| {
             let (across, down) = ((subject[2] - subject[0]) / 4.0, (subject[3] - subject[1]) / 4.0);
             let centre = [(box_[0] + box_[2]) / 2.0, (box_[1] + box_[3]) / 2.0];
-            !(centre[0] > subject[0] + across && centre[0] < subject[2] - across && centre[1] > subject[1] + down && centre[1] < subject[3] - down)
+            !(centre[0] > subject[0] + across
+                && centre[0] < subject[2] - across
+                && centre[1] > subject[1] + down
+                && centre[1] < subject[3] - down)
         })
         .filter_map(|box_| {
             let radius = 0.55 * (box_[2] - box_[0]).hypot(box_[3] - box_[1]) / long_edge;
@@ -122,7 +135,12 @@ mod tests {
 
     #[test]
     fn the_subject_stays_and_the_passers_by_go() {
-        let boxes = [[300.0, 100.0, 700.0, 900.0], [850.0, 300.0, 880.0, 390.0], [900.0, 310.0, 925.0, 385.0], [470.0, 450.0, 540.0, 620.0]];
+        let boxes = [
+            [300.0, 100.0, 700.0, 900.0],
+            [850.0, 300.0, 880.0, 390.0],
+            [900.0, 310.0, 925.0, 385.0],
+            [470.0, 450.0, 540.0, 620.0],
+        ];
         let spots = passers_by(&boxes, 1000.0, 1000.0);
         assert_eq!(spots.len(), 2, "{spots:?}");
         for spot in &spots {

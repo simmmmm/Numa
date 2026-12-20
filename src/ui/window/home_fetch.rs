@@ -35,7 +35,8 @@ pub(super) fn loupe_pill(state: &App) -> gtk::Box {
     let get = gtk::Button::with_label("Get Original");
     get.set_tooltip_text(Some("The file the camera wrote, to this computer"));
     get.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Some(id) = state.loupe.at.get().and_then(|at| id_at(&state, at)) {
                 fetch_first(&state, id, |_| {});
@@ -48,7 +49,8 @@ pub(super) fn loupe_pill(state: &App) -> gtk::Box {
     let stop = gtk::Button::with_label("Cancel");
     stop.set_tooltip_text(Some("Stop getting the original"));
     stop.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Some(id) = state.loupe.at.get().and_then(|at| id_at(&state, at)) {
                 cancel(id);
@@ -85,12 +87,20 @@ pub(super) fn paint_loupe(state: &App) {
     });
 }
 
-pub(super) fn preview(state: &App, id: i64, near: impl Fn(&App) -> bool + 'static, apply: impl Fn(&App, gtk::gdk::Texture) + 'static) -> bool {
+pub(super) fn preview(
+    state: &App,
+    id: i64,
+    near: impl Fn(&App) -> bool + 'static,
+    apply: impl Fn(&App, gtk::gdk::Texture) + 'static,
+) -> bool {
 
     let found = state.grid.at_home.borrow().get(&id).cloned();
-    let found = found.or_else(|| state.catalog.at_home(numa::io::catalog::library_of(id)).ok().and_then(|all| all.get(&id).cloned()));
+    let found = found.or_else(|| {
+        state.catalog.at_home(numa::io::catalog::library_of(id)).ok().and_then(|all| all.get(&id).cloned())
+    });
     let Some((server, _)) = found else { return false };
-    let library = state.libraries.all.borrow().iter().find(|library| library.id == numa::io::catalog::library_of(id)).cloned();
+    let library =
+        state.libraries.all.borrow().iter().find(|library| library.id == numa::io::catalog::library_of(id)).cloned();
     let Some(library) = library else { return false };
     let file = home_preview(&library.path, &server);
     let account = account(state);
@@ -99,7 +109,8 @@ pub(super) fn preview(state: &App, id: i64, near: impl Fn(&App) -> bool + 'stati
     let thumb = home_thumb(&library.path, &server);
     let state = state.clone();
     glib::spawn_future_local(async move {
-        let decoded = |file: PathBuf| gio::spawn_blocking(move || image::open(file).ok().map(|image| image.into_rgb8()));
+        let decoded =
+            |file: PathBuf| gio::spawn_blocking(move || image::open(file).ok().map(|image| image.into_rgb8()));
         if !file.exists() {
             if let Ok(Some(image)) = decoded(thumb).await {
                 apply(&state, crate::ui::display::texture(&image));
@@ -110,7 +121,9 @@ pub(super) fn preview(state: &App, id: i64, near: impl Fn(&App) -> bool + 'stati
             let mut part = file.clone().into_os_string();
             part.push(".part");
             let part = PathBuf::from(part);
-            let came = api::taken(&curl(sync::preview(&account.address, &server, &part), account.header(), &Running::default()).await);
+            let came = api::taken(
+                &curl(sync::preview(&account.address, &server, &part), account.header(), &Running::default()).await,
+            );
             if came.is_err() || std::fs::rename(&part, &file).is_err() {
                 let _ = std::fs::remove_file(&part);
                 return;
@@ -139,7 +152,8 @@ pub(super) fn fetch_first(state: &App, id: i64, then: impl FnOnce(&App) + 'stati
         return true;
     }
     let photo = state.grid.cards.borrow().get(&id).cloned();
-    let library = state.libraries.all.borrow().iter().find(|library| library.id == numa::io::catalog::library_of(id)).cloned();
+    let library =
+        state.libraries.all.borrow().iter().find(|library| library.id == numa::io::catalog::library_of(id)).cloned();
     let (Some(photo), Some(library)) = (photo, library) else { return false };
     let Some(link) = home_sync::linked(state, library.id) else { return false };
     let account = account(state);
@@ -165,7 +179,23 @@ pub(super) fn fetch_first(state: &App, id: i64, then: impl FnOnce(&App) + 'stati
 
 fn remote(library: &Library, path: &Path, mtime: i64, id: String, size: u64) -> Remote {
     let path = path.strip_prefix(&library.path).unwrap_or(path).to_string_lossy().into_owned();
-    Remote { id, path, size, mtime, taken: None, rating: 0, flag: "none".into(), edited: false, updated: 0, albums: None, caption: None, label: None, info: None, deleted: None }
+    Remote {
+        id,
+        path,
+        size,
+        mtime,
+        taken: None,
+        rating: 0,
+        flag: "none".into(),
+        edited: false,
+        updated: 0,
+        albums: None,
+        caption: None,
+        label: None,
+        info: None,
+        time: None,
+        deleted: None,
+    }
 }
 
 fn failed(state: &App, failure: Failure, account: &Account) {
@@ -188,10 +218,15 @@ async fn fetch_one(state: &App, account: &Account, library: &Library, id: i64, t
     glib::timeout_add_local(
         std::time::Duration::from_millis(250),
         glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move || {
-                let come = part.as_ref().and_then(|part| std::fs::metadata(part).ok()).map_or(0.0, |meta| meta.len() as f64 / size);
-                let going = FETCHING.with(|fetching| fetching.borrow_mut().get_mut(&id).map(|at| *at = come.min(1.0)).is_some());
+                let come = part
+                    .as_ref()
+                    .and_then(|part| std::fs::metadata(part).ok())
+                    .map_or(0.0, |meta| meta.len() as f64 / size);
+                let going = FETCHING
+                    .with(|fetching| fetching.borrow_mut().get_mut(&id).map(|at| *at = come.min(1.0)).is_some());
                 if !going {
                     return glib::ControlFlow::Break;
                 }
@@ -215,7 +250,8 @@ async fn fetch_one(state: &App, account: &Account, library: &Library, id: i64, t
 
         let read = gio::spawn_blocking(move || {
             let mtime = std::fs::metadata(&file).and_then(|meta| meta.modified()).ok();
-            let mtime = mtime.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs() as i64);
+            let mtime =
+                mtime.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_secs() as i64);
             (mtime, numa::io::exif::stamp(&file))
         });
         let (mtime, stamp) = read.await.unwrap_or_default();
@@ -244,7 +280,12 @@ fn at_home_of(state: &App, library: &Library, wanted: impl Fn(&str) -> bool) -> 
         .collect()
 }
 
-pub(super) async fn bring_all(state: &App, library: &Library, cancel: &Cancel, say: impl Fn(usize, usize)) -> Result<usize, Failure> {
+pub(super) async fn bring_all(
+    state: &App,
+    library: &Library,
+    cancel: &Cancel,
+    say: impl Fn(usize, usize),
+) -> Result<usize, Failure> {
     let account = account(state);
     let wanted = at_home_of(state, library, |_| true);
     let mut came = 0;
@@ -268,9 +309,17 @@ pub(super) async fn bring_all(state: &App, library: &Library, cancel: &Cancel, s
 }
 
 fn no_room(library: &Library) -> Option<String> {
-    let info = gio::File::for_path(&library.path).query_filesystem_info("filesystem::free,filesystem::size", gio::Cancellable::NONE).ok()?;
+    let info = gio::File::for_path(&library.path)
+        .query_filesystem_info("filesystem::free,filesystem::size", gio::Cancellable::NONE)
+        .ok()?;
     let (free, total) = (info.attribute_uint64("filesystem::free"), info.attribute_uint64("filesystem::size"));
-    (total > 0 && sync::short_of_room(free, total)).then(|| format!("{}: paused, {} free on this disk. It goes on once there is more room.", library.label(), glib::format_size(free)))
+    (total > 0 && sync::short_of_room(free, total)).then(|| {
+        format!(
+            "{}: paused, {} free on this disk. It goes on once there is more room.",
+            library.label(),
+            glib::format_size(free)
+        )
+    })
 }
 
 fn pause_said(state: &App, sentence: &str) {
@@ -319,7 +368,9 @@ pub(super) fn fetch_paths(state: &App, library: Library, paths: Vec<String>, ope
             toast.dismiss();
             state.toast(&match trouble {
                 None => format!("Brought {} from {NUMA_HOME}", home_sync::photographs(brought)),
-                Some(trouble) => format!("Brought {brought} of {} from {NUMA_HOME}: {trouble}", home_sync::photographs(wanted.len())),
+                Some(trouble) => {
+                    format!("Brought {brought} of {} from {NUMA_HOME}: {trouble}", home_sync::photographs(wanted.len()))
+                }
             });
         } else if let Some(trouble) = trouble {
             return state.toast(&trouble);
@@ -332,7 +383,13 @@ pub(super) fn fetch_paths(state: &App, library: Library, paths: Vec<String>, ope
     });
 }
 
-pub(super) async fn thumbnails(account: &Account, root: &Path, ids: Vec<String>, running: &Running, say: impl Fn(usize, usize)) -> Result<usize, Failure> {
+pub(super) async fn thumbnails(
+    account: &Account,
+    root: &Path,
+    ids: Vec<String>,
+    running: &Running,
+    say: impl Fn(usize, usize),
+) -> Result<usize, Failure> {
     const BATCH: usize = 100;
     if let Some(folder) = home_thumb(root, "-").parent() {
         std::fs::create_dir_all(folder).map_err(|err| Failure::Said(format!("{}: {err}", folder.display())))?;
@@ -349,7 +406,10 @@ pub(super) async fn thumbnails(account: &Account, root: &Path, ids: Vec<String>,
                 (id.clone(), PathBuf::from(part), to)
             })
             .collect();
-        let argv = sync::thumbnails(&account.address, &wanted.iter().map(|(id, part, _)| (id.clone(), part.clone())).collect::<Vec<_>>());
+        let argv = sync::thumbnails(
+            &account.address,
+            &wanted.iter().map(|(id, part, _)| (id.clone(), part.clone())).collect::<Vec<_>>(),
+        );
         let answered = sync::thumbnails_came(&curl(argv, account.header(), running).await);
         let arrived = answered.as_ref().ok();
         for (at, (_, part, to)) in wanted.iter().enumerate() {

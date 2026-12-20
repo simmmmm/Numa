@@ -2,7 +2,14 @@ use super::*;
 use numa::io::album_page::DayLayout;
 use numa::io::catalog::{AlbumChapter, AlbumPage, Photo, NO_CHAPTER};
 
-pub(super) fn days(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>, days: &[DayLayout], photos: &HashMap<i64, &Photo>, add: bool) -> gtk::Box {
+pub(super) fn days(
+    state: &App,
+    page: &AlbumPage,
+    chapter: Option<&AlbumChapter>,
+    days: &[DayLayout],
+    photos: &HashMap<i64, &Photo>,
+    add: bool,
+) -> gtk::Box {
     let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
     for (at, day) in days.iter().enumerate() {
 
@@ -19,8 +26,48 @@ pub(super) fn days(state: &App, page: &AlbumPage, chapter: Option<&AlbumChapter>
     all
 }
 
-fn one(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout, photos: &HashMap<i64, &Photo>) -> gtk::Box {
+pub(super) fn route_name(chapter: Option<&str>, day: i64) -> String {
+    format!("{}/{day}", chapter.unwrap_or_default())
+}
+
+pub(super) fn scroll_to(state: &App, chapter: Option<&str>, day: i64) {
+    fn find(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if widget.has_css_class("album-day") && widget.widget_name() == name {
+                return Some(widget);
+            }
+            if let Some(found) = find(&widget, name) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+    let view = &state.libraries.album;
+    let Some(found) = find(view.column.upcast_ref(), &route_name(chapter, day)) else {
+        if let Some(key) = chapter {
+            album_chapter::scroll_to(state, key);
+        }
+        return;
+    };
+    let Some(scrolled) = view.root.child().and_then(|viewport| viewport.first_child()) else { return };
+    if let Some(point) = found.compute_point(&scrolled, &gtk::graphene::Point::zero()) {
+        view.root.vadjustment().set_value(f64::from(point.y()));
+    }
+}
+
+fn one(
+    state: &App,
+    page: &AlbumPage,
+    chapter: Option<&str>,
+    day: &DayLayout,
+    photos: &HashMap<i64, &Photo>,
+) -> gtk::Box {
     let block = gtk::Box::new(gtk::Orientation::Vertical, 8);
+
+    block.add_css_class("album-day");
+    block.set_widget_name(&route_name(chapter, day.day));
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let name = album_dates::day_name(state, &page.key, chapter, day);
     let count = gtk::Label::new(Some(&match day.count {
@@ -39,27 +86,74 @@ fn one(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout, ph
     spacer.set_hexpand(true);
     head.append(&spacer);
     let of = chapter.and_then(|key| page.chapters.iter().find(|have| have.key == key)).cloned();
-    head.append(&add_photos::button(state, add_photos::Into { album: page.key.clone(), album_name: page.name.clone(), chapter: of, day: Some(day.day) }));
-    if let Some(menu) = album_dates::day_menu(&page.key, chapter, day) {
+    head.append(&add_photos::button(
+        state,
+        add_photos::Into {
+            album: page.key.clone(),
+            album_name: page.name.clone(),
+            chapter: of,
+            day: Some(day.day),
+            why: None,
+        },
+    ));
+    if let Some(menu) = album_dates::day_menu(&page.key, chapter, day, page.kind == numa::io::catalog::AlbumKind::Trip)
+    {
         head.append(&menu);
     }
     block.append(&head);
     block.append(&report(state, page, chapter, day));
-    if day.strip {
-        block.append(&strip(state, &page.key, chapter.unwrap_or(NO_CHAPTER), &day.shown, photos));
-    } else if !day.shown.is_empty() {
-        block.append(&album_page::tiles(state, page, &day.shown, photos, chapter.unwrap_or(NO_CHAPTER), day.day, day.shown.len() + day.rest));
+    if let Some(shots) = shots(state, page, chapter, day, photos) {
+        block.append(&shots);
     }
     block
+}
+
+pub(super) fn shots(
+    state: &App,
+    page: &AlbumPage,
+    chapter: Option<&str>,
+    day: &DayLayout,
+    photos: &HashMap<i64, &Photo>,
+) -> Option<gtk::Widget> {
+    let shots: gtk::Widget = if day.strip {
+        strip(state, &page.key, chapter.unwrap_or(NO_CHAPTER), day.day, day.cover, &day.shown, photos).upcast()
+    } else if day.shown.is_empty() {
+        return None;
+    } else {
+        album_page::tiles(
+            state,
+            page,
+            &day.shown,
+            photos,
+            chapter.unwrap_or(NO_CHAPTER),
+            day.day,
+            day.cover,
+            day.shown.len() + day.rest,
+        )
+        .upcast()
+    };
+
+    day_order::drops_in_day(state, &page.key, day, &shots);
+    Some(shots)
 }
 
 const STRIP_HEIGHT: i32 = 148;
 const STRIP_SHAPE: (f32, f32) = (2.0 / 3.0, 16.0 / 9.0);
 
-fn strip(state: &App, album: &str, chapter: &str, ids: &[i64], photos: &HashMap<i64, &Photo>) -> gtk::Overlay {
-    let shots: Rc<Vec<Photo>> = Rc::new(ids.iter().filter_map(|id| photos.get(id).map(|photo| (*photo).clone())).collect());
+fn strip(
+    state: &App,
+    album: &str,
+    chapter: &str,
+    day: i64,
+    cover: Option<i64>,
+    ids: &[i64],
+    photos: &HashMap<i64, &Photo>,
+) -> gtk::Overlay {
+    let shots: Rc<Vec<Photo>> =
+        Rc::new(ids.iter().filter_map(|id| photos.get(id).map(|photo| (*photo).clone())).collect());
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, item| {
+    let covering = album.to_string();
+    factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let picture = gtk::Picture::new();
         picture.set_content_fit(gtk::ContentFit::Cover);
@@ -70,7 +164,13 @@ fn strip(state: &App, album: &str, chapter: &str, ids: &[i64], photos: &HashMap<
         tile.add_css_class("album-tile");
 
         let standing = tile.downgrade();
-        tile.add_controller(add_photos::drag_source(move || standing.upgrade().and_then(|tile| tile.widget_name().parse().ok())));
+        tile.add_controller(add_photos::drag_source(move || {
+            standing.upgrade().and_then(|tile| tile.widget_name().parse().ok())
+        }));
+        let standing = tile.downgrade();
+        album_cover::offer(&tile, &covering, day, cover, move || {
+            standing.upgrade().and_then(|tile| tile.widget_name().parse().ok())
+        });
         let mark = gtk::Label::new(None);
         mark.add_css_class("card-badge");
         mark.set_halign(gtk::Align::Start);
@@ -80,11 +180,17 @@ fn strip(state: &App, album: &str, chapter: &str, ids: &[i64], photos: &HashMap<
         item.set_child(Some(&tile));
     });
     factory.connect_bind(glib::clone!(
-        #[strong] state,
-        #[strong] shots,
+        #[strong]
+        state,
+        #[strong]
+        shots,
         move |_, item| {
             let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let (Some(tile), Some(photo)) = (item.child().and_downcast::<gtk::Overlay>(), shots.get(item.position() as usize)) else { return };
+            let (Some(tile), Some(photo)) =
+                (item.child().and_downcast::<gtk::Overlay>(), shots.get(item.position() as usize))
+            else {
+                return;
+            };
             let Some(picture) = tile.child().and_downcast::<gtk::Picture>() else { return };
             let name = photo.id.to_string();
             tile.set_widget_name(&name);
@@ -122,10 +228,14 @@ fn strip(state: &App, album: &str, chapter: &str, ids: &[i64], photos: &HashMap<
     list.add_css_class("album-strip");
     list.update_property(&[gtk::accessible::Property::Label("The day's photos")]);
     list.connect_activate(glib::clone!(
-        #[strong] state,
-        #[strong] shots,
-        #[to_owned] album,
-        #[to_owned] chapter,
+        #[strong]
+        state,
+        #[strong]
+        shots,
+        #[to_owned]
+        album,
+        #[to_owned]
+        chapter,
         move |_, at| {
             if let Some(photo) = shots.get(at as usize) {
                 album_page::open_grid(&state, &album, &chapter, None, Some(photo.id));
@@ -169,8 +279,13 @@ fn copy_key(state: &App, shots: &Rc<Vec<Photo>>) -> gtk::EventControllerKey {
         if !modifiers.contains(both) || !matches!(key.to_unicode(), Some('c' | 'C')) {
             return glib::Propagation::Proceed;
         }
-        let focused = keys.widget().and_then(|list| list.focus_child()).and_then(|item| item.first_child()).map(|tile| tile.widget_name());
-        let Some(photo) = focused.and_then(|name| shots.iter().find(|photo| photo.id.to_string() == name.as_str())) else {
+        let focused = keys
+            .widget()
+            .and_then(|list| list.focus_child())
+            .and_then(|item| item.first_child())
+            .map(|tile| tile.widget_name());
+        let Some(photo) = focused.and_then(|name| shots.iter().find(|photo| photo.id.to_string() == name.as_str()))
+        else {
             return glib::Propagation::Proceed;
         };
         exporting::copy_photo(&state, photo_jobs(&state, [(photo.id, photo.path.clone())]).pop());
@@ -204,10 +319,14 @@ fn chevrons(row: &gtk::Overlay, list: &gtk::ListView, along: &gtk::Adjustment) {
     let on = make("go-next-symbolic", "Later photos", true);
     let hovering = Rc::new(Cell::new(false));
     let update = Rc::new(glib::clone!(
-        #[strong] hovering,
-        #[weak] back,
-        #[weak] on,
-        #[weak] along,
+        #[strong]
+        hovering,
+        #[weak]
+        back,
+        #[weak]
+        on,
+        #[weak]
+        along,
         move || {
             back.set_visible(hovering.get() && along.value() > along.lower() + 1.0);
             on.set_visible(hovering.get() && along.value() + along.page_size() < along.upper() - 1.0);
@@ -220,7 +339,11 @@ fn chevrons(row: &gtk::Overlay, list: &gtk::ListView, along: &gtk::Adjustment) {
             hovering.set(entering);
             update();
         };
-        if entering { motion.connect_enter(move |_, _, _| set()) } else { motion.connect_leave(move |_| set()) };
+        if entering {
+            motion.connect_enter(move |_, _, _| set())
+        } else {
+            motion.connect_leave(move |_| set())
+        };
     }
     row.add_controller(motion);
     let again = update.clone();
@@ -228,7 +351,7 @@ fn chevrons(row: &gtk::Overlay, list: &gtk::ListView, along: &gtk::Adjustment) {
     along.connect_changed(move |_| update());
 }
 
-fn report(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout) -> gtk::Box {
+pub(super) fn report(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout) -> gtk::Box {
     let (album, key, number) = (page.key.clone(), chapter.map(str::to_string), day.day);
     let keep = {
         let (album, key) = (album.clone(), key.clone());
@@ -243,7 +366,8 @@ fn report(state: &App, page: &AlbumPage, chapter: Option<&str>, day: &DayLayout)
     });
     let name = format!("Report of {}", numa::io::album_export::day_name(number));
 
-    let prompt = format!("Write about {}", numa::io::album_export::day_name(number).split(' ').next().unwrap_or_default());
+    let prompt =
+        format!("Write about {}", numa::io::album_export::day_name(number).split(' ').next().unwrap_or_default());
     let field = text_field::field(state, &day.report, &prompt, &name, text_field::Kept { keep, left });
 
     let asked = state.libraries.album.focus_day.borrow().as_ref() == Some(&(key.clone(), number));

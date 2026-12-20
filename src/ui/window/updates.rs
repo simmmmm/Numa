@@ -15,8 +15,10 @@ pub(super) fn consider_update_check(state: &App, window: &adw::ApplicationWindow
             banner.set_title("Look for new versions once a day?");
             banner.set_button_label(Some("Check Daily"));
             banner.connect_button_clicked(glib::clone!(
-                #[strong] state,
-                #[weak] window,
+                #[strong]
+                state,
+                #[weak]
+                window,
                 move |banner| {
                     banner.set_revealed(false);
                     let _ = state.catalog.set_setting(UPDATE_CHECK, "yes");
@@ -26,7 +28,8 @@ pub(super) fn consider_update_check(state: &App, window: &adw::ApplicationWindow
             banner.set_revealed(true);
 
             let seen = glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |banner: &adw::Banner| {
                     if banner.get_visible() && state.catalog.setting(UPDATE_CHECK).is_none() {
                         let _ = state.catalog.set_setting(UPDATE_CHECK, "no");
@@ -53,7 +56,8 @@ pub(super) fn check_for_update(state: &App, window: &adw::ApplicationWindow) {
     let argv: [&std::ffi::OsStr; 5] =
         ["curl".as_ref(), "--silent".as_ref(), "--location".as_ref(), "--max-time".as_ref(), "15".as_ref()];
     let argv: Vec<&std::ffi::OsStr> = argv.into_iter().chain([numa::io::update::RELEASES.as_ref()]).collect();
-    let Ok(process) = gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE)
+    let Ok(process) =
+        gio::Subprocess::newv(&argv, gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE)
     else {
         return;
     };
@@ -66,68 +70,14 @@ pub(super) fn check_for_update(state: &App, window: &adw::ApplicationWindow) {
         toast.set_button_label(Some("What's New"));
         toast.set_timeout(0);
         toast.connect_button_clicked(move |_| {
-            gtk::UriLauncher::new(numa::io::whats_new::DOWNLOAD_LINUX).launch(Some(&window), gio::Cancellable::NONE, |_| {});
+            gtk::UriLauncher::new(numa::io::whats_new::DOWNLOAD_LINUX).launch(
+                Some(&window),
+                gio::Cancellable::NONE,
+                |_| {},
+            );
         });
         state.toasts.add_toast(toast);
     });
-}
-
-pub(super) fn first_time(state: &App, key: &str) -> bool {
-    state.catalog.setting(key).is_none()
-}
-
-pub(super) fn mark_seen(state: &App, key: &str) {
-    if let Err(err) = state.catalog.set_setting(key, "1") {
-        log::warn!("could not remember {key}: {err}");
-    }
-}
-
-pub(super) fn key_hint(state: &App, key: &'static str, text: &str) -> adw::Banner {
-    let banner = adw::Banner::new(text);
-    banner.set_button_label(Some("Got It"));
-    banner.set_revealed(first_time(state, key));
-    banner.connect_button_clicked(glib::clone!(
-        #[strong] state,
-        move |banner| {
-            banner.set_revealed(false);
-            mark_seen(&state, key);
-        }
-    ));
-    banner
-}
-
-pub(super) fn key_toast(state: &App, key: &'static str, text: &str) {
-    thread_local!(static SHOWN: Cell<bool> = const { Cell::new(false) });
-    if !first_time(state, key) || SHOWN.with(|shown| shown.replace(true)) {
-        return;
-    }
-    let toast = adw::Toast::new(text);
-    toast.set_button_label(Some("Got It"));
-    toast.set_timeout(12);
-    toast.connect_button_clicked(glib::clone!(
-        #[strong] state,
-        move |_| mark_seen(&state, key)
-    ));
-
-    let page = state.stack.visible_child_name();
-    let leaving = Rc::new(RefCell::new(None));
-    *leaving.borrow_mut() = Some(state.stack.connect_visible_child_name_notify(glib::clone!(
-        #[weak] toast,
-        move |stack| {
-            if stack.visible_child_name() != page {
-                toast.dismiss();
-            }
-        }
-    )));
-    toast.connect_dismissed(glib::clone!(
-        #[weak(rename_to = stack)] state.stack,
-        move |_| {
-            if let Some(handler) = leaving.borrow_mut().take() {
-                stack.disconnect(handler);
-            }
-        }
-    ));
-    state.toasts.add_toast(toast);
 }
 
 pub(super) fn banners(state: &App) -> gtk::Revealer {
@@ -142,7 +92,8 @@ pub(super) fn banners(state: &App) -> gtk::Revealer {
         state.grid.update_banner.clone(),
     ]);
     let one = Rc::new(glib::clone!(
-        #[strong] all,
+        #[strong]
+        all,
         move || {
             let mut shown = false;
             for banner in all.iter() {
@@ -159,12 +110,13 @@ pub(super) fn banners(state: &App) -> gtk::Revealer {
     one();
 
     let slide = gtk::Revealer::new();
-    slide.set_transition_type(gtk::RevealerTransitionType::SlideUp);
-    slide.set_transition_duration(PAGE_FADE);
+
+    slide.set_transition_type(gtk::RevealerTransitionType::None);
     slide.set_reveal_child(true);
     slide.set_child(Some(&column));
     state.stack.connect_visible_child_name_notify(glib::clone!(
-        #[weak] slide,
+        #[weak]
+        slide,
         move |stack| slide.set_reveal_child(stack.visible_child_name().as_deref() != Some("editor"))
     ));
     slide

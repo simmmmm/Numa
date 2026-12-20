@@ -11,7 +11,12 @@ use crate::Server;
 
 fn file(asked: &HeaderMap, kind: &'static str, body: &'static [u8]) -> Response {
     let (tag, packed) = kept_packed(body);
-    let said = [(header::CONTENT_TYPE, kind.to_string()), (header::CACHE_CONTROL, "no-cache".to_string()), (header::ETAG, tag.clone()), (header::VARY, "accept-encoding".to_string())];
+    let said = [
+        (header::CONTENT_TYPE, kind.to_string()),
+        (header::CACHE_CONTROL, "no-cache".to_string()),
+        (header::ETAG, tag.clone()),
+        (header::VARY, "accept-encoding".to_string()),
+    ];
     if asked.get(header::IF_NONE_MATCH).is_some_and(|had| had.as_bytes() == tag.as_bytes()) {
         return (StatusCode::NOT_MODIFIED, said).into_response();
     }
@@ -28,17 +33,25 @@ fn kept_packed(body: &'static [u8]) -> (String, Arc<Vec<u8>>) {
     kept.get_or_insert_with(HashMap::new)
         .entry(body.as_ptr() as usize)
         .or_insert_with(|| {
-            let hash = body.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x100_0000_01b3));
+            let hash = body
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x100_0000_01b3));
             (format!("\"{hash:x}-{}\"", body.len()), Arc::new(gzip(body)))
         })
         .clone()
 }
 
 pub fn takes_gzip(asked: &HeaderMap) -> bool {
-    asked.get_all(header::ACCEPT_ENCODING).iter().filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(',')).any(|coding| {
-        let mut parts = coding.split(';').map(str::trim);
-        parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip")) && !parts.any(|weight| matches!(weight, "q=0" | "q=0.0" | "q=0.00" | "q=0.000"))
-    })
+    asked
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && !parts.any(|weight| matches!(weight, "q=0" | "q=0.0" | "q=0.00" | "q=0.000"))
+        })
 }
 
 pub fn gzip(bytes: &[u8]) -> Vec<u8> {
@@ -53,15 +66,7 @@ fn kept(kind: &'static str, body: &'static [u8]) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")], body)
 }
 
-pub const FONTS: [(&str, &[u8]); 7] = [
-    ("0-255.pbf", include_bytes!("../../../data/map/fonts/0-255.pbf")),
-    ("256-511.pbf", include_bytes!("../../../data/map/fonts/256-511.pbf")),
-    ("512-767.pbf", include_bytes!("../../../data/map/fonts/512-767.pbf")),
-    ("768-1023.pbf", include_bytes!("../../../data/map/fonts/768-1023.pbf")),
-    ("1024-1279.pbf", include_bytes!("../../../data/map/fonts/1024-1279.pbf")),
-    ("7680-7935.pbf", include_bytes!("../../../data/map/fonts/7680-7935.pbf")),
-    ("8192-8447.pbf", include_bytes!("../../../data/map/fonts/8192-8447.pbf")),
-];
+pub use numa_io::glyphs::FONTS;
 
 async fn glyphs(Path((_, range)): Path<(String, String)>) -> impl IntoResponse {
     kept("application/x-protobuf", FONTS.iter().find(|(name, _)| *name == range).map_or(&[], |(_, glyphs)| glyphs))
@@ -100,6 +105,9 @@ pub fn routes() -> Router<Arc<Server>> {
         .route("/map/6.13.0/maplibre-gl.css", get(|| async { kept("text/css; charset=utf-8", include_bytes!("../../../data/map/maplibre-gl.css")) }))
         .route("/map/fonts/{stack}/{range}", get(glyphs))
 
+        .route("/fonts/serif.ttf", get(|| async { kept("font/ttf", include_bytes!("../../../data/fonts/SourceSerif4.ttf")) }))
+        .route("/fonts/serif-italic.ttf", get(|| async { kept("font/ttf", include_bytes!("../../../data/fonts/SourceSerif4-Italic.ttf")) }))
+
         .route("/licences", get(|asked: HeaderMap| async move {
             file(
                 &asked,
@@ -109,6 +117,8 @@ pub fn routes() -> Router<Arc<Server>> {
                     include_str!("../../../data/places/NOTICE.txt"), "\n\n",
                     include_str!("../../../data/design/LUCIDE-LICENSE.txt"), "\n\n",
                     include_str!("../../../data/map/NOTICE.txt"), "\n\n",
+                    include_str!("../../../data/fonts/NOTICE.txt"), "\n",
+                    include_str!("../../../data/fonts/OFL.txt"), "\n\n",
                     "ONNX Runtime 1.28.0 (Microsoft)\n\n",
                     include_str!("../../../data/onnxruntime/LICENSE"), "\n\n",
                     include_str!("../../../data/onnxruntime/ThirdPartyNotices.txt"),

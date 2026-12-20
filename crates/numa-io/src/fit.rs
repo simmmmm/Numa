@@ -5,8 +5,8 @@ use numa_core::color::CameraProfile;
 use numa_core::document::Document;
 use numa_core::image::LinearImage;
 use numa_core::profile::{
-    fit_hue_sat_map, multiply, multiply_matrix, rgb_to_hsv, DngProfile, HsvSample, Matrix3, Rendering,
-    SRGB_TO_XYZ_D50, XYZ_D50_TO_PROPHOTO,
+    fit_hue_sat_map, multiply, multiply_matrix, rgb_to_hsv, DngProfile, HsvSample, Matrix3, Rendering, SRGB_TO_XYZ_D50,
+    XYZ_D50_TO_PROPHOTO,
 };
 use numa_core::tone::scene_value_for;
 
@@ -26,11 +26,19 @@ pub struct Frame {
 
 pub fn srgb_encode(v: f32) -> f32 {
     let v = v.clamp(0.0, 1.0);
-    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 pub fn srgb_decode(v: f32) -> f32 {
-    if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 pub fn luminance(p: [f32; 3]) -> f32 {
@@ -144,7 +152,11 @@ fn adobe_to_srgb(jpeg: &mut image::RgbImage) {
 }
 
 fn minutes(taken: &str) -> Option<i64> {
-    let n: Vec<i64> = taken.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    let n: Vec<i64> = taken
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().ok())
+        .collect::<Option<_>>()?;
     let [year, month, day, hour, minute, ..] = n[..] else { return None };
     Some((((year * 12 + month) * 31 + day) * 24 + hour) * 60 + minute)
 }
@@ -269,7 +281,7 @@ pub fn cameras(paths: &[PathBuf]) -> Vec<Camera> {
             }
         }
     }
-    found.sort_by(|a, b| b.asked.cmp(&a.asked));
+    found.sort_by_key(|item| std::cmp::Reverse(item.asked));
     found
 }
 
@@ -308,7 +320,9 @@ pub fn find_frames(paths: &[PathBuf], like: &Path, progress: &dyn Fn(usize, usiz
         if !usable && !matches!(style, Style::Other(_)) {
             continue;
         }
-        let Some(summary) = raw::summary(path).filter(|s| s.make == want.make && s.model == want.model) else { continue };
+        let Some(summary) = raw::summary(path).filter(|s| s.make == want.make && s.model == want.model) else {
+            continue;
+        };
         match style {
             Style::Other(name) => *others.entry(name).or_default() += 1,
             _ => neutral.push((path, summary.taken.and_then(|taken| minutes(&taken)))),
@@ -316,7 +330,11 @@ pub fn find_frames(paths: &[PathBuf], like: &Path, progress: &dyn Fn(usize, usiz
     }
 
     neutral.sort_by_key(|(_, taken)| *taken);
-    let days = neutral.iter().filter_map(|(_, taken)| taken.map(|t| t / (24 * 60))).collect::<std::collections::HashSet<_>>().len();
+    let days = neutral
+        .iter()
+        .filter_map(|(_, taken)| taken.map(|t| t / (24 * 60)))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
     let count = FRAMES.min(neutral.len());
     let step = neutral.len() as f64 / count.max(1) as f64;
     let picked = (0..count).map(|i| neutral[(i as f64 * step) as usize].0.clone()).collect();
@@ -355,7 +373,11 @@ pub fn own_profile(paths: &[PathBuf], progress: &dyn Fn(usize, usize) -> bool) -
         }
     }
     if frames.len() < FEWEST {
-        return Err(format!("Only {} of {} photographs could be read for colour; a profile takes {FEWEST}", frames.len(), paths.len()));
+        return Err(format!(
+            "Only {} of {} photographs could be read for colour; a profile takes {FEWEST}",
+            frames.len(),
+            paths.len()
+        ));
     }
 
     frames.sort_by_key(|frame| frame.taken);
@@ -379,12 +401,17 @@ pub fn own_profile(paths: &[PathBuf], progress: &dyn Fn(usize, usize) -> bool) -
         }
     }
     if held.is_empty() {
-        return Err("These photographs are all from one session; photographs from another day are needed to test a profile".into());
+        return Err(
+            "These photographs are all from one session; photographs from another day are needed to test a profile"
+                .into(),
+        );
     }
     let held: Vec<&Frame> = held.iter().collect();
     let fitting: Vec<&Frame> = fitting.iter().collect();
 
-    let base = |frame: &Frame| forward_profile(frame.proxy.profile.as_ref().expect("load keeps only frames with a matrix"), &name, &body);
+    let base = |frame: &Frame| {
+        forward_profile(frame.proxy.profile.as_ref().expect("load keeps only frames with a matrix"), &name, &body)
+    };
     let pooled = |set: &[&Frame]| set.iter().flat_map(|frame| frame.samples.iter().copied()).collect::<Vec<_>>();
 
     let every = |keep: fn(usize) -> bool| -> Vec<&Frame> {
@@ -404,7 +431,8 @@ pub fn own_profile(paths: &[PathBuf], progress: &dyn Fn(usize, usize) -> bool) -
             best = (error, divisions, smoothness);
         }
     }
-    let profile = DngProfile { hue_sat_map: Some(fit_hue_sat_map(&pooled(&fitting), best.1, best.2)), ..base(fitting[0]) };
+    let profile =
+        DngProfile { hue_sat_map: Some(fit_hue_sat_map(&pooled(&fitting), best.1, best.2)), ..base(fitting[0]) };
 
     let scratch = std::env::temp_dir().join(format!("numa-own-profile-{}.dcp", std::process::id()));
     dcp::write(&scratch, &profile).map_err(|err| err.to_string())?;
@@ -446,7 +474,12 @@ pub struct Fitted {
 fn columns(frame: &Frame, from: u32, to: u32) -> Frame {
     let (width, height) = (to - from, frame.proxy.height);
     let row = frame.proxy.width as usize * 3;
-    let data = frame.proxy.data.chunks_exact(row).flat_map(|line| line[from as usize * 3..to as usize * 3].iter().copied()).collect();
+    let data = frame
+        .proxy
+        .data
+        .chunks_exact(row)
+        .flat_map(|line| line[from as usize * 3..to as usize * 3].iter().copied())
+        .collect();
     let proxy = LinearImage { width, data, ..frame.proxy.clone() };
     let camera = image::imageops::crop_imm(&frame.camera, from, 0, width, height).to_image();
     let samples = samples(&proxy, &camera);
@@ -482,7 +515,8 @@ pub fn body_profile(paths: &[PathBuf], out: &Path) -> Result<Fitted, String> {
         }
         _ => {
             let near = |a: Option<i64>, b: Option<i64>| a.zip(b).is_none_or(|(a, b)| (a - b).abs() <= 30);
-            let alone = |i: usize| frames.iter().enumerate().all(|(j, other)| j == i || !near(frames[i].taken, other.taken));
+            let alone =
+                |i: usize| frames.iter().enumerate().all(|(j, other)| j == i || !near(frames[i].taken, other.taken));
             let chosen = (0..frames.len()).rev().find(|i| alone(*i));
             let held = frames.remove(chosen.unwrap_or(frames.len() - 1));
             (frames, vec![held], if chosen.is_some() { "own scene" } else { "scene also fitted" })
@@ -493,7 +527,9 @@ pub fn body_profile(paths: &[PathBuf], out: &Path) -> Result<Fitted, String> {
         return Err("too little of the frame is usable to fit from".into());
     }
 
-    let base = |frame: &Frame| forward_profile(frame.proxy.profile.as_ref().expect("load keeps only frames with a matrix"), &name, &body);
+    let base = |frame: &Frame| {
+        forward_profile(frame.proxy.profile.as_ref().expect("load keeps only frames with a matrix"), &name, &body)
+    };
     let pooled = |set: &[&Frame]| set.iter().flat_map(|frame| frame.samples.iter().copied()).collect::<Vec<_>>();
 
     let mut best = (f64::MAX, [18, 6, 3], 30.0f32);
@@ -502,9 +538,12 @@ pub fn body_profile(paths: &[PathBuf], out: &Path) -> Result<Fitted, String> {
             for smoothness in [3.0f32, 10.0, 30.0] {
                 let mut error = 0.0;
                 for (i, left) in fitting.iter().enumerate() {
-                    let rest: Vec<&Frame> = fitting.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, frame)| *frame).collect();
+                    let rest: Vec<&Frame> =
+                        fitting.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, frame)| *frame).collect();
                     let table = fit_hue_sat_map(&pooled(&rest), divisions, smoothness);
-                    error += chroma_error(&[left], |frame| Some(Arc::new(DngProfile { hue_sat_map: Some(table.clone()), ..base(frame) })));
+                    error += chroma_error(&[left], |frame| {
+                        Some(Arc::new(DngProfile { hue_sat_map: Some(table.clone()), ..base(frame) }))
+                    });
                 }
                 if error < best.0 {
                     best = (error, divisions, smoothness);
@@ -512,14 +551,19 @@ pub fn body_profile(paths: &[PathBuf], out: &Path) -> Result<Fitted, String> {
             }
         }
     }
-    let profile = DngProfile { hue_sat_map: Some(fit_hue_sat_map(&pooled(&fitting), best.1, best.2)), ..base(fitting[0]) };
+    let profile =
+        DngProfile { hue_sat_map: Some(fit_hue_sat_map(&pooled(&fitting), best.1, best.2)), ..base(fitting[0]) };
     std::fs::create_dir_all(out).map_err(|err| format!("{}: {err}", out.display()))?;
     let file = out.join(format!("{name}.dcp"));
     dcp::write(&file, &profile).map_err(|err| format!("{}: {err}", file.display()))?;
 
     let read_back = Arc::new(dcp::read(&file)?);
 
-    let reference = held[0].proxy.rendering.as_ref().map(|profile| (profile.name.clone(), chroma_error(&held, |frame| frame.proxy.rendering.clone())));
+    let reference = held[0]
+        .proxy
+        .rendering
+        .as_ref()
+        .map(|profile| (profile.name.clone(), chroma_error(&held, |frame| frame.proxy.rendering.clone())));
     Ok(Fitted {
         body,
         file,

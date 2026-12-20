@@ -103,7 +103,13 @@ mod tests {
             width,
             height: width,
             score: 0.95,
-            landmarks: [(cx - eyes_apart / 2.0, cy), (cx + eyes_apart / 2.0, cy), (cx, cy + 10.0), (cx - 10.0, cy + 20.0), (cx + 10.0, cy + 20.0)],
+            landmarks: [
+                (cx - eyes_apart / 2.0, cy),
+                (cx + eyes_apart / 2.0, cy),
+                (cx, cy + 10.0),
+                (cx - 10.0, cy + 20.0),
+                (cx + 10.0, cy + 20.0),
+            ],
         }
     }
 

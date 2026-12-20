@@ -1,8 +1,8 @@
 use super::*;
-use numa::io::home::same;
 use gtk::graphene;
 use gtk::gsk;
 use numa::io::catalog::Glance;
+use numa::io::home::same;
 
 pub(super) const TILE: f32 = 36.0;
 
@@ -15,8 +15,6 @@ const MARGIN: f32 = 10.0;
 fn card_edge(tile: f32) -> u32 {
     tile as u32 * 2
 }
-
-const GROUP: char = '\u{00a0}';
 
 thread_local! {
 
@@ -70,7 +68,8 @@ pub(super) fn shelves(state: &App) -> Rc<HashMap<i64, Glance>> {
     }
     let started = std::time::Instant::now();
     let read: Rc<HashMap<i64, Glance>> = state
-        .libraries.all
+        .libraries
+        .all
         .borrow()
         .iter()
 
@@ -85,12 +84,6 @@ pub(super) fn shelves(state: &App) -> Rc<HashMap<i64, Glance>> {
 pub(super) fn in_order(state: &App, shelf: &mut [&Library]) {
     let shelves = shelves(state);
     shelf.sort_by_key(|library| order_key(shelves.get(&library.id).and_then(|glance| glance.last)));
-}
-
-pub(super) fn shelves_in_order(state: &App, grouped: &mut [(String, Vec<&Library>)]) {
-    grouped.iter_mut().for_each(|(_, shelf)| in_order(state, shelf));
-    let shelves = shelves(state);
-    grouped.sort_by_key(|(_, shelf)| order_key(shelf.iter().filter_map(|library| shelves.get(&library.id)?.last).max()));
 }
 
 pub(super) fn name_of(state: &App, place: &Place) -> String {
@@ -140,10 +133,14 @@ fn read_all(state: &App) {
         }
     }
 
-    let album_names = if home::account(state).address.is_empty() { Vec::new() } else { state.catalog.albums().unwrap_or_default() };
+    let album_names =
+        if home::account(state).address.is_empty() { Vec::new() } else { state.catalog.albums().unwrap_or_default() };
     let library_labels: Vec<String> = libraries.iter().map(|it| it.label().to_string()).collect();
-    let named_twice = same::named_twice(album_names.iter().map(|(_, name)| name.as_str()).chain(library_labels.iter().map(String::as_str)));
-    let at_home_named: std::collections::HashSet<String> = libraries.iter().filter(|it| home_sync::is_home(state, it.id)).map(|it| it.label().to_lowercase()).collect();
+    let named_twice = same::named_twice(
+        album_names.iter().map(|(_, name)| name.as_str()).chain(library_labels.iter().map(String::as_str)),
+    );
+    let at_home_named: std::collections::HashSet<String> =
+        libraries.iter().filter(|it| home_sync::is_home(state, it.id)).map(|it| it.label().to_lowercase()).collect();
 
     let mut rows = HashMap::new();
     for place in &places {
@@ -151,7 +148,11 @@ fn read_all(state: &App) {
         let glances: Vec<Glance> = match place {
             Place::Library(library) => each.get(&library.id).cloned().into_iter().collect(),
 
-            Place::Everywhere => libraries.iter().filter(|it| !home_sync::is_home(state, it.id)).filter_map(|it| each.get(&it.id).cloned()).collect(),
+            Place::Everywhere => libraries
+                .iter()
+                .filter(|it| !home_sync::is_home(state, it.id))
+                .filter_map(|it| each.get(&it.id).cloned())
+                .collect(),
             Place::Album(album) => {
                 libraries.iter().filter_map(|it| state.catalog.glance(it.id, Some(album), None).ok()).collect()
             }
@@ -176,6 +177,12 @@ fn read_all(state: &App) {
                 let row = assemble(&glances);
                 Row { subtitle: format!("Not connected · {}", row.subtitle), ..row }
             }
+
+            Place::Album(album) => {
+                let row = assemble(&glances);
+                let count = row.count + numa::io::home::album_sync::at_home(&state.catalog, album).len() as i64;
+                Row { subtitle: subtitle(count, row.first, row.last), count, ..row }
+            }
             _ => assemble(&glances),
         };
 
@@ -186,8 +193,12 @@ fn read_all(state: &App) {
             Place::Library(library) if at_home_named.contains(&library.label().to_lowercase()) => {
                 Row { subtitle: format!("{} \u{b7} {}", same::Origin::Here.words(), row.subtitle), ..row }
             }
-            Place::Album(album) if album_names.iter().any(|(key, name)| key == album && named_twice.contains(&name.to_lowercase())) => {
-                let having = libraries.iter().filter(|it| state.catalog.glance(it.id, Some(album), None).is_ok_and(|glance| glance.photos > 0));
+            Place::Album(album)
+                if album_names.iter().any(|(key, name)| key == album && named_twice.contains(&name.to_lowercase())) =>
+            {
+                let having = libraries
+                    .iter()
+                    .filter(|it| state.catalog.glance(it.id, Some(album), None).is_ok_and(|glance| glance.photos > 0));
                 match same::Origin::of(having.map(|it| same_photos::origin_of(state, it.id))) {
                     Some(origin) => Row { subtitle: format!("{} \u{b7} {}", origin.words(), row.subtitle), ..row },
                     None => row,
@@ -241,20 +252,9 @@ pub(super) fn photos(count: usize) -> String {
     }
 }
 
-pub(super) fn grouped(number: i64) -> String {
-    let digits = number.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at) % 3 == 0 {
-            out.push(GROUP);
-        }
-        out.push(digit);
-    }
-    out
-}
+pub(super) use numa::io::folder_card::grouped;
 
-const MONTHS: [&str; 12] =
-    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 pub(super) fn period(first: Option<i64>, last: Option<i64>) -> Option<String> {
     let month = |when: i64| {
@@ -274,7 +274,8 @@ pub(super) fn texture(photo: &(PathBuf, i64, Option<String>), edge: u32) -> Opti
     }
     let edits = edits.as_deref();
 
-    let file = numa::io::thumbs::cached(path, *mtime, edge, edits).or_else(|| numa::io::thumbs::any_cached(path, *mtime, edits))?;
+    let file = numa::io::thumbs::cached(path, *mtime, edge, edits)
+        .or_else(|| numa::io::thumbs::any_cached(path, *mtime, edits))?;
     let whole = image::open(&file).ok()?;
     let side = whole.width().min(whole.height());
     let square = whole

@@ -128,7 +128,8 @@ fn report(signal: c_int, path: &Path, header: &str, seconds: u32) {
 
     let own = unsafe { libc::syscall(libc::SYS_gettid) } as i32;
     for tid in tasks.into_iter().filter(|tid| *tid != pid && *tid != own) {
-        let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")).map_or(String::new(), |name| name.trim().to_string());
+        let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm"))
+            .map_or(String::new(), |name| name.trim().to_string());
         let frames = ask(signal, pid, tid);
 
         match stacks.iter_mut().skip(1).find(|stack| stack.frames == frames) {
@@ -184,7 +185,8 @@ fn ask(signal: c_int, pid: i32, tid: i32) -> Option<Vec<usize>> {
             return None;
         }
     }
-    let frames: Vec<usize> = FRAMES[..COUNT.load(Ordering::SeqCst)].iter().map(|frame| frame.load(Ordering::SeqCst)).collect();
+    let frames: Vec<usize> =
+        FRAMES[..COUNT.load(Ordering::SeqCst)].iter().map(|frame| frame.load(Ordering::SeqCst)).collect();
     ASKED.store(IDLE, Ordering::SeqCst);
     let was_at = WAS_AT.load(Ordering::SeqCst);
     let from = frames.iter().position(|ip| *ip == was_at).unwrap_or(0);
@@ -260,7 +262,9 @@ impl Maps {
     }
 
     fn place(&self, ip: usize) -> String {
-        let Some((_, _, file)) = self.0.iter().find(|(from, to, _)| (*from..*to).contains(&ip)) else { return format!("0x{ip:x}") };
+        let Some((_, _, file)) = self.0.iter().find(|(from, to, _)| (*from..*to).contains(&ip)) else {
+            return format!("0x{ip:x}");
+        };
         let base = self.0.iter().filter(|(_, _, other)| other == file).map(|(from, _, _)| *from).min().unwrap_or(0);
         format!("{}+0x{:x}", file.file_name().unwrap_or_default().to_string_lossy(), ip - base)
     }

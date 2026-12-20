@@ -84,6 +84,11 @@ impl HuffDecoder {
 /// cbpp is Compressed Bits Per Pixel
 pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy: bool) -> Result<PixU16> {
   log::debug!("RADC decompress with cbpp: {}, width: {}, height: {}", cbpp, width, height);
+  // Numa (DEV-020): the line buffers hold 768 pixels and the rows go in fours,
+  // as in dcraw; a header that says otherwise indexed past them.
+  if width < 2 || width > 768 || width % 2 != 0 || height % 4 != 0 {
+    return Err(decoder_error!("RADC: unsupported image size {}x{}", width, height));
+  }
   let mut out = alloc_image_ok!(width, height, dummy);
 
   let mut last: [i16; 3] = [16, 16, 16];
@@ -106,6 +111,10 @@ pub fn decompress(src: &PaddedBuf, width: usize, height: usize, cbpp: u8, dummy:
 
   for row in (0..height).step_by(4) {
     mul = [pump.get_bits(6)? as i16, pump.get_bits(6)? as i16, pump.get_bits(6)? as i16];
+    // Numa (DEV-020): every multiplier is a divisor, now or in the next rows.
+    if mul.contains(&0) {
+      return Err(decoder_error!("RADC: a multiplier of 0 at row {}", row));
+    }
 
     for c in 0..3 {
       let predictor = |buf: &[[[i16; 386]; 3]; 3], x: usize, y: usize| -> i16 {

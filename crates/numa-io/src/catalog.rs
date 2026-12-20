@@ -7,10 +7,10 @@ use std::time::UNIX_EPOCH;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub use crate::copy::{copy_into, Copied};
+use crate::raw;
 use numa_core::document::{schema_of, Document, SCHEMA};
 use numa_cull::people;
-use crate::raw;
-pub use crate::copy::{copy_into, Copied};
 
 mod after_camera;
 pub use after_camera::read_where;
@@ -18,13 +18,20 @@ mod backup;
 mod clocks;
 mod schema;
 pub use clocks::{Camera, Clock, PhotoClock};
+mod times;
 use backup::back_up_weekly;
 pub use backup::finish_chores;
+
+pub(crate) fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
+}
+
 #[cfg(test)]
 use backup::{civil_date, BACKUPS_KEPT};
+pub use times::{tidy_zone, SetTime};
 
-mod flow;
 mod burst;
+mod flow;
 pub use burst::{burst_of, sharper_in_burst};
 
 mod found;
@@ -41,8 +48,8 @@ mod cameras;
 pub use cameras::{cameras_in, cameras_of, cameras_under, Cameras, CAMERA_SAMPLE};
 pub use walk::{moved, photo_folders, scan, scan_counted, scan_with_videos, skipped, Changes, Known, Scan, Walk};
 
-mod sidecars;
 mod from_apps;
+mod sidecars;
 pub use from_apps::Took as CatalogueTook;
 pub use sidecars::{Report as SidecarReport, SNAPSHOT as SIDECAR_SNAPSHOT};
 
@@ -66,11 +73,22 @@ mod album_text;
 pub use album_text::{joined, kept_text, AlbumDay};
 
 mod album_page;
-pub use album_page::{AlbumPage, PageAsked, RemovedDay, NO_CHAPTER};
+pub use album_page::{AlbumPage, DaysChanged, PageAsked, RemovedDay, NO_CHAPTER};
+
+mod album_kept;
+pub use album_kept::{says_delete, AlbumKept, AlbumLosses, Cell, KeptRows, DELETE_WORD};
 mod trips;
 pub use trips::{Giving, Proposing};
+
+mod placed;
+
+mod covers;
 pub use at_home::{home_preview, home_thumb, AtHome};
-use schema::{migrate, upgrade, user_version, HOME_MIGRATIONS, HOME_SCHEMA, HOME_VERSION, LEGACY_SCHEMA, LIBRARY_MIGRATIONS, LIBRARY_SCHEMA, LIBRARY_VERSION};
+
+use schema::{
+    migrate, upgrade, user_version, HOME_MIGRATIONS, HOME_SCHEMA, HOME_VERSION, LEGACY_SCHEMA, LIBRARY_MIGRATIONS,
+    LIBRARY_SCHEMA, LIBRARY_VERSION,
+};
 
 pub type Measured = (i64, numa_cull::Frame, Option<u32>, Option<f32>, Vec<([f32; people::LENGTH], Option<Vec<u8>>)>);
 
@@ -86,6 +104,12 @@ pub struct StoredFace {
 
 fn embedding_bytes(embedding: &[f32; people::LENGTH]) -> Vec<u8> {
     embedding.iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+fn typed_names(conn: &Connection) -> Result<Vec<(i64, String)>, String> {
+    conn.prepare_cached("SELECT n.photo_id, p.name FROM named_faces n JOIN people p ON p.id = n.person_id")
+        .and_then(|mut statement| statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect())
+        .map_err(text)
 }
 
 fn embedding_from(bytes: &[u8]) -> Option<[f32; people::LENGTH]> {
@@ -387,7 +411,8 @@ impl OpenLibrary {
 
 impl Drop for Catalog {
     fn drop(&mut self) {
-        let online: Vec<i64> = self.opened.borrow().iter().filter(|(_, open)| !open.offline).map(|(id, _)| *id).collect();
+        let online: Vec<i64> =
+            self.opened.borrow().iter().filter(|(_, open)| !open.offline).map(|(id, _)| *id).collect();
         for library_id in online {
             self.keep_for_offline(library_id);
         }
@@ -397,7 +422,8 @@ impl Drop for Catalog {
 type OfflineRow = (i64, String, i64, Option<i64>, Option<String>);
 
 fn write_offline_list(list: &Path, root: &Path, rows: Vec<OfflineRow>, read: u64) {
-    static WRITTEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    static WRITTEN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
     let mut written_at = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if written_at.get(list).is_some_and(|&last| last > read) {
         return;
@@ -462,7 +488,7 @@ impl Catalog {
     }
 
     #[cfg(test)]
-    fn in_memory() -> Result<Self, String> {
+    pub(crate) fn in_memory() -> Result<Self, String> {
         Self::from_home(Connection::open_in_memory().map_err(text)?, None)
     }
 
@@ -479,7 +505,8 @@ impl Catalog {
             upgrade(&home, HOME_MIGRATIONS, HOME_VERSION)?;
         }
 
-        let catalog = Self { home, home_path, opened: RefCell::new(HashMap::new()), came_back: RefCell::new(HashMap::new()) };
+        let catalog =
+            Self { home, home_path, opened: RefCell::new(HashMap::new()), came_back: RefCell::new(HashMap::new()) };
         if legacy {
             catalog.split_legacy()?;
         }
@@ -493,7 +520,7 @@ impl Catalog {
         let root: String = self
             .home
             .query_row("SELECT path FROM libraries WHERE id = ?1", params![library_id], |row| row.get(0))
-            .map_err(|_| format!("no library {library_id}"))?;
+            .map_err(|_| format!("no folder {library_id}"))?;
         let root = PathBuf::from(root);
         if !root.is_dir() {
             let open = Rc::new(self.open_offline(library_id, root)?);
@@ -502,8 +529,7 @@ impl Catalog {
         }
 
         let dir = root.join(LIBRARY_DIR);
-        std::fs::create_dir_all(&dir)
-            .map_err(|err| format!("cannot keep a catalog in {}: {err}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|err| format!("cannot keep a catalog in {}: {err}", dir.display()))?;
         let file = dir.join("catalog.db");
         let mut conn = Connection::open(&file).map_err(text)?;
 
@@ -578,7 +604,12 @@ impl Catalog {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
             .collect::<rusqlite::Result<Vec<OfflineRow>>>()?;
 
-        Ok(rows.into_iter().map(|(id, path, mtime, taken, edits)| (id, path, mtime, taken, self.composed_json(global_id(library_id, id), edits))).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(id, path, mtime, taken, edits)| {
+                (id, path, mtime, taken, self.composed_json(global_id(library_id, id), edits))
+            })
+            .collect())
     }
 
     fn open_offline(&self, library_id: i64, root: PathBuf) -> Result<OpenLibrary, String> {
@@ -586,13 +617,18 @@ impl Catalog {
         let list = self.offline_file(library_id, "db").filter(|list| list.is_file()).ok_or_else(missing)?;
         let conn = Connection::open_in_memory().map_err(text)?;
         conn.execute_batch(LIBRARY_SCHEMA).map_err(text)?;
+
+        upgrade(&conn, LIBRARY_MIGRATIONS, LIBRARY_VERSION)?;
         conn.execute("ATTACH ?1 AS list", params![list.to_string_lossy()]).map_err(text)?;
-        conn.execute_batch("INSERT INTO photos (id, path, mtime, taken) SELECT id, path, mtime, taken FROM list.photos;")
-            .map_err(text)?;
+        conn.execute_batch(
+            "INSERT INTO photos (id, path, mtime, taken) SELECT id, path, mtime, taken FROM list.photos;",
+        )
+        .map_err(text)?;
         {
             let cache = crate::thumbs::cache_dir();
             let mut stmt = conn.prepare("SELECT path, thumb FROM list.photos WHERE thumb IS NOT NULL").map_err(text)?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(text)?;
+            let rows =
+                stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).map_err(text)?;
             for (path, thumb) in rows.flatten() {
                 crate::thumbs::stand_in(root.join(path), cache.join(thumb));
             }
@@ -680,7 +716,7 @@ impl Catalog {
     fn note_offline_marks(&self, library_id: i64, rows: &[i64], kind: &str, value: i64) -> Result<(), String> {
         let path = self.offline_file(library_id, "marks").ok_or("no place to keep marks")?;
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
-        let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+        let now = now();
         let conn = Connection::open(&path).map_err(text)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS marks (photo_id INTEGER NOT NULL, kind TEXT NOT NULL, \
@@ -701,7 +737,13 @@ impl Catalog {
         Ok((self.library(library_id)?, local))
     }
 
-    fn update_each(&self, photo_ids: &[i64], sql: &str, value: impl rusqlite::ToSql, mark: Option<(&str, i64)>) -> Result<(), String> {
+    fn update_each(
+        &self,
+        photo_ids: &[i64],
+        sql: &str,
+        value: impl rusqlite::ToSql,
+        mark: Option<(&str, i64)>,
+    ) -> Result<(), String> {
         let mut by_library: Vec<(i64, Vec<i64>)> = Vec::new();
         for &id in photo_ids {
             let (library_id, local) = split_id(id);
@@ -741,10 +783,8 @@ impl Catalog {
         for library in self.libraries()? {
 
             let Some(open) = self.library(library.id).ok().filter(|open| !open.offline) else { continue };
-            let already: i64 = open
-                .conn
-                .query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0))
-                .map_err(text)?;
+            let already: i64 =
+                open.conn.query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0)).map_err(text)?;
             if already > 0 {
                 log::warn!(
                     "{} already has a catalog; the one from before is kept in catalog-before-libraries.db",
@@ -755,15 +795,10 @@ impl Catalog {
 
                 back_up_weekly(&open.conn, &library.path.join(LIBRARY_DIR));
             }
-            self.home
-                .execute("DELETE FROM photos WHERE library_id = ?1", params![library.id])
-                .map_err(text)?;
+            self.home.execute("DELETE FROM photos WHERE library_id = ?1", params![library.id]).map_err(text)?;
         }
 
-        let left: i64 = self
-            .home
-            .query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0))
-            .map_err(text)?;
+        let left: i64 = self.home.query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0)).map_err(text)?;
         if left == 0 {
             self.home
                 .execute_batch(
@@ -858,16 +893,14 @@ impl Catalog {
             )
         })?;
         let text_path = path.to_string_lossy();
-        self.home
-            .execute("INSERT OR IGNORE INTO libraries (path) VALUES (?1)", params![text_path])
-            .map_err(text)?;
+        self.home.execute("INSERT OR IGNORE INTO libraries (path) VALUES (?1)", params![text_path]).map_err(text)?;
 
         let id = self
             .home
             .query_row("SELECT id FROM libraries WHERE path = ?1", params![text_path], |row| row.get(0))
             .map_err(text)?;
 
-        Ok(Library { id, path: path.to_path_buf(), name: None })
+        Ok(self.with_clocks(Library { id, path: path.to_path_buf(), name: None }))
     }
 
     pub fn libraries(&self) -> Result<Vec<Library>, String> {
@@ -875,11 +908,7 @@ impl Catalog {
 
         let rows = stmt
             .query_map([], |row| {
-                Ok(Library {
-                    id: row.get(0)?,
-                    path: PathBuf::from(row.get::<_, String>(1)?),
-                    name: row.get(2)?,
-                })
+                Ok(Library { id: row.get(0)?, path: PathBuf::from(row.get::<_, String>(1)?), name: row.get(2)? })
             })
             .map_err(text)?;
 
@@ -888,18 +917,21 @@ impl Catalog {
 
     pub fn unanalysed(&self, library_id: i64, version: i64) -> Result<Vec<Photo>, String> {
         let open = self.library(library_id)?;
+        let unrecognised = cfg!(target_vendor = "apple") && people::is_installed();
         let mut stmt = open
             .conn
             .prepare(
                 "SELECT p.id, p.path, p.mtime, p.rating, p.flag, p.taken \
                  FROM photos p LEFT JOIN analysis a ON a.photo_id = p.id \
-                 WHERE (a.photo_id IS NULL OR a.version <> ?1) AND p.id NOT IN (SELECT photo_id FROM at_home) \
+                 WHERE (a.photo_id IS NULL OR a.version <> ?1 \
+                        OR (?2 AND a.faces > 0 AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_id = p.id AND f.model = ?3))) \
+                   AND p.id NOT IN (SELECT photo_id FROM at_home) \
                  ORDER BY COALESCE(p.taken, p.mtime) ASC, p.path ASC",
             )
             .map_err(text)?;
 
         let rows = stmt
-            .query_map(params![version], |row| {
+            .query_map(params![version, unrecognised, people::MODEL], |row| {
                 Ok(Photo {
                     id: global_id(library_id, row.get(0)?),
                     path: open.absolute(&row.get::<_, String>(1)?),
@@ -945,11 +977,12 @@ impl Catalog {
                 let local = split_id(*photo_id).1;
                 write_analysis(&tx, local, version, frame, *faces, *face_sharpness)?;
 
-                tx.execute("DELETE FROM faces WHERE photo_id = ?1", params![local]).map_err(text)?;
+                tx.execute("DELETE FROM faces WHERE photo_id = ?1 AND model = ?2", params![local, people::MODEL])
+                    .map_err(text)?;
                 for (embedding, portrait) in embeddings {
                     tx.execute(
-                        "INSERT INTO faces (photo_id, embedding, portrait) VALUES (?1, ?2, ?3)",
-                        params![local, embedding_bytes(embedding), portrait],
+                        "INSERT INTO faces (photo_id, embedding, portrait, model) VALUES (?1, ?2, ?3, ?4)",
+                        params![local, embedding_bytes(embedding), portrait, people::MODEL],
                     )
                     .map_err(text)?;
                 }
@@ -989,11 +1022,8 @@ impl Catalog {
 
     pub fn people(&self, library_id: i64) -> Result<Vec<(String, Vec<i64>)>, String> {
         let named = self.named_faces()?;
-        if named.is_empty() {
-            return Ok(Vec::new());
-        }
 
-        let known = self.known_from(&named)?;
+        let known = if named.is_empty() { Vec::new() } else { self.known_from(&named)? };
         self.people_among(library_id, &named, &known)
     }
 
@@ -1003,15 +1033,18 @@ impl Catalog {
         named: &[NamedFace],
         known: &[(String, [f32; people::LENGTH])],
     ) -> Result<Vec<(String, Vec<i64>)>, String> {
-        if named.is_empty() {
-            return Ok(Vec::new());
-        }
         let open = self.library(library_id)?;
-        let found: Vec<(i64, Vec<u8>)> = open
-            .conn
-            .prepare("SELECT photo_id, embedding FROM faces")
-            .and_then(|mut statement| statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect())
-            .map_err(text)?;
+
+        let found: Vec<(i64, Vec<u8>)> = match named.is_empty() {
+            true => Vec::new(),
+            false => open
+                .conn
+                .prepare("SELECT photo_id, embedding FROM faces WHERE model = ?1")
+                .and_then(|mut statement| {
+                    statement.query_map([people::MODEL], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+                })
+                .map_err(text)?,
+        };
 
         let mut everyone: Vec<(String, Vec<i64>)> = Vec::new();
 
@@ -1037,10 +1070,8 @@ impl Catalog {
             }
         }
 
-        for (photo, name, _) in named {
-            if split_id(*photo).0 == library_id {
-                add(name, *photo);
-            }
+        for (local, name) in typed_names(&open.conn)? {
+            add(&name, global_id(library_id, local));
         }
 
         everyone.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
@@ -1065,21 +1096,27 @@ impl Catalog {
                 .and_then(|mut statement| statement.query_map([local], |row| row.get::<_, String>(0))?.collect())
                 .map_err(text)?;
             let library = split_id(id).0;
-            if !everyone.contains_key(&library) {
-                everyone.insert(library, self.people(library)?);
+            if let std::collections::hash_map::Entry::Vacant(e) = everyone.entry(library) {
+                e.insert(self.people(library)?);
             }
-            let people = everyone[&library].iter().filter(|(_, ids)| ids.contains(&id)).map(|(name, _)| name.clone()).collect();
+            let people =
+                everyone[&library].iter().filter(|(_, ids)| ids.contains(&id)).map(|(name, _)| name.clone()).collect();
             let mut albums: Vec<String> = in_albums.iter().filter_map(|key| albums.get(key).cloned()).collect();
             albums.sort_by_key(|name| name.to_lowercase());
 
             let position = open
                 .conn
-                .query_row("SELECT latitude, longitude FROM positions WHERE photo_id = ?1", [local], |row| Ok((row.get(0)?, row.get(1)?)))
+                .query_row("SELECT latitude, longitude FROM positions WHERE photo_id = ?1", [local], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
                 .optional()
                 .map_err(text)?;
             let caption = self.caption(id)?;
-            let (label, info) = (self.label(id)?, self.info(id)?);
-            found.insert(id, crate::export::Description { rating, people, albums, caption, position, label, info });
+            let (label, info, time) = (self.label(id)?, self.info(id)?, self.time_of(id)?);
+            found.insert(
+                id,
+                crate::export::Description { rating, people, albums, caption, position, label, info, time },
+            );
         }
         Ok(found)
     }
@@ -1106,10 +1143,10 @@ impl Catalog {
         let open = self.library(library_id)?;
         let mut statement = open
             .conn
-            .prepare("SELECT rowid, photo_id, embedding, portrait FROM faces ORDER BY photo_id, rowid")
+            .prepare("SELECT rowid, photo_id, embedding, portrait FROM faces WHERE model = ?1 ORDER BY photo_id, rowid")
             .map_err(text)?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map([people::MODEL], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, i64>(1)?,
@@ -1136,9 +1173,7 @@ impl Catalog {
     pub fn set_portrait(&self, face_id: i64, portrait: &[u8]) -> Result<(), String> {
         let (open, local) = self.photo(face_id)?;
         open.connected()?;
-        open.conn
-            .execute("UPDATE faces SET portrait = ?1 WHERE rowid = ?2", params![portrait, local])
-            .map_err(text)?;
+        open.conn.execute("UPDATE faces SET portrait = ?1 WHERE rowid = ?2", params![portrait, local]).map_err(text)?;
         Ok(())
     }
 
@@ -1147,9 +1182,9 @@ impl Catalog {
         for library in self.libraries()? {
             let Ok(open) = self.library(library.id) else { continue };
             let tx = open.conn.unchecked_transaction().map_err(text)?;
-            let Ok(old) = tx.query_row("SELECT id FROM people WHERE name = ?1", params![from], |row| {
-                row.get::<_, i64>(0)
-            }) else {
+            let Ok(old) =
+                tx.query_row("SELECT id FROM people WHERE name = ?1", params![from], |row| row.get::<_, i64>(0))
+            else {
                 continue;
             };
             if to.is_empty() {
@@ -1159,8 +1194,11 @@ impl Catalog {
                     row.get::<_, i64>(0)
                 }) {
                     Ok(existing) => {
-                        tx.execute("UPDATE named_faces SET person_id = ?1 WHERE person_id = ?2", params![existing, old])
-                            .map_err(text)?;
+                        tx.execute(
+                            "UPDATE named_faces SET person_id = ?1 WHERE person_id = ?2",
+                            params![existing, old],
+                        )
+                        .map_err(text)?;
                         tx.execute("DELETE FROM people WHERE id = ?1", params![old]).map_err(text)?;
                     }
                     Err(_) => {
@@ -1292,9 +1330,7 @@ impl Catalog {
     }
 
     pub fn setting(&self, key: &str) -> Option<String> {
-        self.home
-            .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0))
-            .ok()
+        self.home.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0)).ok()
     }
 
     pub fn remember<T: serde::Serialize>(&self, key: &str, value: &T) {
@@ -1320,11 +1356,13 @@ impl Catalog {
                 .conn
                 .prepare(
                     "SELECT named_faces.photo_id, people.name, named_faces.embedding FROM named_faces \
-                     JOIN people ON people.id = named_faces.person_id",
+                     JOIN people ON people.id = named_faces.person_id WHERE named_faces.model = ?1",
                 )
                 .map_err(text)?;
             let rows = statement
-                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Vec<u8>>(2)?)))
+                .query_map([people::MODEL], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Vec<u8>>(2)?))
+                })
                 .map_err(text)?;
             for row in rows {
                 let (photo, name, bytes) = row.map_err(text)?;
@@ -1348,8 +1386,8 @@ impl Catalog {
             let Ok(open) = self.library(library.id) else { continue };
             let rows: Vec<Vec<u8>> = open
                 .conn
-                .prepare("SELECT embedding FROM ignored_faces")
-                .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
+                .prepare("SELECT embedding FROM ignored_faces WHERE model = ?1")
+                .and_then(|mut statement| statement.query_map([people::MODEL], |row| row.get(0))?.collect())
                 .map_err(text)?;
             known.extend(rows.iter().filter_map(|bytes| embedding_from(bytes)).map(|e| (String::new(), e)));
         }
@@ -1366,8 +1404,10 @@ impl Catalog {
             open.connected()?;
             let tx = open.conn.unchecked_transaction().map_err(text)?;
             for (photo_id, embedding) in faces.iter().filter(|(photo_id, _)| split_id(*photo_id).0 == library_id) {
-                tx.prepare_cached("INSERT INTO ignored_faces (photo_id, embedding) VALUES (?1, ?2)")
-                    .and_then(|mut stmt| stmt.execute(params![split_id(*photo_id).1, embedding_bytes(embedding)]))
+                tx.prepare_cached("INSERT INTO ignored_faces (photo_id, embedding, model) VALUES (?1, ?2, ?3)")
+                    .and_then(|mut stmt| {
+                        stmt.execute(params![split_id(*photo_id).1, embedding_bytes(embedding), people::MODEL])
+                    })
                     .map_err(text)?;
             }
             tx.commit().map_err(text)?;
@@ -1394,9 +1434,9 @@ impl Catalog {
         let tx = open.conn.unchecked_transaction().map_err(text)?;
 
         let earlier: Vec<(i64, Vec<u8>)> = tx
-            .prepare("SELECT id, embedding FROM named_faces WHERE photo_id = ?1")
+            .prepare("SELECT id, embedding FROM named_faces WHERE photo_id = ?1 AND model = ?2")
             .and_then(|mut statement| {
-                statement.query_map(params![local], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+                statement.query_map(params![local, people::MODEL], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
             })
             .map_err(text)?;
         for (id, bytes) in earlier {
@@ -1408,18 +1448,16 @@ impl Catalog {
         let name = name.trim();
         if !name.is_empty() {
             tx.execute("INSERT OR IGNORE INTO people (name) VALUES (?1)", params![name]).map_err(text)?;
-            let person: i64 = tx
-                .query_row("SELECT id FROM people WHERE name = ?1", params![name], |row| row.get(0))
-                .map_err(text)?;
+            let person: i64 =
+                tx.query_row("SELECT id FROM people WHERE name = ?1", params![name], |row| row.get(0)).map_err(text)?;
             tx.execute(
-                "INSERT INTO named_faces (photo_id, person_id, embedding) VALUES (?1, ?2, ?3)",
-                params![local, person, embedding_bytes(embedding)],
+                "INSERT INTO named_faces (photo_id, person_id, embedding, model) VALUES (?1, ?2, ?3, ?4)",
+                params![local, person, embedding_bytes(embedding), people::MODEL],
             )
             .map_err(text)?;
         }
 
-        tx.execute("DELETE FROM people WHERE id NOT IN (SELECT person_id FROM named_faces)", [])
-            .map_err(text)?;
+        tx.execute("DELETE FROM people WHERE id NOT IN (SELECT person_id FROM named_faces)", []).map_err(text)?;
         tx.commit().map_err(text)
     }
 
@@ -1449,10 +1487,7 @@ impl Catalog {
     }
 
     pub fn photo_count(&self, library_id: i64) -> Result<i64, String> {
-        self.library(library_id)?
-            .conn
-            .query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0))
-            .map_err(text)
+        self.library(library_id)?.conn.query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0)).map_err(text)
     }
 
     pub fn paths(&self, library_id: i64) -> Result<Vec<PathBuf>, String> {
@@ -1521,7 +1556,12 @@ impl Catalog {
             .map_err(text)?;
         let covers = statement
             .query_map(params![album], |row| {
-                Ok((open.absolute(&row.get::<_, String>(0)?), row.get(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?))
+                Ok((
+                    open.absolute(&row.get::<_, String>(0)?),
+                    row.get(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
             })
             .map_err(text)?
             .collect::<Result<Vec<_>, _>>()
@@ -1569,10 +1609,9 @@ impl Catalog {
         std::fs::rename(&from, &to).map_err(|err| format!("could not rename {}: {err}", from.display()))?;
 
         self.opened.borrow_mut().remove(&id);
-        let updated = self.home.execute(
-            "UPDATE libraries SET path = ?1, name = NULL WHERE id = ?2",
-            params![to.to_string_lossy(), id],
-        );
+        let updated = self
+            .home
+            .execute("UPDATE libraries SET path = ?1, name = NULL WHERE id = ?2", params![to.to_string_lossy(), id]);
         if let Err(err) = updated {
 
             let _ = std::fs::rename(&to, &from);
@@ -1629,11 +1668,15 @@ impl Catalog {
 
         let mut stmt = open
             .conn
-            .prepare("SELECT path, mtime, camera_time, camera FROM photos WHERE id NOT IN (SELECT photo_id FROM at_home)")
+            .prepare(
+                "SELECT path, mtime, camera_time, camera FROM photos WHERE id NOT IN (SELECT photo_id FROM at_home)",
+            )
             .map_err(text)?;
         let rows = stmt
             .query_map([], |row| {
-                let stamp = row.get::<_, Option<String>>(3)?.map(|camera| crate::exif::Stamp { taken: row.get(2).ok().flatten(), camera });
+                let stamp = row
+                    .get::<_, Option<String>>(3)?
+                    .map(|camera| crate::exif::Stamp { taken: row.get(2).ok().flatten(), camera });
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, stamp))
             })
             .map_err(text)?;
@@ -1672,8 +1715,9 @@ impl Catalog {
             } else {
                 changes.updated += tx
                     .prepare_cached(&format!(
-                        "UPDATE photos SET mtime = ?1, camera_time = ?3, camera = ?4, taken = ?3 + {} \
+                        "UPDATE photos SET mtime = ?1, camera_time = ?3, camera = ?4, taken = COALESCE({}, ?3 + {}) \
                          WHERE path = ?2 AND (mtime <> ?1 OR camera_time IS NOT ?3 OR camera IS NOT ?4)",
+                        clocks::SET,
                         clocks::OFFSET
                     ))
                     .and_then(|mut stmt| stmt.execute(params![mtime, relative, taken, camera]))
@@ -1686,11 +1730,17 @@ impl Catalog {
         if complete && !seen.is_empty() {
             let stale: Vec<(i64, String, i64)> = {
 
-                let mut stmt = tx.prepare("SELECT id, path, mtime FROM photos WHERE id NOT IN (SELECT photo_id FROM at_home)").map_err(text)?;
+                let mut stmt = tx
+                    .prepare("SELECT id, path, mtime FROM photos WHERE id NOT IN (SELECT photo_id FROM at_home)")
+                    .map_err(text)?;
                 let rows = stmt
                     .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))
                     .map_err(text)?;
-                rows.flatten().filter(|(_, path, _)| !seen.contains(path) && (found.videos || !crate::video::is_video(Path::new(path)))).collect()
+                rows.flatten()
+                    .filter(|(_, path, _)| {
+                        !seen.contains(path) && (found.videos || !crate::video::is_video(Path::new(path)))
+                    })
+                    .collect()
             };
 
             let key = |path: &str, mtime: i64| (Path::new(path).file_name().map(|n| n.to_owned()), mtime);
@@ -1703,14 +1753,12 @@ impl Catalog {
                 match only(&added, &k).filter(|_| only(&stale, &k).is_some()) {
                     Some((new_id, new_path, _)) => {
                         tx.execute("DELETE FROM photos WHERE id = ?1", params![new_id]).map_err(text)?;
-                        tx.execute("UPDATE photos SET path = ?1 WHERE id = ?2", params![new_path, id])
-                            .map_err(text)?;
+                        tx.execute("UPDATE photos SET path = ?1 WHERE id = ?2", params![new_path, id]).map_err(text)?;
                         changes.added -= 1;
                         changes.updated += 1;
                     }
                     None => {
-                        changes.removed +=
-                            tx.execute("DELETE FROM photos WHERE id = ?1", params![id]).map_err(text)?;
+                        changes.removed += tx.execute("DELETE FROM photos WHERE id = ?1", params![id]).map_err(text)?;
                     }
                 }
             }
@@ -1744,9 +1792,12 @@ impl Catalog {
 
     pub fn names(&self) -> Result<Vec<String>, String> {
         let mut names: Vec<String> = Vec::new();
-        for (_, name, _) in self.named_faces()? {
-            if !name.is_empty() && !names.iter().any(|have| have.eq_ignore_ascii_case(&name)) {
-                names.push(name);
+        for library in self.libraries()? {
+            let Ok(open) = self.library(library.id) else { continue };
+            for (_, name) in typed_names(&open.conn)? {
+                if !name.is_empty() && !names.iter().any(|have| have.eq_ignore_ascii_case(&name)) {
+                    names.push(name);
+                }
             }
         }
         names.sort_by_key(|name| name.to_lowercase());
@@ -1882,7 +1933,9 @@ impl Catalog {
 
     pub fn log_decision(&self, photo_id: i64, action: &str, dwell_ms: Option<i64>) -> Result<(), String> {
         let (open, local) = self.photo(photo_id)?;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
         open.conn
             .execute(
                 "INSERT INTO decisions (photo_id, at, action, dwell_ms) VALUES (?1, ?2, ?3, ?4)",
@@ -1973,11 +2026,21 @@ impl Catalog {
     }
 
     pub fn set_ratings(&self, photo_ids: &[i64], rating: u8) -> Result<(), String> {
-        self.update_each(photo_ids, "UPDATE photos SET rating = ?1 WHERE id = ?2", rating.min(5), Some(("rating", rating.min(5) as i64)))
+        self.update_each(
+            photo_ids,
+            "UPDATE photos SET rating = ?1 WHERE id = ?2",
+            rating.min(5),
+            Some(("rating", rating.min(5) as i64)),
+        )
     }
 
     pub fn set_flags(&self, photo_ids: &[i64], flag: Flag) -> Result<(), String> {
-        self.update_each(photo_ids, "UPDATE photos SET flag = ?1 WHERE id = ?2", flag.to_i64(), Some(("flag", flag.to_i64())))
+        self.update_each(
+            photo_ids,
+            "UPDATE photos SET flag = ?1 WHERE id = ?2",
+            flag.to_i64(),
+            Some(("flag", flag.to_i64())),
+        )
     }
 
     pub fn edits_json(&self, photo_id: i64) -> Result<Option<String>, String> {
@@ -2002,9 +2065,7 @@ impl Catalog {
 
     pub fn own_edits_json(&self, photo_id: i64) -> Result<Option<String>, String> {
         let (open, local) = self.photo(photo_id)?;
-        open.conn
-            .query_row("SELECT edits FROM photos WHERE id = ?1", params![local], |row| row.get(0))
-            .map_err(text)
+        open.conn.query_row("SELECT edits FROM photos WHERE id = ?1", params![local], |row| row.get(0)).map_err(text)
     }
 
     pub fn load_history(&self, photo_id: i64) -> Result<Option<(Vec<Document>, usize)>, String> {
@@ -2053,7 +2114,9 @@ impl Catalog {
 
     pub fn looks_applied(&self, photo_id: i64) -> std::collections::HashMap<String, crate::made::AppliedLook> {
         let Ok((open, local)) = self.photo(photo_id) else { return Default::default() };
-        let Ok(mut query) = open.conn.prepare("SELECT digest, look FROM made_looks WHERE photo_id = ?1") else { return Default::default() };
+        let Ok(mut query) = open.conn.prepare("SELECT digest, look FROM made_looks WHERE photo_id = ?1") else {
+            return Default::default();
+        };
         let rows = query.query_map(params![local], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)));
         rows.into_iter()
             .flatten()
@@ -2075,7 +2138,7 @@ impl Catalog {
     pub fn save_snapshot(&self, photo_id: i64, name: &str, document: &Document) -> Result<(), String> {
         let name = snapshot_name(name)?;
         let json = serde_json::to_string(document).map_err(text)?;
-        let created = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let created = now();
         let (open, local) = self.photo(photo_id)?;
         open.connected()?;
         open.conn
@@ -2091,11 +2154,9 @@ impl Catalog {
         let (open, local) = self.photo(photo_id)?;
         let json: String = open
             .conn
-            .query_row(
-                "SELECT edits FROM snapshots WHERE photo_id = ?1 AND name = ?2",
-                params![local, name],
-                |row| row.get(0),
-            )
+            .query_row("SELECT edits FROM snapshots WHERE photo_id = ?1 AND name = ?2", params![local, name], |row| {
+                row.get(0)
+            })
             .map_err(text)?;
         serde_json::from_str(&json).map_err(text)
     }
@@ -2209,7 +2270,9 @@ fn write_analysis(
     .map_err(text)?;
 
     match frame.clock {
-        Some(shown) => conn.execute("INSERT OR REPLACE INTO slates (photo_id, shown) VALUES (?1, ?2)", params![local, shown]),
+        Some(shown) => {
+            conn.execute("INSERT OR REPLACE INTO slates (photo_id, shown) VALUES (?1, ?2)", params![local, shown])
+        }
         None => conn.execute("DELETE FROM slates WHERE photo_id = ?1", params![local]),
     }
     .map_err(text)?;
@@ -2217,12 +2280,7 @@ fn write_analysis(
 }
 
 fn table_exists(conn: &Connection, table: &str) -> bool {
-    conn.query_row(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        params![table],
-        |_| Ok(()),
-    )
-    .is_ok()
+    conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", params![table], |_| Ok(())).is_ok()
 }
 
 #[cfg(test)]
@@ -2247,8 +2305,12 @@ mod tests {
             ..Scan::default()
         };
         let names = |catalog: &Catalog| -> Vec<String> {
-            let mut names: Vec<String> =
-                catalog.photos(library.id, &Filter::default()).unwrap().iter().map(|photo| photo.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            let mut names: Vec<String> = catalog
+                .photos(library.id, &Filter::default())
+                .unwrap()
+                .iter()
+                .map(|photo| photo.path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
             names.sort();
             names
         };
@@ -2282,7 +2344,9 @@ mod tests {
 
     #[test]
     fn a_library_away_is_shown_from_home_and_its_marks_follow_it_back() {
-        numa_core::paths::use_test_cache(std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())));
+        numa_core::paths::use_test_cache(
+            std::env::temp_dir().join(format!("numa-thumbs-test-cache-{}", std::process::id())),
+        );
         let home = temp_dir("offline-home").join("catalog.db");
         let root = temp_dir("offline-library");
         let away = std::env::temp_dir().join(format!("numa-test-offline-library-away-{}", std::process::id()));
@@ -2325,7 +2389,10 @@ mod tests {
 
         Connection::open(away.join(LIBRARY_DIR).join("catalog.db"))
             .unwrap()
-            .execute("INSERT INTO decisions (photo_id, at, action) VALUES (?1, 4102444800, 'reject')", params![split_id(id("b.RAF")).1])
+            .execute(
+                "INSERT INTO decisions (photo_id, at, action) VALUES (?1, 4102444800, 'reject')",
+                params![split_id(id("b.RAF")).1],
+            )
             .unwrap();
         std::fs::rename(&away, &root).unwrap();
         assert_eq!(catalog.reconnect(library.id), Some(1), "one mark in; the later decision stands");
@@ -2412,7 +2479,7 @@ mod tests {
         assert_eq!(back[0].shape, mask.shape, "the classes it was made of");
         assert_eq!(back[0].points, mask.points, "the clicks");
         assert_eq!(back[0].strokes, mask.strokes, "the brush and the lasso");
-        assert_eq!(back[0].inverted, true);
+        assert!(back[0].inverted);
         assert_eq!(back[0].basic.tone.exposure, -1.5);
 
         assert!(back[0].map.0.is_none());
@@ -2446,7 +2513,10 @@ mod tests {
         catalog.save_edits(photo.id, &changed).unwrap();
         assert!(!catalog.own_edits_json(photo.id).unwrap().unwrap().contains("future_field"));
 
-        let newer = format!(r#"{{"source":{{"path":"a.RAF"}},"operations":[{{"type":"Basic","exposure":1.0}}],"future_field":1,"schema":{}}}"#, SCHEMA + 1);
+        let newer = format!(
+            r#"{{"source":{{"path":"a.RAF"}},"operations":[{{"type":"Basic","exposure":1.0}}],"future_field":1,"schema":{}}}"#,
+            SCHEMA + 1
+        );
         for stored in [newer.clone(), newer.replace(r#"{"type":"Basic","exposure":1.0}"#, r#"{"type":"FutureOp"}"#)] {
             store(&stored);
             if let Ok(Some(opened)) = catalog.load_edits(photo.id) {
@@ -2530,7 +2600,13 @@ mod tests {
                 numa_cull::VERSION,
                 &[
                     (photos[0].id, frame, Some(1), None, vec![(face(0, 0.0), None)]),
-                    (photos[1].id, frame, Some(2), None, vec![(face(0, 0.4), None), (face(5, 0.0), Some(vec![1, 2, 3]))]),
+                    (
+                        photos[1].id,
+                        frame,
+                        Some(2),
+                        None,
+                        vec![(face(0, 0.4), None), (face(5, 0.0), Some(vec![1, 2, 3]))],
+                    ),
                     (photos[2].id, frame, Some(1), None, vec![(face(5, 0.1), None)]),
                 ],
             )
@@ -2575,9 +2651,7 @@ mod tests {
         assert_eq!(shown.len(), 2);
         assert!(!shown.contains(&photos[2].id));
 
-        catalog
-            .save_analysis_batch(numa_cull::VERSION, &[(photos[1].id, frame, Some(0), None, vec![])])
-            .unwrap();
+        catalog.save_analysis_batch(numa_cull::VERSION, &[(photos[1].id, frame, Some(0), None, vec![])]).unwrap();
         assert_eq!(catalog.photos(library.id, &filter).unwrap().len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -2629,26 +2703,19 @@ mod tests {
             .collect();
         catalog.save_bursts(&rows).unwrap();
 
-        let kept = catalog
-            .photos(library.id, &Filter { best_of_burst: true, ..Default::default() })
-            .unwrap();
+        let kept = catalog.photos(library.id, &Filter { best_of_burst: true, ..Default::default() }).unwrap();
         assert_eq!(kept.len(), 1, "a lone frame is not the best of anything");
         assert!(kept[0].best_of_burst);
         assert!(kept[0].path.ends_with("a.RAF"), "the sharp one of the pair");
 
-        let questionable = catalog
-            .photos(library.id, &Filter { only_questionable: true, ..Default::default() })
-            .unwrap();
-        let names: Vec<String> = questionable
-            .iter()
-            .map(|photo| photo.path.file_name().unwrap().to_string_lossy().to_string())
-            .collect();
+        let questionable =
+            catalog.photos(library.id, &Filter { only_questionable: true, ..Default::default() }).unwrap();
+        let names: Vec<String> =
+            questionable.iter().map(|photo| photo.path.file_name().unwrap().to_string_lossy().to_string()).collect();
         assert_eq!(names.len(), 2, "got {names:?}");
         assert!(names.contains(&"b.RAF".to_string()) && names.contains(&"c.RAF".to_string()));
 
-        let sorted = catalog
-            .photos(library.id, &Filter { sort: Sort::Sharpness, ..Default::default() })
-            .unwrap();
+        let sorted = catalog.photos(library.id, &Filter { sort: Sort::Sharpness, ..Default::default() }).unwrap();
         assert!(sorted[0].path.ends_with("a.RAF") && sorted[2].path.ends_with("b.RAF"));
 
         assert!(sorted.iter().all(|photo| photo.rating == 3), "a suggestion wrote a rating");
@@ -2732,7 +2799,12 @@ mod tests {
             edited: false,
             aspect: None,
         };
-        let photos = [frame(1, 10, Some(7), false), frame(2, 11, Some(7), true), frame(3, 12, Some(7), false), frame(4, 13, None, false)];
+        let photos = [
+            frame(1, 10, Some(7), false),
+            frame(2, 11, Some(7), true),
+            frame(3, 12, Some(7), false),
+            frame(4, 13, None, false),
+        ];
         let (best, at, of) = sharper_in_burst(&photos, 3).unwrap();
         assert_eq!((best.id, at, of), (2, 2, 3));
         assert!(sharper_in_burst(&photos, 2).is_none(), "it is the sharpest itself");
@@ -2773,9 +2845,7 @@ mod tests {
         assert_eq!(marked.len(), 1, "the stored flag leaked through");
         assert!(marked[0].path.ends_with("a.RAF"), "the sharper of the real pair");
 
-        let filtered = catalog
-            .photos(library.id, &Filter { best_of_burst: true, ..Default::default() })
-            .unwrap();
+        let filtered = catalog.photos(library.id, &Filter { best_of_burst: true, ..Default::default() }).unwrap();
         assert_eq!(filtered.len(), 1);
         assert!(filtered[0].path.ends_with("a.RAF"));
         std::fs::remove_dir_all(&root).unwrap();
@@ -2840,7 +2910,9 @@ mod tests {
 
         let mut layers = crate::layers::Layers::default();
         layers.tone[0] = 0.5;
-        catalog.set_library_setting(library.id, "moment-layers/9", Some(&serde_json::to_string(&layers).unwrap())).unwrap();
+        catalog
+            .set_library_setting(library.id, "moment-layers/9", Some(&serde_json::to_string(&layers).unwrap()))
+            .unwrap();
         let mut own = Document::new("a.RAF".to_string());
         own.moment = Some(9);
         catalog.save_own_edits(a, &own).unwrap();
@@ -2854,8 +2926,13 @@ mod tests {
         catalog.save_edits(a, &whole).unwrap();
         assert!((catalog.own_edits(a).unwrap().unwrap().basic().tone.exposure - 0.2).abs() < 1e-5);
         layers.tone[0] = 1.0;
-        catalog.set_library_setting(library.id, "moment-layers/9", Some(&serde_json::to_string(&layers).unwrap())).unwrap();
-        assert!((catalog.load_edits(a).unwrap().unwrap().basic().tone.exposure - 1.2).abs() < 1e-5, "the moment changed, the frame with it");
+        catalog
+            .set_library_setting(library.id, "moment-layers/9", Some(&serde_json::to_string(&layers).unwrap()))
+            .unwrap();
+        assert!(
+            (catalog.load_edits(a).unwrap().unwrap().basic().tone.exposure - 1.2).abs() < 1e-5,
+            "the moment changed, the frame with it"
+        );
         assert!(untouched.is_none(), "a frame on its own reads as it is stored");
     }
 
@@ -2924,9 +3001,15 @@ mod tests {
                 (photo, 102, "pick".to_string(), None),
             ])
             .unwrap();
-        assert_eq!(catalog.decisions(photo).unwrap(), vec![("passed".to_string(), Some(800)), ("pick".to_string(), None)]);
+        assert_eq!(
+            catalog.decisions(photo).unwrap(),
+            vec![("passed".to_string(), Some(800)), ("pick".to_string(), None)]
+        );
         let (open, local) = catalog.photo(photo).unwrap();
-        let at: i64 = open.conn.query_row("SELECT MAX(at) FROM decisions WHERE photo_id = ?1", params![local], |row| row.get(0)).unwrap();
+        let at: i64 = open
+            .conn
+            .query_row("SELECT MAX(at) FROM decisions WHERE photo_id = ?1", params![local], |row| row.get(0))
+            .unwrap();
         assert_eq!(at, 102, "the time it was made, not the time it was written");
         let all: i64 = open.conn.query_row("SELECT COUNT(*) FROM decisions", [], |row| row.get(0)).unwrap();
         assert_eq!(all, 2);
@@ -3007,15 +3090,11 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM photos", [], |row| row.get(0)).unwrap();
         assert_eq!(count, 2);
 
-        let analysis: String = conn
-            .query_row("SELECT sql FROM sqlite_master WHERE name = 'analysis'", [], |row| row.get(0))
-            .unwrap();
+        let analysis: String =
+            conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'analysis'", [], |row| row.get(0)).unwrap();
         assert!(!analysis.contains("photos_old"), "analysis still points at the old table: {analysis}");
-        conn.execute(
-            "INSERT INTO analysis (photo_id, version, sharpness, blown, hash) VALUES (7, 1, 0.0, 0.0, 0)",
-            [],
-        )
-        .expect("an analysis row can be written after the migration");
+        conn.execute("INSERT INTO analysis (photo_id, version, sharpness, blown, hash) VALUES (7, 1, 0.0, 0.0, 0)", [])
+            .expect("an analysis row can be written after the migration");
     }
 
     #[test]
@@ -3080,16 +3159,19 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         assert_eq!((a.rating, a.flag, a.faces), (4, Flag::Picked, Some(1)));
         assert_eq!(catalog.load_edits(a.id).unwrap().unwrap().basic().tone.exposure, 0.7);
         assert!(photos.iter().any(|photo| photo.path == here.join("day2").join("b.RAF")));
-        assert_eq!(catalog.named_faces().unwrap().len(), 1, "the name came across");
 
-        let stored: String = catalog.library(1).unwrap().conn
+        assert_eq!(catalog.names().unwrap().len(), 1, "the name came across");
+
+        let stored: String = catalog
+            .library(1)
+            .unwrap()
+            .conn
             .query_row("SELECT path FROM photos WHERE id = 12", [], |row| row.get(0))
             .unwrap();
         assert_eq!(stored, "day2/b.RAF");
 
-        let waiting: i64 = catalog.home
-            .query_row("SELECT COUNT(*) FROM photos WHERE library_id = 2", [], |row| row.get(0))
-            .unwrap();
+        let waiting: i64 =
+            catalog.home.query_row("SELECT COUNT(*) FROM photos WHERE library_id = 2", [], |row| row.get(0)).unwrap();
         assert_eq!(waiting, 1);
         drop(catalog);
 
@@ -3245,12 +3327,18 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let catalog = Catalog::in_memory().unwrap();
         let library = catalog.add_library(&root).unwrap();
         let known = Known::new();
-        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 0, ..Changes::default() });
+        assert_eq!(
+            catalog.apply_scan(&library, &scan(&root, &known)).unwrap(),
+            Changes { added: 1, updated: 0, removed: 0, ..Changes::default() }
+        );
         assert!(!catalog.apply_scan(&library, &scan(&root, &known)).unwrap().any(), "nothing new");
 
         std::fs::write(root.join("b.jpg"), b"x").unwrap();
         std::fs::remove_file(root.join("a.RAF")).unwrap();
-        assert_eq!(catalog.apply_scan(&library, &scan(&root, &known)).unwrap(), Changes { added: 1, updated: 0, removed: 1, ..Changes::default() });
+        assert_eq!(
+            catalog.apply_scan(&library, &scan(&root, &known)).unwrap(),
+            Changes { added: 1, updated: 0, removed: 1, ..Changes::default() }
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3422,7 +3510,10 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         };
         catalog.save_scene(photo.id, &scene).unwrap();
         let back = catalog.scene(photo.id, "as shot").unwrap();
-        assert_eq!((back.classes, back.level, back.faces, back.objects), (scene.classes.clone(), scene.level.clone(), scene.faces.clone(), scene.objects.clone()));
+        assert_eq!(
+            (back.classes, back.level, back.faces, back.objects),
+            (scene.classes.clone(), scene.level.clone(), scene.faces.clone(), scene.objects.clone())
+        );
         assert!(catalog.scene(photo.id, "turned").is_none());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -3592,7 +3683,12 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         std::fs::create_dir_all(root.join("other")).unwrap();
         std::fs::write(root.join("other").join("c.RAF"), b"y").unwrap();
         let later = UNIX_EPOCH + std::time::Duration::from_secs(1_900_000_000);
-        std::fs::File::options().write(true).open(root.join("other").join("c.RAF")).unwrap().set_modified(later).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(root.join("other").join("c.RAF"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
 
         let changes = catalog.apply_scan(&library, &scan(&root, &Known::new())).unwrap();
         assert_eq!(changes, Changes { added: 1, updated: 2, removed: 1, ..Changes::default() });
@@ -3630,16 +3726,12 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         catalog.set_rating(raf.id, 9).unwrap();
         catalog.set_flag(raf.id, Flag::Picked).unwrap();
 
-        let starred = catalog
-            .photos(library.id, &Filter { min_rating: 5, ..Default::default() })
-            .unwrap();
+        let starred = catalog.photos(library.id, &Filter { min_rating: 5, ..Default::default() }).unwrap();
         assert_eq!(starred.len(), 1, "rating 9 must clamp to 5 and still match");
         assert_eq!(starred[0].rating, 5);
         assert_eq!(starred[0].flag, Flag::Picked);
 
-        let picked = catalog
-            .photos(library.id, &Filter { flag: Some(Flag::Picked), ..Default::default() })
-            .unwrap();
+        let picked = catalog.photos(library.id, &Filter { flag: Some(Flag::Picked), ..Default::default() }).unwrap();
         assert_eq!(picked.len(), 1);
 
         let only = |file_type| catalog.photos(library.id, &Filter { file_type, ..Default::default() }).unwrap();
@@ -3706,7 +3798,9 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
 
         catalog.merge_albums(&keep, &other).unwrap();
 
-        let in_it = |key: &str, library: i64| catalog.photos(library, &Filter { album: Some(key.to_string()), ..Filter::default() }).unwrap().len();
+        let in_it = |key: &str, library: i64| {
+            catalog.photos(library, &Filter { album: Some(key.to_string()), ..Filter::default() }).unwrap().len()
+        };
         assert_eq!((in_it(&keep, first.id), in_it(&keep, second.id)), (1, 1));
         assert_eq!((in_it(&other, first.id), in_it(&other, second.id)), (0, 0));
         assert_eq!(catalog.albums().unwrap(), [(keep, "Holiday".to_string())]);
@@ -3720,7 +3814,10 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let c = catalog.photos(second.id, &Filter::default()).unwrap().remove(0);
 
         let key = catalog.create_album(" Trip ").unwrap();
-        assert!(catalog.create_album("trip").unwrap_err().to_string().contains("already"), "one name, whatever its case");
+        assert!(
+            catalog.create_album("trip").unwrap_err().to_string().contains("already"),
+            "one name, whatever its case"
+        );
         assert!(catalog.create_album("  ").is_err());
         assert_eq!(catalog.albums().unwrap(), [(key.clone(), "Trip".to_string())]);
 
@@ -3870,16 +3967,11 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let analysed = catalog.analysed(library.id).unwrap();
         let groups = vec![0usize; analysed.len()];
         let pick = numa_cull::best_of_each(&frames, &faces, &groups);
-        let rows: Vec<(i64, Option<usize>, bool, f32)> = analysed
-            .iter()
-            .enumerate()
-            .map(|(index, (id, _, _))| (*id, Some(0), pick.contains(&index), 0.0))
-            .collect();
+        let rows: Vec<(i64, Option<usize>, bool, f32)> =
+            analysed.iter().enumerate().map(|(index, (id, _, _))| (*id, Some(0), pick.contains(&index), 0.0)).collect();
         catalog.save_bursts(&rows).unwrap();
 
-        let labelled = catalog
-            .photos(library.id, &Filter { best_of_burst: true, ..Default::default() })
-            .unwrap();
+        let labelled = catalog.photos(library.id, &Filter { best_of_burst: true, ..Default::default() }).unwrap();
         assert_eq!(labelled.len(), 1, "one of the two is the best of the run");
         assert!(
             labelled[0].path.ends_with("b.RAF"),
@@ -3920,6 +4012,96 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
     }
 
     #[test]
+    fn faces_kept_before_are_sfaces() {
+        let root = temp_dir("faces-model");
+        std::fs::write(root.join("a.RAF"), b"x").unwrap();
+        let dir = root.join(LIBRARY_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = Connection::open(dir.join("catalog.db")).unwrap();
+        conn.execute_batch(LIBRARY_SCHEMA).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 1; \
+             INSERT INTO photos (id, path, mtime) VALUES (1, 'a.RAF', 1); \
+             INSERT INTO people (id, name) VALUES (1, 'Anna'); \
+             INSERT INTO faces (photo_id, embedding) VALUES (1, zeroblob(512)); \
+             INSERT INTO named_faces (photo_id, person_id, embedding) VALUES (1, 1, zeroblob(512)); \
+             INSERT INTO ignored_faces (photo_id, embedding) VALUES (1, zeroblob(512));",
+        )
+        .unwrap();
+        drop(conn);
+
+        let catalog = Catalog::in_memory().unwrap();
+        let library = catalog.add_library(&root).unwrap();
+        let open = catalog.library(library.id).unwrap();
+        assert_eq!(user_version(&open.conn), LIBRARY_VERSION);
+        for table in ["faces", "named_faces", "ignored_faces"] {
+            let model: String =
+                open.conn.query_row(&format!("SELECT model FROM {table}"), [], |row| row.get(0)).unwrap();
+            assert_eq!(model, "sface", "{table}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn faces_of_the_other_model_are_neither_grouped_nor_recognised() {
+        let root = temp_dir("faces-other-model");
+        for name in ["a.RAF", "b.RAF"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let catalog = Catalog::in_memory().unwrap();
+        let library = catalog.add_library(&root).unwrap();
+        catalog.sync_library(&library).unwrap();
+        let photos = catalog.photos(library.id, &Filter::default()).unwrap();
+        let (a, b) = (split_id(photos[0].id).1, split_id(photos[1].id).1);
+        let mut anna = [0.0f32; people::LENGTH];
+        anna[0] = 1.0;
+        let frame = numa_cull::Frame { sharpness: 1.0, blown: 0.0, hash: 0, ..Default::default() };
+        catalog
+            .save_analysis_batch(numa_cull::VERSION, &[(photos[0].id, frame, Some(1), None, vec![(anna, None)])])
+            .unwrap();
+
+        let other = if people::MODEL == "sface" { "facenet" } else { "sface" };
+        let bytes = embedding_bytes(&anna);
+        let open = catalog.library(library.id).unwrap();
+        open.conn.execute("INSERT INTO people (name) VALUES ('Ola')", []).unwrap();
+        open.conn
+            .execute(
+                "INSERT INTO named_faces (photo_id, person_id, embedding, model) VALUES (?1, (SELECT id FROM people), ?2, ?3)",
+                params![b, bytes, other],
+            )
+            .unwrap();
+        open.conn
+            .execute("INSERT INTO faces (photo_id, embedding, model) VALUES (?1, ?2, ?3)", params![b, bytes, other])
+            .unwrap();
+        open.conn
+            .execute(
+                "INSERT INTO ignored_faces (photo_id, embedding, model) VALUES (?1, ?2, ?3)",
+                params![a, bytes, other],
+            )
+            .unwrap();
+
+        assert_eq!(catalog.faces(library.id).unwrap().len(), 1, "only this model's face");
+        assert!(catalog.named_faces().unwrap().is_empty(), "Ola's face is not one this model can compare");
+        assert!(catalog.known_faces().unwrap().is_empty(), "nor is the face set aside");
+        assert_eq!(catalog.names().unwrap(), vec!["Ola".to_string()], "but the name was typed");
+        assert_eq!(
+            catalog.people(library.id).unwrap(),
+            vec![("Ola".to_string(), vec![photos[1].id])],
+            "in b only: a is not recognised as her"
+        );
+
+        catalog
+            .save_analysis_batch(numa_cull::VERSION, &[(photos[1].id, frame, Some(1), None, vec![(anna, None)])])
+            .unwrap();
+        let theirs: i64 =
+            open.conn.query_row("SELECT COUNT(*) FROM faces WHERE model = ?1", [other], |row| row.get(0)).unwrap();
+        assert_eq!(theirs, 1);
+        assert_eq!(catalog.faces(library.id).unwrap().len(), 2);
+        drop(open);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_catalog_has_a_version() {
         let version = |catalog: &Catalog, id: i64| user_version(&catalog.library(id).unwrap().conn);
 
@@ -3928,7 +4110,8 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let dir = old.join(LIBRARY_DIR);
         std::fs::create_dir_all(&dir).unwrap();
         let conn = Connection::open(dir.join("catalog.db")).unwrap();
-        conn.execute_batch(&LIBRARY_SCHEMA.replace("edits  TEXT,", "edits  TEXT").replace("aspect REAL\n", "")).unwrap();
+        conn.execute_batch(&LIBRARY_SCHEMA.replace("edits  TEXT,", "edits  TEXT").replace("aspect REAL\n", ""))
+            .unwrap();
         conn.execute("INSERT INTO photos (path, mtime, rating) VALUES ('a.RAF', 1, 4)", []).unwrap();
         assert_eq!(user_version(&conn), 0);
         drop(conn);
@@ -3954,7 +4137,10 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
         let other = catalog.add_library(&ahead).unwrap();
         assert_eq!(catalog.photos(other.id, &Filter::default()).unwrap().len(), 1, "it can be read");
         assert_eq!(version(&catalog, other.id), 99, "and is left as it was");
-        assert!(catalog.library(other.id).unwrap().conn.execute("UPDATE photos SET rating = 1", []).is_err(), "but not written");
+        assert!(
+            catalog.library(other.id).unwrap().conn.execute("UPDATE photos SET rating = 1", []).is_err(),
+            "but not written"
+        );
         for dir in [old, new, ahead] {
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -3964,7 +4150,11 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
     fn migrations_run_in_order_and_stop_at_a_failure() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE t (id INTEGER); PRAGMA user_version = 1;").unwrap();
-        let steps = [(2, "ALTER TABLE t ADD COLUMN a TEXT"), (3, "ALTER TABLE t ADD COLUMN a TEXT"), (4, "ALTER TABLE t ADD COLUMN b TEXT")];
+        let steps = [
+            (2, "ALTER TABLE t ADD COLUMN a TEXT"),
+            (3, "ALTER TABLE t ADD COLUMN a TEXT"),
+            (4, "ALTER TABLE t ADD COLUMN b TEXT"),
+        ];
         let err = upgrade(&conn, &steps, 4).unwrap_err();
         assert!(err.contains("version 3"), "{err}");
         assert_eq!(user_version(&conn), 2, "version 2 held");
@@ -3987,7 +4177,8 @@ INSERT INTO photos (id, library_id, path, mtime, rating, flag, edits)
 
         let open = catalog.library(library.id).unwrap();
         for (name, mtime, taken) in [("a.RAF", 300, Some(10)), ("b.RAF", 200, Some(20)), ("c.RAF", 100, None)] {
-            let touched = open.conn
+            let touched = open
+                .conn
                 .execute("UPDATE photos SET mtime = ?1, taken = ?2 WHERE path = ?3", params![mtime, taken, name])
                 .unwrap();
             assert_eq!(touched, 1, "no row for {name}: paths are stored relative to the library");

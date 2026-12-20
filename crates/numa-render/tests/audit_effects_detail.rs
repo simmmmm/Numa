@@ -26,7 +26,7 @@ fn graded(set: impl FnOnce(&mut Grading)) -> RgbImage {
     set(&mut grade);
     let mut document = Document::new(String::new());
     document.set_grading(grade);
-    apply_stack(&document, &ramp(), 1.0)
+    apply_stack(&document, ramp(), 1.0)
 }
 
 fn frame(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [f32; 3]) -> LinearImage {
@@ -177,7 +177,8 @@ fn assert_no_jump(what: &str, neutral: &RgbImage, one_step: &RgbImage) {
 }
 
 fn assert_usable(what: &str, neutral: &RgbImage, image: &RgbImage) {
-    let holes = image.enumerate_pixels().filter(|(x, y, _)| luma(neutral, *x, *y) >= 10.0 && luma(image, *x, *y) < 0.5).count();
+    let holes =
+        image.enumerate_pixels().filter(|(x, y, _)| luma(neutral, *x, *y) >= 10.0 && luma(image, *x, *y) < 0.5).count();
     assert_eq!(holes, 0, "{what}: {holes} pixels went black that were not");
     let clipped = image.pixels().filter(|p| p.0 == [0; 3] || p.0 == [255; 3]).count();
     assert!(clipped * 2 < image.as_raw().len() / 3, "{what}: {clipped} pixels clipped");
@@ -243,11 +244,15 @@ fn dehaze_clears_a_hazy_frame_and_negative_adds_haze_while_a_clear_one_stays() {
         _ => [0.3, 0.3, 0.002],
     });
     let at = |amount: f32, frame: &LinearImage| render(Basic::with(|b| b.effects.dehaze = amount), frame);
-    let contrast = |image: &RgbImage| mean(&lumas(image, W * 3 / 4..W - 4, 4..H - 4)) - mean(&lumas(image, 4..W / 4, 4..H - 4));
+    let contrast =
+        |image: &RgbImage| mean(&lumas(image, W * 3 / 4..W - 4, 4..H - 4)) - mean(&lumas(image, 4..W / 4, 4..H - 4));
 
     assert_eq!(at(0.0, &hazy), untouched(&hazy));
     assert_no_jump("dehaze +1", &untouched(&hazy), &at(1.0, &hazy));
-    assert_rises("dehaze: contrast through the haze", &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, contrast(&at(v, &hazy)))));
+    assert_rises(
+        "dehaze: contrast through the haze",
+        &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, contrast(&at(v, &hazy)))),
+    );
     let dark = |image: &RgbImage| mean(&lumas(image, 4..W / 4, 4..H - 4));
     assert!(dark(&at(100.0, &hazy)) < dark(&untouched(&hazy)) - 5.0, "the dark side should deepen");
 
@@ -284,7 +289,15 @@ fn vignette_amount_darkens_the_corners_when_negative_and_lightens_them_when_posi
 fn vignette_midpoint_moves_how_far_in_the_darkening_starts() {
     let flat = grey(0.18);
     let neutral = untouched(&flat);
-    let at = |midpoint: f32| vignette(|b| { b.effects.vignette = -100.0; b.effects.vignette_midpoint = midpoint }, &flat);
+    let at = |midpoint: f32| {
+        vignette(
+            |b| {
+                b.effects.vignette = -100.0;
+                b.effects.vignette_midpoint = midpoint
+            },
+            &flat,
+        )
+    };
 
     for midpoint in [0.0, 100.0] {
         let alone = vignette(|b| b.effects.vignette_midpoint = midpoint, &flat);
@@ -301,15 +314,25 @@ fn vignette_roundness_turns_it_to_a_circle_when_positive_and_a_rectangle_when_ne
 
     let wide = frame(160, 80, |_, _| [0.18; 3]);
     let neutral = untouched(&wide);
-    let at = |roundness: f32| vignette(|b| { b.effects.vignette = -100.0; b.effects.vignette_roundness = roundness }, &wide);
+    let at = |roundness: f32| {
+        vignette(
+            |b| {
+                b.effects.vignette = -100.0;
+                b.effects.vignette_roundness = roundness
+            },
+            &wide,
+        )
+    };
     assert_eq!(vignette(|b| b.effects.vignette_roundness = -100.0, &wide), neutral, "roundness with no amount");
 
     let reach = |image: &RgbImage, (x, y): (f32, f32)| {
-        (0..=100).map(|step| step as f32 / 100.0).find(|f| {
-            let (px, py) = ((80.0 + (x - 80.0) * f).min(159.0) as u32, (40.0 + (y - 40.0) * f).min(79.0) as u32);
-            luma(&neutral, px, py) - luma(image, px, py) >= 30.0
-        })
-        .unwrap_or(1.0)
+        (0..=100)
+            .map(|step| step as f32 / 100.0)
+            .find(|f| {
+                let (px, py) = ((80.0 + (x - 80.0) * f).min(159.0) as u32, (40.0 + (y - 40.0) * f).min(79.0) as u32);
+                luma(&neutral, px, py) - luma(image, px, py) >= 30.0
+            })
+            .unwrap_or(1.0)
     };
     let (side, top, corner) = ((0.0, 40.0), (80.0, 0.0), (0.0, 0.0));
     let (ellipse, circle, rectangle) = (at(0.0), at(100.0), at(-100.0));
@@ -333,11 +356,15 @@ fn vignette_roundness_reshapes_without_weakening_the_corners() {
     let flat = grey(0.18);
     let neutral = corners(&untouched(&flat));
     let darkening = |midpoint: f32, roundness: f32| {
-        neutral - corners(&vignette(|b| {
-            b.effects.vignette = -100.0;
-            b.effects.vignette_midpoint = midpoint;
-            b.effects.vignette_roundness = roundness;
-        }, &flat))
+        neutral
+            - corners(&vignette(
+                |b| {
+                    b.effects.vignette = -100.0;
+                    b.effects.vignette_midpoint = midpoint;
+                    b.effects.vignette_roundness = roundness;
+                },
+                &flat,
+            ))
     };
     let weak: Vec<String> = [50.0, 75.0, 100.0]
         .into_iter()
@@ -356,9 +383,21 @@ fn vignette_roundness_reshapes_without_weakening_the_corners() {
 fn vignette_feather_widens_the_transition() {
     let flat = grey(0.18);
     let neutral = untouched(&flat);
-    let at = |feather: f32| vignette(|b| { b.effects.vignette = -100.0; b.effects.vignette_feather = feather }, &flat);
+    let at = |feather: f32| {
+        vignette(
+            |b| {
+                b.effects.vignette = -100.0;
+                b.effects.vignette_feather = feather
+            },
+            &flat,
+        )
+    };
     for feather in [0.0, 100.0] {
-        assert_eq!(vignette(|b| b.effects.vignette_feather = feather, &flat), neutral, "feather {feather} with no amount");
+        assert_eq!(
+            vignette(|b| b.effects.vignette_feather = feather, &flat),
+            neutral,
+            "feather {feather} with no amount"
+        );
     }
 
     let base = luma(&neutral, W / 2, H / 2);
@@ -367,12 +406,21 @@ fn vignette_feather_widens_the_transition() {
         let full = fall.iter().cloned().fold(0.0, f32::max);
         fall.iter().filter(|d| **d > full * 0.1 && **d < full * 0.9).count() as f32
     };
-    assert_rises("vignette feather: transition width in pixels", &[0.0, 25.0, 50.0, 75.0, 100.0].map(|f| (f, width(&at(f)))));
+    assert_rises(
+        "vignette feather: transition width in pixels",
+        &[0.0, 25.0, 50.0, 75.0, 100.0].map(|f| (f, width(&at(f)))),
+    );
     assert_usable("feather 0", &neutral, &at(0.0));
 }
 
 fn grain(set: impl FnOnce(&mut Basic), frame: &LinearImage) -> RgbImage {
-    render(Basic::with(|b| { b.effects.grain = 100.0; set(b) }), frame)
+    render(
+        Basic::with(|b| {
+            b.effects.grain = 100.0;
+            set(b)
+        }),
+        frame,
+    )
 }
 
 #[test]
@@ -483,7 +531,8 @@ fn grading_hue_turns_each_range_s_tint_around_the_wheel_and_does_nothing_alone()
 #[test]
 fn grading_saturation_sets_how_strong_the_tint_is() {
     for (name, which, home) in RANGES {
-        let points = [0.0, 25.0, 50.0, 75.0, 100.0].map(|s| (s, tint(&graded(|g| *which(g) = range(30.0, s, 0.0)), home.clone())));
+        let points = [0.0, 25.0, 50.0, 75.0, 100.0]
+            .map(|s| (s, tint(&graded(|g| *which(g) = range(30.0, s, 0.0)), home.clone())));
         assert_rises(&format!("{name} saturation: tint"), &points);
         assert_no_jump(name, &untouched(&ramp()), &graded(|g| *which(g) = range(30.0, 1.0, 0.0)));
     }
@@ -508,8 +557,16 @@ fn grading_blending_carries_a_tint_further_into_the_next_range_and_does_nothing_
     for blending in [0.0, 100.0] {
         assert_eq!(graded(|g| g.blending = blending), untouched(&ramp()), "blending {blending} on its own");
     }
-    let at = |blending: f32| graded(|g| { g.shadows = range(240.0, 100.0, 0.0); g.blending = blending });
-    assert_rises("blending: shadows' tint in the midtones", &[0.0, 25.0, 50.0, 75.0, 100.0].map(|v| (v, tint(&at(v), MIDTONES))));
+    let at = |blending: f32| {
+        graded(|g| {
+            g.shadows = range(240.0, 100.0, 0.0);
+            g.blending = blending
+        })
+    };
+    assert_rises(
+        "blending: shadows' tint in the midtones",
+        &[0.0, 25.0, 50.0, 75.0, 100.0].map(|v| (v, tint(&at(v), MIDTONES))),
+    );
 }
 
 #[test]
@@ -517,8 +574,16 @@ fn grading_balance_moves_the_line_between_shadows_and_highlights_and_does_nothin
     for balance in [-100.0, 100.0] {
         assert_eq!(graded(|g| g.balance = balance), untouched(&ramp()), "balance {balance} on its own");
     }
-    let at = |balance: f32| graded(|g| { g.highlights = range(40.0, 100.0, 0.0); g.balance = balance });
-    assert_rises("balance: highlights' tint in the midtones", &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, tint(&at(v), MIDTONES))));
+    let at = |balance: f32| {
+        graded(|g| {
+            g.highlights = range(40.0, 100.0, 0.0);
+            g.balance = balance
+        })
+    };
+    assert_rises(
+        "balance: highlights' tint in the midtones",
+        &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, tint(&at(v), MIDTONES))),
+    );
 }
 
 fn soft_edge() -> LinearImage {
@@ -529,7 +594,13 @@ fn soft_edge() -> LinearImage {
 }
 
 fn sharpened(set: impl FnOnce(&mut Basic), frame: &LinearImage) -> RgbImage {
-    render(Basic::with(|b| { b.detail.sharpen = 100.0; set(b) }), frame)
+    render(
+        Basic::with(|b| {
+            b.detail.sharpen = 100.0;
+            set(b)
+        }),
+        frame,
+    )
 }
 
 #[test]
@@ -552,7 +623,13 @@ fn sharpening_radius_widens_the_band_around_an_edge() {
     let edge = step_edge(0.09, 0.36);
     let plain = render(Basic::with(|b| b.detail.sharpen = 0.0), &edge);
     for radius in [0.5, 3.0] {
-        let alone = render(Basic::with(|b| { b.detail.sharpen = 0.0; b.detail.sharpen_radius = radius }), &edge);
+        let alone = render(
+            Basic::with(|b| {
+                b.detail.sharpen = 0.0;
+                b.detail.sharpen_radius = radius
+            }),
+            &edge,
+        );
         assert_eq!(alone, plain, "radius {radius} with no sharpening");
     }
 
@@ -597,18 +674,33 @@ fn sharpening_masking_holds_it_off_noise_and_keeps_it_on_edges() {
         [v; 3]
     });
     let plain = render(Basic::with(|b| b.detail.sharpen = 0.0), &scene);
-    assert_eq!(render(Basic::with(|b| { b.detail.sharpen = 0.0; b.detail.sharpen_masking = 100.0 }), &scene), plain);
+    assert_eq!(
+        render(
+            Basic::with(|b| {
+                b.detail.sharpen = 0.0;
+                b.detail.sharpen_masking = 100.0
+            }),
+            &scene
+        ),
+        plain
+    );
 
     let at = |masking: f32| sharpened(|b| b.detail.sharpen_masking = masking, &scene);
     let grain = |image: &RgbImage| spread(&lumas(image, 8..W / 2 - 8, 8..H - 8));
 
     let edge = |image: &RgbImage| {
-        let added: Vec<f32> = (W * 3 / 4 - 4..W * 3 / 4 + 4).map(|x| (luma(image, x, H / 2) - luma(&plain, x, H / 2)).abs()).collect();
+        let added: Vec<f32> =
+            (W * 3 / 4 - 4..W * 3 / 4 + 4).map(|x| (luma(image, x, H / 2) - luma(&plain, x, H / 2)).abs()).collect();
         mean(&added)
     };
     assert_falls("masking: noise under sharpening 100", &[0.0, 25.0, 50.0, 100.0].map(|m| (m, grain(&at(m)))));
     let (held, raw, before) = (grain(&at(100.0)), grain(&at(0.0)), grain(&plain));
-    assert!(held - before <= (raw - before) * 0.25, "masking 100 let {:.2} of {:.2} through", held - before, raw - before);
+    assert!(
+        held - before <= (raw - before) * 0.25,
+        "masking 100 let {:.2} of {:.2} through",
+        held - before,
+        raw - before
+    );
     println!("masking: halo at the edge {:.1} at 0, {:.1} at 100", edge(&at(0.0)), edge(&at(100.0)));
     assert!(edge(&at(0.0)) >= 4.0, "sharpening 100 should show at a clean edge");
     assert!(edge(&at(100.0)) >= edge(&at(0.0)) * 0.8, "masking 100 took the sharpening off the edge too");
@@ -644,8 +736,19 @@ fn noise_detail_keeps_more_texture_when_raised_and_does_nothing_alone() {
         let alone = render(Basic::with(|b| b.detail.denoise_detail = detail), &noisy);
         assert_eq!(alone, untouched(&noisy), "detail {detail} with no noise reduction");
     }
-    let at = |detail: f32| render(Basic::with(|b| { b.detail.denoise_luma = 60.0; b.detail.denoise_detail = detail }), &noisy);
-    assert_rises("noise detail: noise left at reduction 60", &[0.0, 25.0, 50.0, 75.0, 100.0].map(|d| (d, noise_left(&at(d)))));
+    let at = |detail: f32| {
+        render(
+            Basic::with(|b| {
+                b.detail.denoise_luma = 60.0;
+                b.detail.denoise_detail = detail
+            }),
+            &noisy,
+        )
+    };
+    assert_rises(
+        "noise detail: noise left at reduction 60",
+        &[0.0, 25.0, 50.0, 75.0, 100.0].map(|d| (d, noise_left(&at(d)))),
+    );
 }
 
 #[test]
@@ -668,7 +771,13 @@ fn colour_noise_takes_out_speckle_not_brightness_or_real_colour() {
     assert_no_jump("colour noise 26", &neutral, &at(26.0, &speckled));
     assert_falls("colour noise: speckle", &[0.0, 25.0, 50.0, 75.0, 100.0].map(|a| (a, speckle(&at(a, &speckled)))));
     let brightness = |image: &RgbImage| lumas(image, 0..W, 0..H);
-    let moved = mean(&brightness(&at(100.0, &speckled)).iter().zip(brightness(&neutral)).map(|(a, b)| (a - b).abs()).collect::<Vec<_>>());
+    let moved = mean(
+        &brightness(&at(100.0, &speckled))
+            .iter()
+            .zip(brightness(&neutral))
+            .map(|(a, b)| (a - b).abs())
+            .collect::<Vec<_>>(),
+    );
     println!("colour noise 100: brightness moved {moved:.2} codes a pixel");
     assert!(moved <= 2.0, "colour noise 100 moved brightness by {moved:.2} codes a pixel");
 
@@ -698,10 +807,14 @@ fn defringe_takes_purple_and_green_off_a_hard_edge_and_leaves_a_purple_object() 
 
     assert_eq!(at(0.0, &fringed), neutral);
     assert_no_jump("defringe 1", &neutral, &at(1.0, &fringed));
-    assert_falls("defringe: purple plus green on the fringe", &[0.0, 25.0, 50.0, 75.0, 100.0].map(|a| (a, cast(&at(a, &fringed)))));
+    assert_falls(
+        "defringe: purple plus green on the fringe",
+        &[0.0, 25.0, 50.0, 75.0, 100.0].map(|a| (a, cast(&at(a, &fringed)))),
+    );
     assert!(cast(&at(100.0, &fringed)) < cast(&neutral) * 0.5, "defringe 100 left most of the fringe");
     for (half, ys) in [("purple", 4..H / 2 - 4), ("green", H / 2 + 4..H - 4)] {
-        let stops = (light(&at(100.0, &fringed), W / 2..W / 2 + 2, ys.clone()) / light(&neutral, W / 2..W / 2 + 2, ys)).log2();
+        let stops =
+            (light(&at(100.0, &fringed), W / 2..W / 2 + 2, ys.clone()) / light(&neutral, W / 2..W / 2 + 2, ys)).log2();
         println!("defringe 100: {half} rim's light moved {stops:+.3} stops");
         assert!(stops.abs() <= 0.1, "defringe moved the {half} rim's light by {stops:+.3} stops");
     }
@@ -717,10 +830,13 @@ fn moire_takes_false_colour_off_fine_stripes_and_leaves_a_real_colour_edge() {
     let neutral = untouched(&stripes);
     let at = |amount: f32, frame: &LinearImage| render(Basic::with(|b| b.detail.moire = amount), frame);
     let false_colour = |image: &RgbImage| {
-        let red: Vec<f32> = (8..H - 8).flat_map(|y| (8..W - 8).map(move |x| (x, y))).map(|(x, y)| {
-            let [r, g, _] = image.get_pixel(x, y).0;
-            r as f32 - g as f32
-        }).collect();
+        let red: Vec<f32> = (8..H - 8)
+            .flat_map(|y| (8..W - 8).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let [r, g, _] = image.get_pixel(x, y).0;
+                r as f32 - g as f32
+            })
+            .collect();
         spread(&red)
     };
 
@@ -755,7 +871,8 @@ fn moire_leaves_even_a_hard_colour_step() {
     let edge = colour_edge(0.0);
     let out = render(Basic::with(|b| b.detail.moire = 100.0), &edge);
     let neutral = untouched(&edge);
-    let moved: Vec<(u32, u8)> = (0..W).map(|x| (x, worst_in(&out, &neutral, x..x + 1, 0..H))).filter(|(_, d)| *d > 2).collect();
+    let moved: Vec<(u32, u8)> =
+        (0..W).map(|x| (x, worst_in(&out, &neutral, x..x + 1, 0..H))).filter(|(_, d)| *d > 2).collect();
     println!("moiré 100 on a hard colour step: columns moved {moved:?}");
     assert!(moved.is_empty(), "moiré 100 moved a real colour step: {moved:?}");
 }
@@ -768,7 +885,8 @@ fn lens_distortion_pushes_the_edges_out_when_positive_and_in_when_negative_never
     let background = luma(&untouched(&lined), W / 2, H / 2);
 
     let height = |image: &RgbImage, x: u32| {
-        let weights: Vec<(f32, f32)> = (0..H / 2).map(|y| ((luma(image, x, y) - background).max(0.0), y as f32 + 0.5)).collect();
+        let weights: Vec<(f32, f32)> =
+            (0..H / 2).map(|y| ((luma(image, x, y) - background).max(0.0), y as f32 + 0.5)).collect();
         H as f32 / 2.0 - weights.iter().map(|(w, y)| w * y).sum::<f32>() / weights.iter().map(|(w, _)| w).sum::<f32>()
     };
 
@@ -777,13 +895,19 @@ fn lens_distortion_pushes_the_edges_out_when_positive_and_in_when_negative_never
     assert_eq!(at(0.0, &lined), untouched(&lined));
 
     assert!(bow(&at(1.0, &lined)).abs() <= bow(&at(100.0, &lined)) * 0.05, "one step of distortion bowed the line");
-    assert_rises("distortion: bow of a straight line (px)", &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, bow(&at(v, &lined)))));
+    assert_rises(
+        "distortion: bow of a straight line (px)",
+        &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, bow(&at(v, &lined)))),
+    );
     assert!(bow(&at(100.0, &lined)) > 0.8, "+100 should push the line's ends outwards");
 
     let flat = grey(0.18);
     for end in [-100.0, 100.0] {
         let out = at(end, &flat);
-        assert!(worst_in(&out, &untouched(&flat), W / 2 - 4..W / 2 + 4, H / 2 - 4..H / 2 + 4) <= 1, "distortion {end} moved the centre");
+        assert!(
+            worst_in(&out, &untouched(&flat), W / 2 - 4..W / 2 + 4, H / 2 - 4..H / 2 + 4) <= 1,
+            "distortion {end} moved the centre"
+        );
         assert_usable("distortion", &untouched(&flat), &out);
     }
 }
@@ -796,7 +920,10 @@ fn lens_vignetting_lifts_the_corners_when_positive_and_lowers_them_when_negative
 
     assert_eq!(at(0.0), neutral);
     assert_no_jump("vignetting +1", &neutral, &at(1.0));
-    assert_rises("lens vignetting: corner brightness", &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, corners(&at(v)))));
+    assert_rises(
+        "lens vignetting: corner brightness",
+        &[-100.0, -50.0, 0.0, 50.0, 100.0].map(|v| (v, corners(&at(v)))),
+    );
     assert!(corners(&at(100.0)) > corners(&neutral) + 20.0, "+100 should lift the corners by about a stop");
     for end in [-100.0, 100.0] {
         let out = at(end);

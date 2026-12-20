@@ -41,7 +41,11 @@ static TEXT_MODEL: numa_infer::Kept = numa_infer::Kept::new();
 
 static TOKENS: Mutex<Option<Arc<tokenizer::Tokenizer>>> = Mutex::new(None);
 
-fn model(kept: &'static numa_infer::Kept, name: &str, load: fn(&std::path::Path) -> Option<numa_infer::Model>) -> Result<Arc<numa_infer::Model>, String> {
+fn model(
+    kept: &'static numa_infer::Kept,
+    name: &str,
+    load: fn(&std::path::Path) -> Option<numa_infer::Model>,
+) -> Result<Arc<numa_infer::Model>, String> {
     let path = numa_core::paths::model_file(&[name]).ok_or_else(|| format!("{name} is not downloaded"))?;
     kept.get_or_init(|| load(&path)).ok_or_else(|| format!("{name} would not load"))
 }
@@ -232,7 +236,12 @@ fn read(file: &Path) -> std::io::Result<HashMap<PathBuf, (i64, Vec<f32>)>> {
         let Some(record) = bytes.get(at + 2..end) else { break };
         let name = String::from_utf8_lossy(&record[..length]).into_owned();
         let mtime = i64::from_le_bytes(record[length..length + 8].try_into().unwrap());
-        let numbers = record[length + 8..].chunks_exact(2).map(|two| half::f16::from_le_bytes([two[0], two[1]]).to_f32()).collect();
+        let numbers = record[length + 8..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|two| half::f16::from_le_bytes([two[0], two[1]]).to_f32())
+            .collect();
         entries.insert(PathBuf::from(name), (mtime, numbers));
         at = end;
     }

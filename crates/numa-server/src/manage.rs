@@ -21,7 +21,11 @@ pub fn within(library: &Library, path: &FilePath) -> String {
 }
 
 pub fn plain(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) && name.len() <= 120
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
+        && name.len() <= 120
 }
 
 fn year(name: &str) -> bool {
@@ -29,27 +33,31 @@ fn year(name: &str) -> bool {
 }
 
 pub fn may_manage(server: &Server, me: &Account, library: &Library) -> bool {
-    library.path == server.home.sent_folder(&me.name) || (me.admin || me.manage) && me.sight.library(library.id) == crate::grants::Level::Edit
+    library.path == server.home.sent_folder(&me.name)
+        || (me.admin || me.manage) && me.sight.library(library.id) == crate::grants::Level::Edit
 }
 
 pub fn refused() -> Fail {
-    Fail(StatusCode::FORBIDDEN, "Only an admin, an account an admin lets delete and move photographs, or the account whose library it is, may change it.".into())
+    Fail(StatusCode::FORBIDDEN, "Only an admin, an account an admin lets delete and move photographs, or the account whose folder it is, may change it.".into())
 }
 
 fn admin(me: &Account) -> Result<(), Fail> {
     match me.admin {
         true => Ok(()),
-        false => Err(Fail(StatusCode::FORBIDDEN, "Only an admin changes the libraries in the photos folder.".into())),
+        false => Err(Fail(StatusCode::FORBIDDEN, "Only an admin changes the folders in the photos folder.".into())),
     }
 }
 
-fn relative(server: &Server, folder: &FilePath) -> String {
+pub(crate) fn relative(server: &Server, folder: &FilePath) -> String {
     folder.strip_prefix(&server.home.photos).unwrap_or(folder).to_string_lossy().into_owned()
 }
 
 pub fn found(server: &Server) -> Vec<PathBuf> {
     let out = server.store.left_out();
-    crate::home::found_under(&server.home.photos).into_iter().filter(|folder| !out.contains(&relative(server, folder))).collect()
+    crate::home::found_under(&server.home.photos)
+        .into_iter()
+        .filter(|folder| !out.contains(&relative(server, folder)))
+        .collect()
 }
 
 pub fn reshelve(server: &Arc<Server>) {
@@ -83,7 +91,9 @@ pub fn new_folders(server: &Server) -> Vec<PathBuf> {
 pub async fn folders(State(server): State<Arc<Server>>, Signed(me): Signed) -> Result<Json<Vec<Value>>, Fail> {
     admin(&me)?;
     let photos = server.home.photos.clone();
-    let rows = new_folders(&server).into_iter().map(|folder| json!({ "folder": folder.strip_prefix(&photos).unwrap_or(&folder).to_string_lossy() }));
+    let rows = new_folders(&server)
+        .into_iter()
+        .map(|folder| json!({ "folder": folder.strip_prefix(&photos).unwrap_or(&folder).to_string_lossy() }));
     Ok(Json(rows.collect()))
 }
 
@@ -94,26 +104,34 @@ pub struct Made {
     folder: Option<String>,
 }
 
-pub async fn add(State(server): State<Arc<Server>>, Signed(me): Signed, Json(made): Json<Made>) -> Result<Response, Fail> {
+pub async fn add(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(made): Json<Made>,
+) -> Result<Response, Fail> {
     let folder = match (&made.folder, made.name.as_deref().map(str::trim)) {
         (Some(folder), _) => {
             admin(&me)?;
             let folder = server.home.photos.join(crate::send::folder_in(folder)?);
             if !new_folders(&server).contains(&folder) {
-                return Err(Fail::bad("That folder is not one to take in: it is a library already, or inside one."));
+                return Err(Fail::bad(
+                    "That folder is not one to take in: Numa has it already, or it is inside one Numa has.",
+                ));
             }
             server.store.leave_out(&relative(&server, &folder), false).map_err(Fail::internal)?;
             folder
         }
 
-        (None, Some(_)) if !me.sight.household => return Err(Fail(StatusCode::FORBIDDEN, "Only the household adds libraries to the photos folder.".into())),
+        (None, Some(_)) if !me.sight.household => {
+            return Err(Fail(StatusCode::FORBIDDEN, "Only the household adds folders to the photos folder.".into()))
+        }
         (None, Some(name)) if plain(name) => {
             let year = made.year.as_deref().map(str::trim).filter(|year| !year.is_empty());
             if year.is_some_and(|year| !self::year(year)) {
                 return Err(Fail::bad("A year is four digits."));
             }
             if year.is_none() && self::year(name) {
-                return Err(Fail::bad("Four digits alone are a year's folder; give the library a name."));
+                return Err(Fail::bad("Four digits alone are a year's folder; give the folder a name."));
             }
             let folder = year.map_or(server.home.photos.clone(), |year| server.home.photos.join(year)).join(name);
             if folder.exists() {
@@ -122,7 +140,7 @@ pub async fn add(State(server): State<Arc<Server>>, Signed(me): Signed, Json(mad
             std::fs::create_dir_all(&folder).map_err(Fail::internal)?;
             folder
         }
-        _ => return Err(Fail::bad("A library's name is one plain name.")),
+        _ => return Err(Fail::bad("A folder's name is one plain name.")),
     };
     let taking = server.clone();
     let library = tokio::task::spawn_blocking(move || take_in(&taking, folder)).await.map_err(Fail::internal)??;
@@ -135,17 +153,27 @@ pub struct Renamed {
     name: String,
 }
 
-pub async fn rename(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(renamed): Json<Renamed>) -> Result<Json<Value>, Fail> {
-    let library = server.home.libraries(&me).into_iter().find(|library| library.id == id).ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such library.".into()))?;
+pub async fn rename(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(renamed): Json<Renamed>,
+) -> Result<Json<Value>, Fail> {
+    let library = server
+        .home
+        .libraries(&me)
+        .into_iter()
+        .find(|library| library.id == id)
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()))?;
     if !may_manage(&server, &me, &library) {
         return Err(refused());
     }
     if !library.path.starts_with(&server.home.photos) {
-        return Err(Fail::bad("A Sent Home library is named after its account."));
+        return Err(Fail::bad("A Sent Home folder is named after its account."));
     }
     let name = renamed.name.trim().to_string();
     if !plain(&name) || (library.path.parent() == Some(server.home.photos.as_path()) && year(&name)) {
-        return Err(Fail::bad("A library's name is one plain name."));
+        return Err(Fail::bad("A folder's name is one plain name."));
     }
     let home = server.clone();
     server
@@ -183,16 +211,38 @@ pub struct Kept {
     label: numa_io::catalog::Label,
     #[serde(default)]
     info: numa_io::catalog::Info,
+
+    #[serde(default)]
+    time: String,
 }
 
 pub fn keep(catalog: &Catalog, photo: &Photo, author: Option<String>) -> Kept {
     let names = catalog.albums_of(&[photo.id]).unwrap_or_default().remove(&photo.id).unwrap_or_default();
-    let albums = catalog.albums().unwrap_or_default().into_iter().filter(|(_, name)| names.contains(name)).map(|(key, _)| key).collect();
+    let albums = catalog
+        .albums()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, name)| names.contains(name))
+        .map(|(key, _)| key)
+        .collect();
     let edits = catalog.edits_json(photo.id).ok().flatten();
     let caption = catalog.caption(photo.id).ok().flatten();
     let chapters = catalog.chapters_of(photo.id).unwrap_or_default();
     let info = catalog.info(photo.id).unwrap_or_default();
-    Kept { rating: photo.rating, flag: crate::photos::flag_name(photo.flag).into(), edits, albums, author, photo: photo.id, caption, chapters, label: photo.label, info }
+    let time = numa_io::catalog::SetTime::text(catalog.time_of(photo.id).ok().flatten().as_ref());
+    Kept {
+        rating: photo.rating,
+        flag: crate::photos::flag_name(photo.flag).into(),
+        edits,
+        albums,
+        author,
+        photo: photo.id,
+        caption,
+        chapters,
+        label: photo.label,
+        info,
+        time,
+    }
 }
 
 impl Kept {
@@ -230,8 +280,19 @@ fn keep_jpeg(server: &Arc<Server>, library: Library, raw: Photo) -> Result<(), S
     let author = server.store.author(library.id, &path);
     let held = raw.clone();
     let kept = server.home.blocking(move |catalog| keep(catalog, &held, author)).ok_or("the catalog did not answer")?;
-    let twins: Vec<Photo> = server.home.with_twins(&[raw.id]).into_iter().filter(|id| *id != raw.id).filter_map(|id| server.home.any_photo(id)).collect();
-    let camera = twins.iter().find(|twin| matches!(twin.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("jpg" | "jpeg")));
+    let twins: Vec<Photo> = server
+        .home
+        .with_twins(&[raw.id])
+        .into_iter()
+        .filter(|id| *id != raw.id)
+        .filter_map(|id| server.home.any_photo(id))
+        .collect();
+    let camera = twins.iter().find(|twin| {
+        matches!(
+            twin.path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref(),
+            Some("jpg" | "jpeg")
+        )
+    });
     if let (Some(twin), None) = (camera, kept.edits.as_ref()) {
 
         let (id, at) = (twin.id, twin.path.clone());
@@ -245,7 +306,8 @@ fn keep_jpeg(server: &Arc<Server>, library: Library, raw: Photo) -> Result<(), S
     }
     let edits = match &kept.edits {
         Some(edits) => edits.clone(),
-        None => serde_json::to_string(&numa_core::document::Document::new(raw.path.to_string_lossy().into_owned())).map_err(|err| err.to_string())?,
+        None => serde_json::to_string(&numa_core::document::Document::new(raw.path.to_string_lossy().into_owned()))
+            .map_err(|err| err.to_string())?,
     };
     let image = numa_io::thumbs::render(&raw.path, u32::MAX, &edits)?;
 
@@ -264,7 +326,9 @@ pub fn give(catalog: &Catalog, id: i64, path: &FilePath, kept: &Kept) {
     if let Ok(flag) = crate::photos::flag_from(&kept.flag) {
         let _ = catalog.set_flag(id, flag);
     }
-    if let Some(mut document) = kept.edits.as_deref().and_then(|edits| serde_json::from_str::<numa_core::document::Document>(edits).ok()) {
+    if let Some(mut document) =
+        kept.edits.as_deref().and_then(|edits| serde_json::from_str::<numa_core::document::Document>(edits).ok())
+    {
         document.source.path = path.to_string_lossy().into_owned();
         document.moment = None;
         let _ = catalog.save_edits(id, &document);
@@ -278,6 +342,9 @@ pub fn give(catalog: &Catalog, id: i64, path: &FilePath, kept: &Kept) {
 
     let _ = catalog.set_label(id, kept.label);
     let _ = catalog.set_info(id, &kept.info);
+    if let Some(time) = numa_io::catalog::SetTime::parse(&kept.time) {
+        let _ = catalog.set_time(&[id], time.seconds, Some(time.zone.as_deref().unwrap_or_default()));
+    }
 
     for key in &kept.chapters {
         if let Ok(Some(chapter)) = catalog.chapter(key) {
@@ -355,8 +422,11 @@ pub fn trash(server: &Arc<Server>, photos: Vec<(Library, Photo)>) -> usize {
         let author = authors.get(&(library.id, path.clone())).cloned();
         let held = photo.clone();
         let Some(kept) = server.home.blocking(move |catalog| keep(catalog, &held, author)) else { continue };
-        let Ok(row) = server.store.trash(library.id, &path, &serde_json::to_string(&kept).unwrap_or_default()) else { continue };
-        let row = crate::store::Trashed { id: row, library: library.id, path: path.clone(), kept: String::new(), at: 0 };
+        let Ok(row) = server.store.trash(library.id, &path, &serde_json::to_string(&kept).unwrap_or_default()) else {
+            continue;
+        };
+        let row =
+            crate::store::Trashed { id: row, library: library.id, path: path.clone(), kept: String::new(), at: 0 };
         if let Err(err) = move_file(&photo.path, &in_trash(&library, &row)) {
             log::warn!("{}: {err}", photo.path.display());
             server.store.untrash(row.id);
@@ -403,7 +473,8 @@ pub fn empty_old(server: &Server) -> usize {
 }
 
 fn its_trash(server: &Server, me: &Account) -> Vec<(Library, crate::store::Trashed)> {
-    let libraries: Vec<Library> = server.home.libraries(me).into_iter().filter(|library| may_manage(server, me, library)).collect();
+    let libraries: Vec<Library> =
+        server.home.libraries(me).into_iter().filter(|library| may_manage(server, me, library)).collect();
     server
         .store
         .trashed()
@@ -429,17 +500,27 @@ pub async fn embedded(server: &Server, path: PathBuf, edge: u32) -> Result<Respo
             false => numa_io::raw::load_thumbnail(&path, edge)?,
         };
         let mut bytes = Vec::new();
-        image::DynamicImage::ImageRgb8(image).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg).map_err(|err| err.to_string())?;
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
+            .map_err(|err| err.to_string())?;
         Ok(bytes)
     })
     .await
     .map_err(Fail::internal)?
     .map_err(Fail::unreadable)?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=3600")], bytes)
+        .into_response())
 }
 
-pub async fn thumb(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>) -> Result<Response, Fail> {
-    let (library, row) = its_trash(&server, &me).into_iter().find(|(_, row)| row.id == id).ok_or_else(|| Fail(StatusCode::NOT_FOUND, "That is not in the trash.".into()))?;
+pub async fn thumb(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+) -> Result<Response, Fail> {
+    let (library, row) = its_trash(&server, &me)
+        .into_iter()
+        .find(|(_, row)| row.id == id)
+        .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "That is not in the trash.".into()))?;
     embedded(&server, in_trash(&library, &row), 320).await
 }
 
@@ -448,8 +529,13 @@ pub struct Ids {
     pub ids: Vec<i64>,
 }
 
-pub async fn restore(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Ids>) -> Result<Json<Value>, Fail> {
-    let rows: Vec<(Library, crate::store::Trashed)> = its_trash(&server, &me).into_iter().filter(|(_, row)| asked.ids.contains(&row.id)).collect();
+pub async fn restore(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Ids>,
+) -> Result<Json<Value>, Fail> {
+    let rows: Vec<(Library, crate::store::Trashed)> =
+        its_trash(&server, &me).into_iter().filter(|(_, row)| asked.ids.contains(&row.id)).collect();
     let working = server.clone();
     let restored = tokio::task::spawn_blocking(move || put_back(&working, rows)).await.map_err(Fail::internal)?;
     Ok(Json(json!({ "restored": restored.len() })))
@@ -460,10 +546,16 @@ pub struct Paths {
     paths: Vec<String>,
 }
 
-pub async fn restore_paths(State(server): State<Arc<Server>>, Signed(me): Signed, Path(id): Path<i64>, Json(asked): Json<Paths>) -> Result<Json<Value>, Fail> {
+pub async fn restore_paths(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Path(id): Path<i64>,
+    Json(asked): Json<Paths>,
+) -> Result<Json<Value>, Fail> {
     let mut rows: Vec<(Library, crate::store::Trashed)> = Vec::new();
     for (library, row) in its_trash(&server, &me) {
-        if library.id == id && asked.paths.contains(&row.path) && !rows.iter().any(|(_, taken)| taken.path == row.path) {
+        if library.id == id && asked.paths.contains(&row.path) && !rows.iter().any(|(_, taken)| taken.path == row.path)
+        {
             rows.push((library, row));
         }
     }
@@ -491,7 +583,12 @@ fn put_back(server: &Arc<Server>, rows: Vec<(Library, crate::store::Trashed)>) -
     landed.into_iter().filter_map(|(library, to)| Some((server.home.at(&to)?, within(&library, &to)))).collect()
 }
 
-pub fn move_photos(server: &Arc<Server>, photos: Vec<(Library, Photo)>, target: &Library, to: impl Fn(&Library, &Photo) -> PathBuf) -> usize {
+pub fn move_photos(
+    server: &Arc<Server>,
+    photos: Vec<(Library, Photo)>,
+    target: &Library,
+    to: impl Fn(&Library, &Photo) -> PathBuf,
+) -> usize {
     let authors = server.store.authors();
     let mut landed = Vec::new();
     let mut left = HashSet::new();
@@ -526,21 +623,31 @@ pub fn move_photos(server: &Arc<Server>, photos: Vec<(Library, Photo)>, target: 
 fn archive(server: &Server, me: &Account, ids: &[i64]) -> Result<Vec<Library>, Fail> {
     admin(me)?;
     if ids.is_empty() {
-        return Err(Fail::bad("Choose a library first."));
+        return Err(Fail::bad("Choose a folder first."));
     }
     let libraries = server.home.libraries(me);
     ids.iter()
         .map(|id| {
-            let library = libraries.iter().find(|library| library.id == *id).cloned().ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such library.".into()))?;
+            let library = libraries
+                .iter()
+                .find(|library| library.id == *id)
+                .cloned()
+                .ok_or_else(|| Fail(StatusCode::NOT_FOUND, "There is no such folder.".into()))?;
             match library.path.starts_with(&server.home.photos) {
                 true => Ok(library),
-                false => Err(Fail::bad("A Sent Home library belongs to its account; it is not left out, deleted or combined.")),
+                false => Err(Fail::bad(
+                    "A Sent Home folder belongs to its account; it is not left out, deleted or combined.",
+                )),
             }
         })
         .collect()
 }
 
-pub async fn remove_libraries(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Ids>) -> Result<Json<Value>, Fail> {
+pub async fn remove_libraries(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Ids>,
+) -> Result<Json<Value>, Fail> {
     let libraries = archive(&server, &me, &asked.ids)?;
     for library in &libraries {
         server.store.leave_out(&relative(&server, &library.path), true).map_err(Fail::internal)?;
@@ -559,7 +666,9 @@ fn drop_folder(server: &Server, library: &Library) -> Result<(), String> {
     let folder = relative(server, &library.path);
     let id = server.store.drop_library(&folder)?;
     let to = library_trash(server, id, &folder);
-    if let Err(err) = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&library.path, &to)) {
+    if let Err(err) =
+        to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&library.path, &to))
+    {
         server.store.undrop(id);
         return Err(format!("{}: {err}", library.path.display()));
     }
@@ -569,11 +678,18 @@ fn drop_folder(server: &Server, library: &Library) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn delete_libraries(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Ids>) -> Result<Json<Value>, Fail> {
+pub async fn delete_libraries(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Ids>,
+) -> Result<Json<Value>, Fail> {
     let libraries = archive(&server, &me, &asked.ids)?;
     let working = server.clone();
     let trashed = tokio::task::spawn_blocking(move || {
-        let done = libraries.iter().filter(|library| drop_folder(&working, library).map_err(|err| log::warn!("{err}")).is_ok()).count();
+        let done = libraries
+            .iter()
+            .filter(|library| drop_folder(&working, library).map_err(|err| log::warn!("{err}")).is_ok())
+            .count();
         reshelve(&working);
         done
     })
@@ -602,7 +718,11 @@ pub struct Combined {
     into: i64,
 }
 
-pub async fn combine(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Combined>) -> Result<Json<Value>, Fail> {
+pub async fn combine(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Combined>,
+) -> Result<Json<Value>, Fail> {
     let target = archive(&server, &me, &[asked.into])?.remove(0);
     let ids: Vec<i64> = asked.ids.into_iter().filter(|id| *id != target.id).collect();
     let from = archive(&server, &me, &ids)?;
@@ -613,7 +733,13 @@ pub async fn combine(State(server): State<Arc<Server>>, Signed(me): Signed, Json
         for library in from {
             let photos = server.home.files(library.id).into_iter().map(|photo| (library.clone(), photo)).collect();
             moved += move_photos(&server, photos, &target, |library, photo| {
-                target.path.join(photo.path.parent().and_then(|dir| dir.strip_prefix(&library.path).ok()).unwrap_or(FilePath::new("")))
+                target.path.join(
+                    photo
+                        .path
+                        .parent()
+                        .and_then(|dir| dir.strip_prefix(&library.path).ok())
+                        .unwrap_or(FilePath::new("")),
+                )
             });
             let removed = server.store.removed(library.id);
             for file in files_under(&library.path) {
@@ -649,9 +775,14 @@ pub async fn dropped(State(server): State<Arc<Server>>, Signed(me): Signed) -> R
     Ok(Json(rows.collect()))
 }
 
-pub async fn undrop(State(server): State<Arc<Server>>, Signed(me): Signed, Json(asked): Json<Ids>) -> Result<Json<Value>, Fail> {
+pub async fn undrop(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Json(asked): Json<Ids>,
+) -> Result<Json<Value>, Fail> {
     admin(&me)?;
-    let rows: Vec<(i64, String, i64)> = server.store.dropped().into_iter().filter(|(id, ..)| asked.ids.contains(id)).collect();
+    let rows: Vec<(i64, String, i64)> =
+        server.store.dropped().into_iter().filter(|(id, ..)| asked.ids.contains(id)).collect();
     let working = server.clone();
     let restored = tokio::task::spawn_blocking(move || {
         let server = working;
@@ -663,7 +794,9 @@ pub async fn undrop(State(server): State<Arc<Server>>, Signed(me): Signed, Json(
                 log::warn!("{}: a folder of that name is there again", to.display());
                 continue;
             }
-            if let Err(err) = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&from, &to)) {
+            if let Err(err) =
+                to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&from, &to))
+            {
                 log::warn!("{}: {err}", from.display());
                 continue;
             }
@@ -708,7 +841,8 @@ mod tests {
     #[test]
     fn a_twin_keeps_its_own_label_and_info_under_an_unlabelled_raw() {
         use numa_io::catalog::{Info, Label};
-        let raw: Kept = serde_json::from_value(json!({ "rating": 3, "flag": "none", "edits": null, "albums": [] })).unwrap();
+        let raw: Kept =
+            serde_json::from_value(json!({ "rating": 3, "flag": "none", "edits": null, "albums": [] })).unwrap();
         let own = Info { title: "The JPEG's".into(), ..Info::default() };
         let given = raw.onto_twin(Label::Green, own.clone());
         assert_eq!((given.rating, given.label, given.info.title.as_str()), (3, Label::Green, "The JPEG's"));

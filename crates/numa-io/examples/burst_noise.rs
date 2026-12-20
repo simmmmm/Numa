@@ -42,7 +42,8 @@ fn main() -> Result<(), String> {
     for by in (BLOCK..merged.height as usize - 2 * BLOCK).step_by(BLOCK) {
         for bx in (BLOCK..width - 2 * BLOCK).step_by(BLOCK) {
             let (mean, spread) = block(&first.data, bx, by);
-            let still = (0..BLOCK).all(|y| (0..BLOCK).all(|x| given[(by + y) * width + bx + x] > paths.len() as f32 - 0.5));
+            let still =
+                (0..BLOCK).all(|y| (0..BLOCK).all(|x| given[(by + y) * width + bx + x] > paths.len() as f32 - 0.5));
             if given_at.is_none() && (0.08..0.5).contains(&mean) && spread / mean < best && still {
                 (best, at) = (spread / mean, (bx, by));
             }

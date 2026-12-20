@@ -4,7 +4,7 @@
 # client; a word missing on a client counts as a difference (dev/parity.py).
 
 [album page]
-No Photographs Yet
+No Photos Yet
 Begin with
 A Trip
 A Wedding
@@ -40,7 +40,8 @@ The Route
 Add a Place…
 A Link to the Trip
 Shows the Route and the Places
-Follows the Trip
+Shows Where Each Photo Was Taken
+Changes not published
 Copy Link
 
 [album export]
@@ -82,7 +83,6 @@ Taken that day
 Taken on these days
 Taken during the trip
 Select None
-Nothing Else from These Days
-Photographs from other days come in with Add to Album.
+Nothing Else to Add
 Drag photos here, or use Add Photos…
 Taken on its days

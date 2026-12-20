@@ -14,13 +14,26 @@ pub(super) fn offer(state: &App) {
     if home_sync::photos_root(state).as_ref() == Some(&root) {
         return;
     }
-    let kept: Vec<PathBuf> = state.catalog.libraries().unwrap_or_default().into_iter().filter(|library| home_sync::is_synced(state, library.id)).map(|library| library.path).collect();
+    let kept: Vec<PathBuf> = state
+        .catalog
+        .libraries()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|library| home_sync::is_synced(state, library.id))
+        .map(|library| library.path)
+        .collect();
     let state = state.clone();
     glib::spawn_future_local(async move {
         glib::timeout_future_seconds(8).await;
         let looked = root.clone();
         let (folders, size) = gio::spawn_blocking(move || {
-            let inside = std::fs::read_dir(&looked).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+            let inside = std::fs::read_dir(&looked)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect();
             let folders = sync::old_folders(inside, &kept);
             let size: u64 = folders.iter().map(|folder| preferences::folder_size(folder, &[])).sum();
             (folders, size)
@@ -40,7 +53,7 @@ fn ask(state: &App, root: &Path, folders: Vec<PathBuf>, size: u64) {
         count => format!("{count} folders"),
     };
     let body = format!(
-        "{} holds {many} from an earlier Numa, {}. Your libraries are shown here without them.\n\nMove to Trash first checks that {} has every photograph in a folder, and a folder where it does not stays. It gives the space back when the trash is emptied, and can be undone until then. Nothing changes unless you choose it, and this is asked once.",
+        "{} holds {many} from an earlier Numa, {}. Your folders are shown here without them.\n\nMove to Trash first checks that {} has every photograph in a folder, and a folder where it does not stays. It gives the space back when the trash is emptied, and can be undone until then. Nothing changes unless you choose it, and this is asked once.",
         root.display(),
         glib::format_size(size),
         home::NUMA_HOME,
@@ -72,8 +85,17 @@ async fn all_at_home(state: &App) -> Result<Vec<Print>, Failure> {
     let listed = home::curl(sync::list_libraries(&account.address), account.header(), &home::Running::default()).await;
     let mut all = Vec::new();
     for library in sync::libraries(&listed)? {
-        let photos = home::curl(sync::list_photos(&account.address, &library.id, 0), account.header(), &home::Running::default()).await;
-        all.extend(sync::photos(&photos)?.into_iter().map(|photo| Print { path: photo.path, size: photo.size, held: Held::Home(photo.id) }));
+        let photos = home::curl(
+            sync::list_photos(&account.address, &library.id, 0),
+            account.header(),
+            &home::Running::default(),
+        )
+        .await;
+        all.extend(sync::photos(&photos)?.into_iter().map(|photo| Print {
+            path: photo.path,
+            size: photo.size,
+            held: Held::Home(photo.id),
+        }));
     }
     Ok(all)
 }
@@ -105,7 +127,11 @@ fn to_trash(state: &App, folders: Vec<PathBuf>) {
             let row = libraries.iter().find(|library| library.path == folder);
             if let Some(library) = row {
                 if home_sync::is_linked(&state, library.id) && !home_sync::a_round_of(&state, library).await {
-                    state.toast(&format!("{} stays: {} could not be reached for all of it", folder.display(), home::NUMA_HOME));
+                    state.toast(&format!(
+                        "{} stays: {} could not be reached for all of it",
+                        folder.display(),
+                        home::NUMA_HOME
+                    ));
                     said = true;
                     continue;
                 }
@@ -136,7 +162,11 @@ fn to_trash(state: &App, folders: Vec<PathBuf>) {
                 }
             }
             let trashed = folder.clone();
-            if let Ok(Err(err)) = gio::spawn_blocking(move || gio::File::for_path(&trashed).trash(gio::Cancellable::NONE).map_err(|err| err.to_string())).await {
+            if let Ok(Err(err)) = gio::spawn_blocking(move || {
+                gio::File::for_path(&trashed).trash(gio::Cancellable::NONE).map_err(|err| err.to_string())
+            })
+            .await
+            {
                 state.toast(&format!("{}: {err}", folder.display()));
                 said = true;
             }
@@ -166,12 +196,16 @@ fn move_to(state: &App, folders: Vec<PathBuf>, to: PathBuf) {
             }
             let row = libraries.iter().find(|library| library.path == folder);
 
-            if let Some((library, link)) = row.and_then(|library| Some((library, home_sync::linked(&state, library.id)?))) {
+            if let Some((library, link)) =
+                row.and_then(|library| Some((library, home_sync::linked(&state, library.id)?)))
+            {
                 home_sync::keep(&state, library.id, &Link { way: Some(sync::way(&link, true)), ..link });
             }
             let (from, into) = (folder.clone(), target.clone());
             let label = format!("Moving {}\u{2026}", name.to_string_lossy());
-            let went = busy(&state, &label, move || home_sync::move_folder(&from, &into)).await.unwrap_or_else(|_| Err("The move stopped".to_string()));
+            let went = busy(&state, &label, move || home_sync::move_folder(&from, &into))
+                .await
+                .unwrap_or_else(|_| Err("The move stopped".to_string()));
             if let Err(err) = went {
                 state.toast(&err);
                 continue;

@@ -8,9 +8,11 @@ impl Catalog {
         let (open, local) = self.photo(photo_id).ok()?;
         let (chips, grid): (String, Vec<u8>) = open
             .conn
-            .query_row("SELECT chips, grid FROM found WHERE photo_id = ?1 AND asked = ?2", params![local, asked], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(
+                "SELECT chips, grid FROM found WHERE photo_id = ?1 AND asked = ?2",
+                params![local, asked],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .ok()?;
         let mut chips: crate::masks::Chips = serde_json::from_str(&chips).ok()?;
         chips.grid = grid_from(&grid)?;
@@ -34,9 +36,11 @@ impl Catalog {
         let (open, local) = self.photo(photo_id).ok()?;
         let (scene, grid): (String, Vec<u8>) = open
             .conn
-            .query_row("SELECT scene, grid FROM auto_read WHERE photo_id = ?1 AND asked = ?2", params![local, asked], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(
+                "SELECT scene, grid FROM auto_read WHERE photo_id = ?1 AND asked = ?2",
+                params![local, asked],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .ok()?;
         let mut scene: numa_render::auto::scene::Scene = serde_json::from_str(&scene).ok()?;
         scene.classes = grid_from(&grid)?;
@@ -58,10 +62,7 @@ impl Catalog {
 
     pub fn faces_in(&self, photo_id: i64) -> Option<u32> {
         let (open, local) = self.photo(photo_id).ok()?;
-        open.conn
-            .query_row("SELECT faces FROM analysis WHERE photo_id = ?1", [local], |row| row.get(0))
-            .ok()
-            .flatten()
+        open.conn.query_row("SELECT faces FROM analysis WHERE photo_id = ?1", [local], |row| row.get(0)).ok().flatten()
     }
 }
 
@@ -75,7 +76,8 @@ fn grid_blob((width, height, cells): &(usize, usize, Vec<u8>)) -> Result<Vec<u8>
 
 fn grid_from(blob: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     let (size, cells) = blob.split_at_checked(8)?;
-    let (width, height) = (u32::from_le_bytes(size[..4].try_into().ok()?), u32::from_le_bytes(size[4..].try_into().ok()?));
+    let (width, height) =
+        (u32::from_le_bytes(size[..4].try_into().ok()?), u32::from_le_bytes(size[4..].try_into().ok()?));
     let mut raw = Vec::new();
     std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(cells), &mut raw).ok()?;
     (raw.len() == width as usize * height as usize).then_some((width as usize, height as usize, raw))

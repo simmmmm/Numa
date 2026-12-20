@@ -38,7 +38,17 @@ struct Node {
 impl Node {
     fn new(name: &str, level: Level, parent: &str) -> Self {
         let key = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
-        Node { name: name.to_string(), level, key, count: 0, ids: Vec::new(), latitude: 0.0, longitude: 0.0, area: [180.0, 90.0, -180.0, -90.0], kids: Vec::new() }
+        Node {
+            name: name.to_string(),
+            level,
+            key,
+            count: 0,
+            ids: Vec::new(),
+            latitude: 0.0,
+            longitude: 0.0,
+            area: [180.0, 90.0, -180.0, -90.0],
+            kids: Vec::new(),
+        }
     }
 
     fn take(&mut self, id: i64, latitude: f64, longitude: f64) {
@@ -46,7 +56,12 @@ impl Node {
         if self.ids.len() < 3 {
             self.ids.push(id);
         }
-        self.area = [self.area[0].min(longitude), self.area[1].min(latitude), self.area[2].max(longitude), self.area[3].max(latitude)];
+        self.area = [
+            self.area[0].min(longitude),
+            self.area[1].min(latitude),
+            self.area[2].max(longitude),
+            self.area[3].max(latitude),
+        ];
     }
 
     fn find(&self, key: &str) -> Option<&Node> {
@@ -97,8 +112,14 @@ fn tree(points: &[(i64, f64, f64, &Town)]) -> Vec<Node> {
             }
         }
         match node.level {
-            Level::Town => (node.latitude, node.longitude) = (node.latitude / node.count as f64, node.longitude / node.count as f64),
-            _ => (node.latitude, node.longitude) = node.kids.first().map_or((0.0, 0.0), |kid| (kid.latitude, kid.longitude)),
+            Level::Town => {
+                (node.latitude, node.longitude) =
+                    (node.latitude / node.count as f64, node.longitude / node.count as f64)
+            }
+            _ => {
+                (node.latitude, node.longitude) =
+                    node.kids.first().map_or((0.0, 0.0), |kid| (kid.latitude, kid.longitude))
+            }
         }
     }
     countries.iter_mut().for_each(finish);
@@ -109,10 +130,12 @@ fn tree(points: &[(i64, f64, f64, &Town)]) -> Vec<Node> {
 fn shown_at(tree: &[Node], zoom: f64) -> Vec<Vec<&Node>> {
     let at = |node: &Node| map_view::world_pixel(node.latitude, node.longitude, zoom);
     let apart = |kids: &[Node]| {
-        kids.iter().enumerate().all(|(i, a)| kids[i + 1..].iter().all(|b| {
-            let ((ax, ay), (bx, by)) = (at(a), at(b));
-            (ax - bx).hypot(ay - by) >= APART
-        }))
+        kids.iter().enumerate().all(|(i, a)| {
+            kids[i + 1..].iter().all(|b| {
+                let ((ax, ay), (bx, by)) = (at(a), at(b));
+                (ax - bx).hypot(ay - by) >= APART
+            })
+        })
     };
     let mut shown: Vec<&Node> = Vec::new();
     fn visit<'a>(node: &'a Node, zoom: f64, apart: &dyn Fn(&[Node]) -> bool, shown: &mut Vec<&'a Node>) {
@@ -127,7 +150,7 @@ fn shown_at(tree: &[Node], zoom: f64) -> Vec<Vec<&Node>> {
         }
     }
     tree.iter().for_each(|node| visit(node, zoom, &apart, &mut shown));
-    shown.sort_by(|a, b| b.count.cmp(&a.count));
+    shown.sort_by_key(|node| std::cmp::Reverse(node.count));
     let mut stacks: Vec<((f64, f64), Vec<&Node>)> = Vec::new();
     for node in shown {
         let (x, y) = at(node);
@@ -236,7 +259,8 @@ pub(super) fn count_at_start(state: &App) {
     let all = photographs(state);
     log::info!("Places: {} ms reading {} photographs on the main thread", started.elapsed().as_millis(), all.len());
     let again = glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || count_at_start(&state)
     );
     if !spots::read(state, &all, again) {
@@ -245,7 +269,8 @@ pub(super) fn count_at_start(state: &App) {
 }
 
 fn tally(state: &App, page: &Page, all: &[Photo]) {
-    let towns: std::collections::HashSet<(&str, &str)> = all.iter().filter_map(spots::town_of).map(|town| (town.name.as_str(), town.country.as_str())).collect();
+    let towns: std::collections::HashSet<(&str, &str)> =
+        all.iter().filter_map(spots::town_of).map(|town| (town.name.as_str(), town.country.as_str())).collect();
     if page.towns.replace(Some(towns.len())) != Some(towns.len()) {
         sidebar::fill(state);
     }
@@ -271,6 +296,7 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let none = gtk::Label::new(None);
     none.set_xalign(0.0);
     none.set_wrap(true);
+    none.add_css_class("body");
     none.add_css_class("caption");
     none.add_css_class("dim-label");
     none.set_visible(false);
@@ -298,7 +324,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     let overlay = gtk::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_child(Some(&stage));
-    let quick: Vec<gtk::ToggleButton> = ["All", "Picks", "★ 3+"].iter().map(|label| gtk::ToggleButton::with_label(label)).collect();
+    let quick: Vec<gtk::ToggleButton> =
+        ["All", "Picks", "★ 3+"].iter().map(|label| gtk::ToggleButton::with_label(label)).collect();
     let year = gtk::MenuButton::new();
     year.set_label("All Years");
     let chips = chip_row();
@@ -351,7 +378,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
     for (at, chip) in page.quick.iter().enumerate() {
         chip.set_focus_on_click(false);
         chip.connect_toggled(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |chip| {
                 let Some(page) = current() else { return };
                 if state.applying.get() {
@@ -370,7 +398,8 @@ pub(super) fn build(state: &App) -> gtk::Box {
         ));
     }
     page.list.connect_row_activated(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, row| {
             let Some(page) = current() else { return };
             let key = page.rows.borrow().iter().find(|(one, _)| one == row).map(|(_, key)| key.clone());
@@ -388,30 +417,24 @@ pub(super) fn build(state: &App) -> gtk::Box {
 }
 
 fn bare(state: &App) -> adw::StatusPage {
-    let bare = adw::StatusPage::new();
-    bare.set_icon_name(Some("map-symbolic"));
-    bare.set_title("No Places Yet");
-    bare.set_description(Some("None of these photographs says where it was taken. Photographs from a phone, or a camera with GPS, appear here on their own."));
-    let look = primary_button("Look Again");
-    look.add_css_class("pill");
-    look.set_halign(gtk::Align::Center);
-    look.connect_clicked(glib::clone!(
-        #[strong] state,
-        move |_| fill(&state)
-    ));
-    bare.set_child(Some(&look));
-    bare
+    let state = state.clone();
+    empty_page(numa::io::pages::Page::Places, move |action| match action {
+        numa::io::pages::Action::AddTrack => {
+            let _ = state.stack.activate_action("win.places-track", None);
+        }
+        _ => fill(&state),
+    })
 }
 
 fn note(state: &App) -> (adw::StatusPage, Coming, gtk::Button) {
-    let note = adw::StatusPage::new();
-    note.set_title("Places");
+    let note = empty_page(numa::io::pages::Page::GettingMap, |_| {});
     let world = Coming::new(gtk::Align::Center);
     let again = primary_button("Try Again");
     again.add_css_class("pill");
     again.set_halign(gtk::Align::Center);
     again.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if let Some(page) = current() {
                 bring(&state);
@@ -484,16 +507,21 @@ fn liked(photo: &Photo) -> bool {
 fn fill(state: &App) {
     let Some(page) = current() else { return };
     let all = photographs(state);
-    let looking = spots::read(state, &all, glib::clone!(
-        #[strong] state,
-        move || {
-            if state.stack.visible_child_name().as_deref() == Some("places") {
-                fill(&state);
-            }
+    let looking = spots::read(
+        state,
+        &all,
+        glib::clone!(
+            #[strong]
+            state,
+            move || {
+                if state.stack.visible_child_name().as_deref() == Some("places") {
+                    fill(&state);
+                }
 
-            bring(&state);
-        }
-    ));
+                bring(&state);
+            }
+        ),
+    );
     let chips = page.chips.borrow().clone();
     let shown: Vec<&Photo> = all
         .iter()
@@ -509,7 +537,9 @@ fn fill(state: &App) {
     let mut points = Vec::new();
     for photo in shown.iter().filter(|photo| liked(photo)).chain(shown.iter().filter(|photo| !liked(photo))) {
         match spots::spot_of(photo) {
-            Some(Some(spots::Spot { at, town: Some(town) })) => points.push((photo.id, f64::from(at.0), f64::from(at.1), town)),
+            Some(Some(spots::Spot { at, town: Some(town) })) => {
+                points.push((photo.id, f64::from(at.0), f64::from(at.1), town))
+            }
             Some(_) => none += 1,
             None => {}
         }
@@ -532,11 +562,24 @@ fn fill(state: &App) {
     page.none.set_visible(looking || none > 0);
     *page.photos.borrow_mut() = shown.into_iter().map(|photo| (photo.id, photo.clone())).collect();
     *page.tree.borrow_mut() = tree;
-    if page.chosen.borrow().as_ref().is_some_and(|key| !page.tree.borrow().iter().any(|node| node.find(key).is_some())) {
+    if page.chosen.borrow().as_ref().is_some_and(|key| !page.tree.borrow().iter().any(|node| node.find(key).is_some()))
+    {
         page.chosen.replace(None);
         page.pop.popdown();
     }
     page.hollow.set(hollow);
+
+    if let Some(column) = page.list.ancestor(gtk::Box::static_type()) {
+        column.set_visible(!hollow);
+        column.next_sibling().filter(|next| next.is::<gtk::Separator>()).inspect(|line| line.set_visible(!hollow));
+    }
+    let mut over = page.overlay.first_child();
+    while let Some(widget) = over {
+        if ["map-chips", "map-zoom", "map-credit"].iter().any(|class| widget.has_css_class(class)) {
+            widget.set_visible(!hollow);
+        }
+        over = widget.next_sibling();
+    }
     show_chips(state, &page);
     fill_list(state, &page);
     show_map(state, &page);
@@ -573,8 +616,10 @@ fn show_chips(state: &App, page: &Rc<Page>) {
     let popover = gtk::Popover::new();
     popover.set_child(Some(&list));
     list.connect_row_activated(glib::clone!(
-        #[strong] state,
-        #[weak] popover,
+        #[strong]
+        state,
+        #[weak]
+        popover,
         move |_, row| {
             let Some(page) = current() else { return };
             let Some((year, ..)) = usize::try_from(row.index()).ok().and_then(|at| choices.get(at)) else { return };
@@ -596,6 +641,7 @@ fn fill_list(state: &App, page: &Rc<Page>) {
         row.set_activatable(false);
         let none = gtk::Label::new(Some("No photograph here says where it was taken."));
         none.set_wrap(true);
+        none.add_css_class("body");
         none.set_xalign(0.0);
         none.add_css_class("dim-label");
         row.set_child(Some(&none));
@@ -625,7 +671,8 @@ fn fill_list(state: &App, page: &Rc<Page>) {
             fold.set_tooltip_text(Some(&format!("Places in {}", node.name)));
             let key = node.key.clone();
             fold.connect_clicked(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |_| {
                     let Some(page) = current() else { return };
                     {
@@ -666,7 +713,10 @@ fn show_map(state: &App, page: &Rc<Page>) {
         if failed.is_none() {
             bring(state);
         }
-        page.note.set_description(Some(failed.as_deref().unwrap_or("The world once, about 45 MB; it stays on this computer.")));
+        page.note.set_title(if failed.is_some() { "Map Unavailable" } else { "Getting the Map" });
+        page.note.set_description(Some(
+            failed.as_deref().unwrap_or("The world once, about 45 MB; it stays on this computer."),
+        ));
         page.world.line.set_visible(failed.is_none());
         page.again.set_visible(failed.is_some());
         show_coming(page);
@@ -675,6 +725,7 @@ fn show_map(state: &App, page: &Rc<Page>) {
     }
     if page.map.borrow().is_none() {
         let Some((map, markers)) = map_view::new_map() else {
+            page.note.set_title("Map Unavailable");
             page.note.set_description(Some("This computer's libshumate cannot draw the map."));
             page.world.line.set_visible(false);
             page.again.set_visible(false);
@@ -684,7 +735,8 @@ fn show_map(state: &App, page: &Rc<Page>) {
         map.add_css_class("places-map");
         if let Some(viewport) = map.viewport() {
             viewport.connect_zoom_level_notify(glib::clone!(
-                #[strong] state,
+                #[strong]
+                state,
                 move |_| place_soon(&state)
             ));
         }
@@ -732,7 +784,8 @@ fn bring(state: &App) {
         return;
     }
     map_view::bring(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |came| {
             let Some(page) = current() else { return };
             show_coming(&page);
@@ -748,7 +801,10 @@ fn bring(state: &App) {
     glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
         let Some(page) = current() else { return glib::ControlFlow::Break };
 
-        if page.map.borrow().is_none() && numa::io::map::ready(&map_view::file()) && state.stack.visible_child_name().as_deref() == Some("places") {
+        if page.map.borrow().is_none()
+            && numa::io::map::ready(&map_view::file())
+            && state.stack.visible_child_name().as_deref() == Some("places")
+        {
             show_map(&state, &page);
         }
         show_coming(&page);
@@ -789,7 +845,10 @@ fn place(state: &App, page: &Rc<Page>) {
     let Some(viewport) = map.viewport() else { return };
     let tree = page.tree.borrow();
     let shown = shown_at(&tree, viewport.zoom_level());
-    let keyed: Vec<(String, Vec<&Node>)> = shown.into_iter().map(|places| (places.iter().map(|node| node.key.as_str()).collect::<Vec<_>>().join("|"), places)).collect();
+    let keyed: Vec<(String, Vec<&Node>)> = shown
+        .into_iter()
+        .map(|places| (places.iter().map(|node| node.key.as_str()).collect::<Vec<_>>().join("|"), places))
+        .collect();
     let mut markers = page.markers.borrow_mut();
     markers.retain(|(key, marker, _)| {
         let stays = keyed.iter().any(|(wanted, _)| wanted == key);
@@ -825,7 +884,11 @@ fn place(state: &App, page: &Rc<Page>) {
         pin.add_css_class("flat");
         pin.add_css_class("map-pin");
         pin.set_child(Some(&stack));
-        pin.set_tooltip_text(Some(&format!("{}, {}", places.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", "), places::photos(count))));
+        pin.set_tooltip_text(Some(&format!(
+            "{}, {}",
+            places.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", "),
+            places::photos(count)
+        )));
         if chosen.as_deref() == Some(key.as_str()) {
             pin.add_css_class("chosen");
         }
@@ -836,7 +899,8 @@ fn place(state: &App, page: &Rc<Page>) {
             }),
         );
         pin.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 let Some(page) = current() else { return };
                 match keys.as_slice() {
@@ -896,7 +960,8 @@ fn choose(state: &App, page: &Rc<Page>, key: &str, fly: bool) {
 
 fn pop(state: &App, page: &Rc<Page>, map: &libshumate::Map, node: &Node) {
     let photos = page.photos.borrow();
-    let theirs: Vec<&Photo> = photos.values().filter(|photo| spots::town_of(photo).is_some_and(|town| in_place(town, node))).collect();
+    let theirs: Vec<&Photo> =
+        photos.values().filter(|photo| spots::town_of(photo).is_some_and(|town| in_place(town, node))).collect();
     let first = theirs.iter().map(|photo| photo.taken.unwrap_or(photo.mtime)).min();
     let last = theirs.iter().map(|photo| photo.taken.unwrap_or(photo.mtime)).max();
     let said = match places::period(first, last) {
@@ -944,7 +1009,8 @@ fn pop(state: &App, page: &Rc<Page>, map: &libshumate::Map, node: &Node) {
     show.set_halign(gtk::Align::Start);
     let name_of = node.name.clone();
     show.connect_clicked(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let Some(page) = current() else { return };
             page.pop.popdown();
@@ -973,7 +1039,9 @@ fn pop(state: &App, page: &Rc<Page>, map: &libshumate::Map, node: &Node) {
     card.append(&show);
     page.pop.set_child(Some(&card));
     let (x, y) = map_view::pixel(map, node.latitude, node.longitude).unwrap_or_default();
-    let at = map.compute_point(&page.overlay, &gtk::graphene::Point::new(x as f32, y as f32)).map_or((x, y), |point| (f64::from(point.x()), f64::from(point.y())));
+    let at = map
+        .compute_point(&page.overlay, &gtk::graphene::Point::new(x as f32, y as f32))
+        .map_or((x, y), |point| (f64::from(point.x()), f64::from(point.y())));
     page.pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(at.0 as i32 - 16, at.1 as i32 - 16, 32, 32)));
     page.pop.popup();
 }
@@ -994,13 +1062,24 @@ mod tests {
     use super::*;
 
     fn town(name: &str, region: &str, country: &str) -> Town {
-        Town { name: name.into(), latitude: 0.0, longitude: 0.0, region: region.into(), country: country.into(), people: 0 }
+        Town {
+            name: name.into(),
+            latitude: 0.0,
+            longitude: 0.0,
+            region: region.into(),
+            country: country.into(),
+            people: 0,
+        }
     }
 
     #[test]
     fn places_are_countries_then_regions_then_towns() {
-        let (lisbon, porto, braga, oslo) =
-            (town("Lisbon", "Lisbon", "Portugal"), town("Porto", "Norte", "Portugal"), town("Braga", "Norte", "Portugal"), town("Oslo", "Oslo", "Norway"));
+        let (lisbon, porto, braga, oslo) = (
+            town("Lisbon", "Lisbon", "Portugal"),
+            town("Porto", "Norte", "Portugal"),
+            town("Braga", "Norte", "Portugal"),
+            town("Oslo", "Oslo", "Norway"),
+        );
         let points = [
             (1, 38.7, -9.1, &lisbon),
             (2, 41.1, -8.6, &porto),
@@ -1009,10 +1088,16 @@ mod tests {
             (5, 59.9, 10.7, &oslo),
         ];
         let places = tree(&points);
-        assert_eq!(places.iter().map(|node| (node.name.as_str(), node.count)).collect::<Vec<_>>(), [("Portugal", 4), ("Norway", 1)]);
+        assert_eq!(
+            places.iter().map(|node| (node.name.as_str(), node.count)).collect::<Vec<_>>(),
+            [("Portugal", 4), ("Norway", 1)]
+        );
         let portugal = &places[0];
 
-        assert_eq!(portugal.kids.iter().map(|node| (node.name.as_str(), node.count)).collect::<Vec<_>>(), [("Norte", 3), ("Lisbon", 1)]);
+        assert_eq!(
+            portugal.kids.iter().map(|node| (node.name.as_str(), node.count)).collect::<Vec<_>>(),
+            [("Norte", 3), ("Lisbon", 1)]
+        );
         assert!(portugal.kids[1].level == Level::Town && portugal.kids[1].key == "Portugal/Lisbon/Lisbon");
         assert_eq!(portugal.ids, [1, 2, 3], "the first three");
         assert_eq!(portugal.area, [-9.1, 38.7, -8.4, 41.5]);
@@ -1021,6 +1106,9 @@ mod tests {
 
         assert_eq!(shown_at(&places, 1.0).iter().map(|stack| stack.len()).collect::<Vec<_>>(), [1, 1]);
         let near = shown_at(&places, 9.0);
-        assert!(near.iter().flatten().any(|node| node.name == "Braga") && near.iter().flatten().any(|node| node.name == "Lisbon"));
+        assert!(
+            near.iter().flatten().any(|node| node.name == "Braga")
+                && near.iter().flatten().any(|node| node.name == "Lisbon")
+        );
     }
 }

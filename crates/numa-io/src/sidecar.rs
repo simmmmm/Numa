@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use numa_core::document::Document;
 use numa_core::color::WhiteBalance;
+use numa_core::document::Document;
 
 use crate::catalog::{Info, Label};
 use crate::foreign::{self, Settings, Value};
@@ -59,7 +59,9 @@ pub fn read(raw: &Path) -> Option<Sidecar> {
 }
 
 pub fn parse(text: &str) -> Sidecar {
-    let rating = field(text, "xmp:Rating").and_then(|stars| stars.trim().parse::<i32>().ok()).filter(|stars| (1..=5).contains(stars));
+    let rating = field(text, "xmp:Rating")
+        .and_then(|stars| stars.trim().parse::<i32>().ok())
+        .filter(|stars| (1..=5).contains(stars));
     let (edit, ignored) = edit(text).unwrap_or_default();
     Sidecar {
         edit,
@@ -73,21 +75,34 @@ pub fn parse(text: &str) -> Sidecar {
 fn info(text: &str) -> Info {
     let first = |name: &str| bag(text, name).into_iter().next().unwrap_or_default();
     let levels = Info { keywords: bag(text, "lr:hierarchicalSubject"), ..Info::default() }.tidy();
-    let known: std::collections::HashSet<String> = levels.every_level().iter().map(|level| level.to_lowercase()).collect();
-    let flat: Vec<String> = bag(text, "dc:subject").into_iter().filter(|keyword| !known.contains(&keyword.trim().to_lowercase())).collect();
+    let known: std::collections::HashSet<String> =
+        levels.every_level().iter().map(|level| level.to_lowercase()).collect();
+    let flat: Vec<String> =
+        bag(text, "dc:subject").into_iter().filter(|keyword| !known.contains(&keyword.trim().to_lowercase())).collect();
 
     let mut place: Vec<String> = Vec::new();
     for name in ["Iptc4xmpCore:Location", "photoshop:City", "photoshop:State", "photoshop:Country"] {
-        if let Some(part) = field(text, name).map(|part| part.trim().to_string()).filter(|part| !part.is_empty() && !place.contains(part)) {
+        if let Some(part) = field(text, name)
+            .map(|part| part.trim().to_string())
+            .filter(|part| !part.is_empty() && !place.contains(part))
+        {
             place.push(part);
         }
     }
-    Info { title: first("dc:title"), copyright: first("dc:rights"), location: place.join(", "), keywords: levels.keywords }.with_keywords(&flat)
+    Info {
+        title: first("dc:title"),
+        copyright: first("dc:rights"),
+        location: place.join(", "),
+        keywords: levels.keywords,
+    }
+    .with_keywords(&flat)
 }
 
 fn edit(text: &str) -> Option<(Option<Document>, Vec<&'static str>)> {
 
-    if !text.contains(CRS) || field(text, "crs:AlreadyApplied").is_some_and(|applied| applied.eq_ignore_ascii_case("true")) {
+    if !text.contains(CRS)
+        || field(text, "crs:AlreadyApplied").is_some_and(|applied| applied.eq_ignore_ascii_case("true"))
+    {
         return None;
     }
     let (top, nested) = top_level(text);
@@ -103,10 +118,15 @@ fn edit(text: &str) -> Option<(Option<Document>, Vec<&'static str>)> {
         let items = body.contains("<rdf:li");
         match key.as_str() {
             "MaskGroupBasedCorrections" => ignore("masks", items),
-            "PaintBasedCorrections" | "GradientBasedCorrections" | "CircularGradientBasedCorrections" => ignore("local corrections", items),
+            "PaintBasedCorrections" | "GradientBasedCorrections" | "CircularGradientBasedCorrections" => {
+                ignore("local corrections", items)
+            }
             "RetouchAreas" => ignore("healing", items),
 
-            "Look" => ignore("camera profile", field(body, "crs:Name").is_some_and(|name| !name.is_empty() && name != "Adobe Color")),
+            "Look" => ignore(
+                "camera profile",
+                field(body, "crs:Name").is_some_and(|name| !name.is_empty() && name != "Adobe Color"),
+            ),
             _ => {}
         }
     }
@@ -256,7 +276,11 @@ mod tests {
         assert_eq!((wb.temperature, wb.tint), (5900.0, -6.0));
 
         assert!(!edit.curve().is_identity());
-        assert!((edit.curve().value_at(64.0 / 255.0) - 70.0 / 255.0).abs() < 0.02, "{}", edit.curve().value_at(64.0 / 255.0));
+        assert!(
+            (edit.curve().value_at(64.0 / 255.0) - 70.0 / 255.0).abs() < 0.02,
+            "{}",
+            edit.curve().value_at(64.0 / 255.0)
+        );
         let (rect, angle) = edit.crop().expect("a crop");
         assert!(rect.iter().zip([0.1, 0.05, 0.8, 0.9]).all(|(a, b)| (a - b).abs() < 1e-5), "{rect:?}");
         assert_eq!(angle, 0.0);
@@ -265,7 +289,11 @@ mod tests {
         }
         assert_eq!(sidecar.rating, Some(4));
         assert_eq!(sidecar.label, Label::Red);
-        assert_eq!(sidecar.info.keywords, ["Places|Coast|beach", "sea & sky"], "a flat keyword that is a level is that keyword");
+        assert_eq!(
+            sidecar.info.keywords,
+            ["Places|Coast|beach", "sea & sky"],
+            "a flat keyword that is a level is that keyword"
+        );
     }
 
     #[test]
@@ -318,7 +346,11 @@ mod tests {
         let raw = root.join("A.RAF");
         std::fs::write(&raw, b"").unwrap();
         assert!(read(&raw).is_none());
-        std::fs::write(root.join("A.RAF.xmp"), "<x:xmpmeta><rdf:Description xmlns:darktable=\"http://darktable.sf.net/\" xmp:Rating=\"2\"/></x:xmpmeta>").unwrap();
+        std::fs::write(
+            root.join("A.RAF.xmp"),
+            "<x:xmpmeta><rdf:Description xmlns:darktable=\"http://darktable.sf.net/\" xmp:Rating=\"2\"/></x:xmpmeta>",
+        )
+        .unwrap();
         assert!(read(&raw).is_none(), "a sidecar with no Camera Raw settings is another app's");
         std::fs::write(root.join("A.xmp"), EDITED).unwrap();
         assert_eq!(beside(&raw), Some(root.join("A.xmp")));

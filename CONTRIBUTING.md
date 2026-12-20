@@ -21,7 +21,12 @@ Tests that use real camera files read raw.pixls.us's CC0 samples from
 skipped when it is missing. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 explains where things are in the code.
 
-`dev/check.sh` fails on new code that is too long: files over 2000 lines,
+The file readers are fuzzed with `dev/fuzz.sh [seconds] [target]` (nightly and
+`cargo install cargo-fuzz`); a crash input goes into
+`crates/numa-io/tests/fuzz-crashes/<target>/` with its fix.
+
+Run `cargo fmt` before you commit; `dev/check.sh` checks the layout and runs
+clippy with every warning an error. It also fails on new code that is too long: files over 2000 lines,
 functions over 150 lines, structs over 30 fields. Split the code rather than
 raising the limit.
 
@@ -31,9 +36,9 @@ raising the limit.
   them.
 - New user-visible behaviour belongs in the [user guide](https://guide.numa.photo).
 
-Changes to `crates/` are not accepted from outside for now; open an issue
-instead. This repository is updated from the development tree with each
-release.
+Pull requests are welcome, support for cameras most of all. This repository
+is updated from the development tree with each release: a change that is
+taken over arrives with the next release, under your name.
 
 ## Packaging
 

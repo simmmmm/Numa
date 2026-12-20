@@ -5,7 +5,11 @@ type Matrix = [[f32; 3]; 3];
 
 const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-pub(super) fn of(analog_balance: Option<&[f32]>, first: &CalibrationSlot<'_>, second: Option<&CalibrationSlot<'_>>) -> Option<Calibration> {
+pub(super) fn of(
+    analog_balance: Option<&[f32]>,
+    first: &CalibrationSlot<'_>,
+    second: Option<&CalibrationSlot<'_>>,
+) -> Option<Calibration> {
     let balance = analog_balance.filter(|balance| balance.len() == 3);
     let camera = |slot: &CalibrationSlot<'_>| {
         let mut matrix = slot.camera_calibration.and_then(|flat| three_by_three(flat)).unwrap_or(IDENTITY);
@@ -18,7 +22,10 @@ pub(super) fn of(analog_balance: Option<&[f32]>, first: &CalibrationSlot<'_>, se
     };
     let second = second.unwrap_or(first);
     let camera = [camera(first), camera(second)];
-    let forward = match (first.forward_matrix.and_then(|flat| three_by_three(flat)), second.forward_matrix.and_then(|flat| three_by_three(flat))) {
+    let forward = match (
+        first.forward_matrix.and_then(|flat| three_by_three(flat)),
+        second.forward_matrix.and_then(|flat| three_by_three(flat)),
+    ) {
         (Some(a), Some(b)) => Some([a, b]),
         (Some(only), None) | (None, Some(only)) => Some([only, only]),
         (None, None) => None,
@@ -27,7 +34,8 @@ pub(super) fn of(analog_balance: Option<&[f32]>, first: &CalibrationSlot<'_>, se
 }
 
 fn three_by_three(flat: &[f32]) -> Option<Matrix> {
-    (flat.len() == 9 && flat.iter().all(|value| value.is_finite())).then(|| std::array::from_fn(|row| std::array::from_fn(|column| flat[row * 3 + column])))
+    (flat.len() == 9 && flat.iter().all(|value| value.is_finite()))
+        .then(|| std::array::from_fn(|row| std::array::from_fn(|column| flat[row * 3 + column])))
 }
 
 #[cfg(test)]
@@ -46,7 +54,10 @@ mod tests {
     #[test]
     fn identity_tags_are_nothing() {
         let profile = profile(None);
-        let identity = CameraCalibration { matrices: [Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]), None, None], signature: None };
+        let identity = CameraCalibration {
+            matrices: [Some(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]), None, None],
+            signature: None,
+        };
         let slot = profile.calibration_slot(0, Some(&identity)).unwrap();
         assert_eq!(super::of(Some(&[1.0, 1.0, 1.0]), &slot, None), None);
         assert_eq!(super::of(None, &slot, None), None);
@@ -55,7 +66,10 @@ mod tests {
     #[test]
     fn balance_calibration_and_forward_are_read() {
         let profile = profile(Some(vec![0.6, 0.2, 0.15, 0.25, 0.75, 0.0, 0.05, -0.3, 1.1]));
-        let calibration = CameraCalibration { matrices: [Some(vec![0.9, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.1]), None, None], signature: None };
+        let calibration = CameraCalibration {
+            matrices: [Some(vec![0.9, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.1]), None, None],
+            signature: None,
+        };
         let slot = profile.calibration_slot(0, Some(&calibration)).unwrap();
         let read = super::of(Some(&[2.0, 1.0, 0.5]), &slot, None).unwrap();
         assert_eq!(read.camera[0], [[1.8, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.55]]);

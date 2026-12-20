@@ -82,7 +82,9 @@ fn parse(tiff: Vec<u8>) -> Option<Exif> {
 
 fn fill(capture: &mut Capture, exif: &Exif) {
     let text = |value: &::exif::Value| match value {
-        ::exif::Value::Ascii(parts) => parts.first().map(|bytes| String::from_utf8_lossy(bytes).trim_matches(char::from(0)).trim().to_string()),
+        ::exif::Value::Ascii(parts) => {
+            parts.first().map(|bytes| String::from_utf8_lossy(bytes).trim_matches(char::from(0)).trim().to_string())
+        }
         _ => None,
     };
     for field in exif.fields() {
@@ -95,13 +97,16 @@ fn fill(capture: &mut Capture, exif: &Exif) {
             Tag::DateTimeOriginal if capture.taken.is_none() => {
                 capture.taken = text(&field.value).and_then(|date| crate::exif::unix_seconds(&date));
             }
-            Tag::OffsetTimeOriginal if capture.zone.is_none() => capture.zone = text(&field.value).and_then(|zone| east(&zone)),
+            Tag::OffsetTimeOriginal if capture.zone.is_none() => {
+                capture.zone = text(&field.value).and_then(|zone| east(&zone))
+            }
             Tag::Model => set(&mut capture.model),
             Tag::BodySerialNumber => set(&mut capture.serial),
             Tag::Software => set(&mut capture.software),
 
             Tag::GPSLatitude => {
-                capture.placed |= matches!(&field.value, ::exif::Value::Rational(parts) if parts.iter().any(|part| part.num != 0));
+                capture.placed |=
+                    matches!(&field.value, ::exif::Value::Rational(parts) if parts.iter().any(|part| part.num != 0));
             }
             _ => {}
         }
@@ -116,7 +121,8 @@ pub fn east(text: &str) -> Option<i64> {
         _ => return None,
     };
     let digits: String = text[1..].chars().filter(char::is_ascii_digit).collect();
-    let (hours, minutes) = (digits.get(..2)?.parse::<i64>().ok()?, digits.get(2..4).unwrap_or("0").parse::<i64>().ok()?);
+    let (hours, minutes) =
+        (digits.get(..2)?.parse::<i64>().ok()?, digits.get(2..4).unwrap_or("0").parse::<i64>().ok()?);
     (hours <= 14 && minutes < 60).then_some(sign * (hours * 3600 + minutes * 60))
 }
 
@@ -156,7 +162,11 @@ pub(crate) mod tests {
             ascii(Tag::DateTimeOriginal, "2026:10:04 18:30:05"),
             ascii(Tag::OffsetTimeOriginal, "+02:00"),
             ascii(Tag::BodySerialNumber, "2D005233"),
-            Field { tag: Tag::GPSLatitude, ifd_num: In::PRIMARY, value: Value::Rational(vec![Rational::from((52, 1)), Rational::from((0, 1)), Rational::from((0, 1))]) },
+            Field {
+                tag: Tag::GPSLatitude,
+                ifd_num: In::PRIMARY,
+                value: Value::Rational(vec![Rational::from((52, 1)), Rational::from((0, 1)), Rational::from((0, 1))]),
+            },
         ];
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 0];
         jpeg.extend(b"Exif\0\0");

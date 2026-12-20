@@ -91,9 +91,7 @@ pub fn cards<R: Send>(work: impl FnOnce() -> R + Send) -> R {
 }
 
 pub fn start_threads() {
-    let _ = rayon::ThreadPoolBuilder::new()
-        .start_handler(|_| waited_for())
-        .build_global();
+    let _ = rayon::ThreadPoolBuilder::new().start_handler(|_| waited_for()).build_global();
 }
 
 #[cfg(target_os = "linux")]

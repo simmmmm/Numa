@@ -8,7 +8,7 @@
 <h1 align="center">Numa</h1>
 
 <p align="center">
-  <b>A RAW photo editor and library for Linux.</b><br>
+  <b>A RAW photo editor and photo manager for Linux.</b><br>
   Add a folder, cull the shoot, develop the frames you keep, export them.<br>
   Your originals are never moved, copied or written to.
 </p>
@@ -23,7 +23,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-![A library: a trip's photographs in a justified grid with star ratings and flags, and the side list with Today, Photos, Libraries, People, Albums and Places](docs/screenshots/library.webp)
+![A folder: a trip's photographs in a justified grid with star ratings and flags, and the side list with Today, Photos, Folders, People, Albums and Places](docs/screenshots/library.webp)
 
 Numa is a GTK 4 and libadwaita application written in Rust. It reads every RAW
 format [rawler](https://github.com/dnglab/dnglab) reads (29 formats from about
@@ -32,8 +32,8 @@ support: X-Trans demosaicking, the camera's film simulation and the lens
 corrections stored in the RAF. Everything runs on your computer, including the
 machine-learning models.
 
-- **Library:** folders as libraries, shown in months with a scrubber, and a
-  catalog per library that moves with the folder. Ratings, flags, albums,
+- **Folders:** each folder shown in months with a scrubber, with its own
+  catalog that moves with the folder. Ratings, flags, albums,
   people, places on a map, search by words, and Tidy Up for exact copies and
   near-identical frames. Today brings back a photograph and what waits for you.
 - **Culling:** a loupe with burst comparison, sharpness, clipping and
@@ -46,7 +46,7 @@ machine-learning models.
 The [user guide](https://guide.numa.photo) describes every feature. The code
 was written with Claude (Anthropic).
 
-![The Libraries page: seven libraries, each a stack of its photographs with its date range](docs/screenshots/libraries.webp)
+![The Folders page: seven folders, each a stack of its photographs with its date range](docs/screenshots/libraries.webp)
 
 ![The editor: an aerial photograph with the Light panel, the tone curve, the histogram and the filmstrip](docs/screenshots/editor.webp)
 
@@ -113,7 +113,7 @@ Each download is checked against its SHA-256.
 
 ## Building from source
 
-You need Rust 1.92 or newer, GTK 4.14 or newer, libadwaita 1.5 or newer and
+You need Rust 1.92 or newer, GTK 4.18 or newer, libadwaita 1.8 or newer and
 `pkg-config`.
 
 ```sh
@@ -130,11 +130,11 @@ AppImage).
 
 | What | Where |
 |---|---|
-| A library's catalog, history and thumbnails | `<library>/.numa/` |
-| Settings, the list of libraries, albums | `~/.local/share/numa/catalog.db` |
+| A folder's catalog, history and thumbnails | `<folder>/.numa/` |
+| Settings, the list of folders, albums | `~/.local/share/numa/catalog.db` |
 | Models, presets, added camera profiles | `~/.local/share/numa/` |
 | Larger thumbnails, AI denoise results | `~/.cache/numa/` |
-| Exports | `<library>/edited/`, unless you choose another folder |
+| Exports | `<folder>/edited/`, unless you choose another folder |
 
 ## Licence
 

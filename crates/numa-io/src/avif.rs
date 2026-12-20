@@ -1,7 +1,5 @@
-use avif_serialize::constants::{ColorPrimaries, MatrixCoefficients as Matrix, TransferCharacteristics};
+use libavif_sys as avif;
 use numa_core::space::ColourSpace;
-use rav1e::color::{ChromaSampling, ColorDescription, PixelRange};
-use rav1e::prelude::*;
 
 pub fn space_for(asked: ColourSpace) -> ColourSpace {
     match asked {
@@ -10,84 +8,84 @@ pub fn space_for(asked: ColourSpace) -> ColourSpace {
     }
 }
 
-pub fn encode(pixels: &[u16], width: u32, height: u32, space: ColourSpace, quality: u8, exif: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    let (width, height) = (width as usize, height as usize);
-    let quantizer = quantizer(quality as f32);
-    let primaries = match space_for(space) {
-        ColourSpace::DisplayP3 => (rav1e::color::ColorPrimaries::SMPTE432, ColorPrimaries::DisplayP3),
-        _ => (rav1e::color::ColorPrimaries::BT709, ColorPrimaries::Bt709),
+const SPEED: i32 = 6;
+
+pub fn encode(
+    pixels: &[u16],
+    width: u32,
+    height: u32,
+    space: ColourSpace,
+    quality: u8,
+    exif: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
+    assert_eq!(pixels.len(), width as usize * height as usize * 3, "three channels a pixel");
+    let failed = |what: &str, result: avif::avifResult| -> Result<(), String> {
+        match result {
+            avif::AVIF_RESULT_OK => Ok(()),
+            code => Err(format!(
+                "AVIF {what}: {}",
+                unsafe { std::ffi::CStr::from_ptr(avif::avifResultToString(code)) }.to_string_lossy()
+            )),
+        }
     };
-    let config = Config::new()
-        .with_encoder_config(EncoderConfig {
-            width,
-            height,
-            bit_depth: 10,
-            chroma_sampling: ChromaSampling::Cs444,
-            pixel_range: PixelRange::Full,
-            color_description: Some(ColorDescription {
-                color_primaries: primaries.0,
-                transfer_characteristics: rav1e::color::TransferCharacteristics::SRGB,
-                matrix_coefficients: rav1e::color::MatrixCoefficients::BT709,
-            }),
-            still_picture: true,
-            quantizer: quantizer as usize,
-            min_quantizer: quantizer,
-            tune: Tune::Psychovisual,
 
-            tiles: rayon::current_num_threads().min(width * height / (128 * 128)).max(1),
-
-            speed_settings: SpeedSettings::from_preset(10),
-            ..Default::default()
-        })
-        .with_threads(rayon::current_num_threads());
-    let mut context: Context<u16> = config.new_context().map_err(|err| err.to_string())?;
-
-    let mut frame = context.new_frame();
-    let [y, u, v] = &mut frame.planes;
-    let (kr, kb) = (0.2126f32, 0.0722f32);
-    for (row, ((y, u), v)) in y.mut_slice(Default::default()).rows_iter_mut()
-        .zip(u.mut_slice(Default::default()).rows_iter_mut())
-        .zip(v.mut_slice(Default::default()).rows_iter_mut())
-        .take(height)
-        .enumerate()
-    {
-        let line = &pixels[row * width * 3..(row + 1) * width * 3];
-        for (x, rgb) in line.chunks_exact(3).enumerate() {
-            let [r, g, b] = [rgb[0], rgb[1], rgb[2]].map(|value| value as f32 / 65535.0);
-            let luma = kr * r + (1.0 - kr - kb) * g + kb * b;
-            let ten = |value: f32| (value * 1023.0).round().clamp(0.0, 1023.0) as u16;
-            y[x] = ten(luma);
-            u[x] = ten((b - luma) / (2.0 * (1.0 - kb)) + 0.5);
-            v[x] = ten((r - luma) / (2.0 * (1.0 - kr)) + 0.5);
+    unsafe {
+        let image = avif::avifImageCreate(width, height, 10, avif::AVIF_PIXEL_FORMAT_YUV444);
+        if image.is_null() {
+            return Err("AVIF: no memory for the frame".into());
         }
-    }
-    context.send_frame(frame).map_err(|err| err.to_string())?;
-    context.flush();
-    let mut av1 = Vec::new();
-    loop {
-        match context.receive_packet() {
-            Ok(mut packet) => av1.append(&mut packet.data),
-            Err(EncoderStatus::Encoded) => continue,
-            Err(EncoderStatus::LimitReached) => break,
-            Err(err) => return Err(err.to_string()),
+        let encoder = avif::avifEncoderCreate();
+        if encoder.is_null() {
+            avif::avifImageDestroy(image);
+            return Err("AVIF: no encoder".into());
         }
-    }
+        let written = (|| {
+            (*image).colorPrimaries = match space_for(space) {
+                ColourSpace::DisplayP3 => avif::AVIF_COLOR_PRIMARIES_SMPTE432 as _,
+                _ => avif::AVIF_COLOR_PRIMARIES_BT709 as _,
+            };
+            (*image).transferCharacteristics = avif::AVIF_TRANSFER_CHARACTERISTICS_SRGB as _;
+            (*image).matrixCoefficients = avif::AVIF_MATRIX_COEFFICIENTS_BT709 as _;
+            (*image).yuvRange = avif::AVIF_RANGE_FULL;
+            let mut rgb: avif::avifRGBImage = std::mem::zeroed();
+            avif::avifRGBImageSetDefaults(&mut rgb, image);
+            rgb.depth = 16;
+            rgb.format = avif::AVIF_RGB_FORMAT_RGB;
+            rgb.pixels = pixels.as_ptr() as *mut u8;
+            rgb.rowBytes = width * 6;
+            failed("colour", avif::avifImageRGBToYUV(image, &rgb))?;
+            if let Some(exif) = exif {
+                failed("EXIF", avif::avifImageSetMetadataExif(image, exif.as_ptr(), exif.len()))?;
+            }
 
-    let mut container = avif_serialize::Aviffy::new();
-    container
-        .set_color_primaries(primaries.1)
-        .set_transfer_characteristics(TransferCharacteristics::Srgb)
-        .set_matrix_coefficients(Matrix::Bt709)
-        .set_full_color_range(true);
-    if let Some(exif) = exif {
-        container.set_exif(exif.to_vec());
+            let quantizer = (i32::from(quantizer(quality as f32)) + 2) / 4;
+            (*encoder).codecChoice = avif::AVIF_CODEC_CHOICE_AOM;
+            (*encoder).maxThreads = rayon::current_num_threads() as i32;
+            (*encoder).speed = SPEED;
+            (*encoder).minQuantizer = quantizer.min(63);
+            (*encoder).maxQuantizer = quantizer.min(63);
+            (*encoder).autoTiling = avif::AVIF_TRUE as _;
+            let mut output: avif::avifRWData = std::mem::zeroed();
+            failed("encode", avif::avifEncoderWrite(encoder, image, &mut output))?;
+            let file = std::slice::from_raw_parts(output.data, output.size).to_vec();
+            avif::avifRWDataFree(&mut output);
+            Ok(file)
+        })();
+        avif::avifEncoderDestroy(encoder);
+        avif::avifImageDestroy(image);
+        written
     }
-    Ok(container.to_vec(&av1, None, width as u32, height as u32, 10))
 }
 
 fn quantizer(quality: f32) -> u8 {
     let q = quality.clamp(1.0, 100.0) / 100.0;
-    let x = if q >= 0.82 { (1.0 - q) * 2.6 } else if q > 0.25 { q.mul_add(-0.5, 1.0 - 0.125) } else { 1.0 - q };
+    let x = if q >= 0.82 {
+        (1.0 - q) * 2.6
+    } else if q > 0.25 {
+        q.mul_add(-0.5, 1.0 - 0.125)
+    } else {
+        1.0 - q
+    };
     (x * 255.0).round() as u8
 }
 

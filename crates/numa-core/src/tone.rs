@@ -4,12 +4,10 @@ use crate::space::ColourSpace;
 pub const MIDDLE_GREY: f32 = 0.18;
 
 const CAMERAS: [f32; TABLE_LEN] = [
-    0.00772, 0.00854, 0.00945, 0.01045, 0.01156, 0.01279, 0.01415, 0.01565,
-    0.01732, 0.01916, 0.02119, 0.02344, 0.02597, 0.02912, 0.03387, 0.04034,
-    0.04817, 0.05723, 0.06744, 0.07886, 0.09166, 0.10660, 0.12398, 0.14376,
-    0.16643, 0.19251, 0.22177, 0.25442, 0.29093, 0.33042, 0.37222, 0.41609,
-    0.46137, 0.50807, 0.55549, 0.60278, 0.64992, 0.69667, 0.74153, 0.78407,
-    0.82428, 0.86073, 0.89175, 0.91676, 0.93468, 0.94930, 0.96408, 0.97631,
+    0.00772, 0.00854, 0.00945, 0.01045, 0.01156, 0.01279, 0.01415, 0.01565, 0.01732, 0.01916, 0.02119, 0.02344,
+    0.02597, 0.02912, 0.03387, 0.04034, 0.04817, 0.05723, 0.06744, 0.07886, 0.09166, 0.10660, 0.12398, 0.14376,
+    0.16643, 0.19251, 0.22177, 0.25442, 0.29093, 0.33042, 0.37222, 0.41609, 0.46137, 0.50807, 0.55549, 0.60278,
+    0.64992, 0.69667, 0.74153, 0.78407, 0.82428, 0.86073, 0.89175, 0.91676, 0.93468, 0.94930, 0.96408, 0.97631,
     0.98601, 0.99317, 0.99779, 0.99987, 1.00000,
 ];
 const TABLE_LEN: usize = 53;
@@ -167,7 +165,9 @@ impl Agx {
         let into = multiply_matrix(&AGX_INSET, &SRGB_TO_REC2020);
         Agx {
             into: working.convert_to(ColourSpace::Srgb).map_or(into, |to| multiply_matrix(&into, &to)),
-            back: ColourSpace::Srgb.convert_to(working).map_or(REC2020_TO_SRGB, |from| multiply_matrix(&from, &REC2020_TO_SRGB)),
+            back: ColourSpace::Srgb
+                .convert_to(working)
+                .map_or(REC2020_TO_SRGB, |from| multiply_matrix(&from, &REC2020_TO_SRGB)),
         }
     }
 
@@ -223,10 +223,7 @@ mod tests {
     fn the_inverse_undoes_the_curve() {
         for scene in [0.001f32, 0.05, MIDDLE_GREY, 0.5, 1.0, 4.0] {
             let back = scene_value_for(curve(scene));
-            assert!(
-                (back / scene - 1.0).abs() < 0.01,
-                "{scene} became {back} after a round trip"
-            );
+            assert!((back / scene - 1.0).abs() < 0.01, "{scene} became {back} after a round trip");
         }
 
         for display in [0.05f32, 0.2, GREY_DISPLAY, 0.8, 0.95] {
@@ -257,7 +254,8 @@ mod tests {
             previous = value;
         }
 
-        let spread = |rgb: [f32; 3]| rgb.iter().fold(f32::MIN, |a, &b| a.max(b)) - rgb.iter().fold(f32::MAX, |a, &b| a.min(b));
+        let spread =
+            |rgb: [f32; 3]| rgb.iter().fold(f32::MIN, |a, &b| a.max(b)) - rgb.iter().fold(f32::MAX, |a, &b| a.min(b));
         let blue = |stops: f32| [0.05, 0.1, 1.0].map(|value: f32| value * MIDDLE_GREY * stops.exp2());
         assert!(spread(agx.shown(blue(3.0))) < spread(blue(3.0).map(curve)) - 0.1);
         assert!(agx.shown(blue(10.0)).iter().all(|&value| value > 0.9), "{:?}", agx.shown(blue(10.0)));
@@ -273,7 +271,10 @@ mod tests {
             ([4.0, 1.0, 0.2], [0.9722, 0.8112, 0.6807]),
         ] {
             let ours = agx.shown(light);
-            assert!(ours.iter().zip(theirs).all(|(a, b)| (a - b).abs() < 2e-3), "{light:?}: {ours:?} against {theirs:?}");
+            assert!(
+                ours.iter().zip(theirs).all(|(a, b)| (a - b).abs() < 2e-3),
+                "{light:?}: {ours:?} against {theirs:?}"
+            );
         }
     }
 
@@ -284,7 +285,8 @@ mod tests {
         let into = ColourSpace::Srgb.convert_to(ColourSpace::DisplayP3).unwrap();
         let back = ColourSpace::DisplayP3.convert_to(ColourSpace::Srgb).unwrap();
         let p3 = Agx::new(ColourSpace::DisplayP3).shown(multiply(&into, colour));
-        let again = multiply(&back, p3.map(|value| ColourSpace::Srgb.decode(value))).map(|value| ColourSpace::Srgb.encode(value));
+        let again = multiply(&back, p3.map(|value| ColourSpace::Srgb.decode(value)))
+            .map(|value| ColourSpace::Srgb.encode(value));
         assert!(srgb.iter().zip(again).all(|(a, b)| (a - b).abs() < 1e-3), "{srgb:?} {again:?}");
     }
 
@@ -305,7 +307,11 @@ mod tests {
         let (mut low, mut high) = (-24.0f32, FIRST_STOP + TABLE_LEN as f32 / STEPS_PER_STOP);
         for _ in 0..48 {
             let middle = (low + high) / 2.0;
-            if original_at_stops(middle) < wanted { low = middle } else { high = middle }
+            if original_at_stops(middle) < wanted {
+                low = middle
+            } else {
+                high = middle
+            }
         }
         MIDDLE_GREY * high.exp2()
     }
@@ -337,7 +343,9 @@ mod tests {
         let differ = (0..=u32::MAX)
             .into_par_iter()
             .map(f32::from_bits)
-            .filter(|stops| (from..to).contains(stops) && at_stops(*stops).to_bits() != original_at_stops(*stops).to_bits())
+            .filter(|stops| {
+                (from..to).contains(stops) && at_stops(*stops).to_bits() != original_at_stops(*stops).to_bits()
+            })
             .count();
         assert_eq!(differ, 0);
     }

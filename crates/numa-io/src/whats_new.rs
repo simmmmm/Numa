@@ -22,7 +22,12 @@ struct Version {
 pub fn lines_for(version: &str) -> Option<Vec<String>> {
     let version = version.split('-').next().unwrap_or(version);
     let source: Source = serde_json::from_str(SOURCE).ok()?;
-    source.versions.into_iter().find(|one| one.version == version).map(|one| one.lines).filter(|lines| !lines.is_empty())
+    source
+        .versions
+        .into_iter()
+        .find(|one| one.version == version)
+        .map(|one| one.lines)
+        .filter(|lines| !lines.is_empty())
 }
 
 #[derive(Debug, PartialEq)]

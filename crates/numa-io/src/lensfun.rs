@@ -3,9 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const RADII: [f32; 9] = [
-    0.35352114, 0.5, 0.6126761, 0.7070423, 0.7908451, 0.86619717, 0.93521124, 1.0, 1.0605633,
-];
+const RADII: [f32; 9] = [0.35352114, 0.5, 0.6126761, 0.7070423, 0.7908451, 0.86619717, 0.93521124, 1.0, 1.0605633];
 
 const DISTANCE: f32 = 1000.0;
 
@@ -151,7 +149,9 @@ impl Database {
                 (extra == 0 || !numbers_only).then_some((extra, lens))
             })
             .collect();
-        found.sort_by(|(a, x), (b, y)| a.cmp(b).then((camera.crop / x.crop).ln().abs().total_cmp(&(camera.crop / y.crop).ln().abs())));
+        found.sort_by(|(a, x), (b, y)| {
+            a.cmp(b).then((camera.crop / x.crop).ln().abs().total_cmp(&(camera.crop / y.crop).ln().abs()))
+        });
         found.into_iter().map(|(_, lens)| lens).collect()
     }
 
@@ -247,7 +247,9 @@ fn lens(node: roxmltree::Node) -> Option<Lens> {
         vignetting: Vec::new(),
         focal_span: elements(node, "focal")
             .next()
-            .and_then(|n| Some(n.attribute("max")?.trim().parse::<f32>().ok()? - n.attribute("min")?.trim().parse::<f32>().ok()?))
+            .and_then(|n| {
+                Some(n.attribute("max")?.trim().parse::<f32>().ok()? - n.attribute("min")?.trim().parse::<f32>().ok()?)
+            })
             .filter(|span| *span > 0.0)
             .unwrap_or(1.0),
     };
@@ -265,10 +267,9 @@ fn lens(node: roxmltree::Node) -> Option<Lens> {
                 focal,
                 Tca::Poly3([n("br", 0.0), n("cr", 0.0), n("vr", 1.0)], [n("bb", 0.0), n("cb", 0.0), n("vb", 1.0)]),
             )),
-            ("vignetting", "pa") => lens.vignetting.push((
-                [focal, n("aperture", 0.0), n("distance", 1000.0)],
-                [n("k1", 0.0), n("k2", 0.0), n("k3", 0.0)],
-            )),
+            ("vignetting", "pa") => lens
+                .vignetting
+                .push(([focal, n("aperture", 0.0), n("distance", 1000.0)], [n("k1", 0.0), n("k2", 0.0), n("k3", 0.0)])),
 
             _ => {}
         }
@@ -351,7 +352,8 @@ fn along_focal<const N: usize>(points: &[(f32, [f32; N])], focal: f32, scaled: [
         let (p1, p2) = (at(i1, k), at(i2, k));
         let m1 = below[1].map_or(p2 - p1, |i0| (p2 - at(i0, k)) / 2.0);
         let m2 = above[1].map_or(p2 - p1, |i3| (at(i3, k) - p1) / 2.0);
-        let value = (2.0 * t3 - 3.0 * t2 + 1.0) * p1 + (t3 - 2.0 * t2 + t) * m1 + (-2.0 * t3 + 3.0 * t2) * p2 + (t3 - t2) * m2;
+        let value =
+            (2.0 * t3 - 3.0 * t2 + 1.0) * p1 + (t3 - 2.0 * t2 + t) * m1 + (-2.0 * t3 + 3.0 * t2) * p2 + (t3 - t2) * m2;
         out[k] = if scaled[k] { value / focal } else { value };
     }
     Some(out)
@@ -575,10 +577,10 @@ mod tests {
 
     #[test]
     fn a_zoom_bends_both_ways_along_its_range() {
-        let wide = profile("Fujifilm", "X-T5", "XF16-80mmF4 R OIS WR", 16.0, 4.0, FRAME.0, FRAME.1)
-            .expect("the wide end");
-        let long = profile("Fujifilm", "X-T5", "XF16-80mmF4 R OIS WR", 80.0, 4.0, FRAME.0, FRAME.1)
-            .expect("the long end");
+        let wide =
+            profile("Fujifilm", "X-T5", "XF16-80mmF4 R OIS WR", 16.0, 4.0, FRAME.0, FRAME.1).expect("the wide end");
+        let long =
+            profile("Fujifilm", "X-T5", "XF16-80mmF4 R OIS WR", 80.0, 4.0, FRAME.0, FRAME.1).expect("the long end");
 
         assert!(wide.distortion[7] < -5.0, "16 mm should barrel: {:?}", wide.distortion);
         assert!(long.distortion[7] > 4.0, "80 mm should pincushion: {:?}", long.distortion);

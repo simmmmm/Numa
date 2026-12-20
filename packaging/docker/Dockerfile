@@ -11,6 +11,7 @@ RUN case "${TARGETARCH}" in \
  && tar -xzf /tmp/ort.tgz --strip-components=1 -C /opt/onnxruntime \
  && rm /tmp/ort.tgz \
  && cp -P /opt/onnxruntime/lib/libonnxruntime.so.* /out/usr/lib/numa/
+RUN apt-get update && apt-get install -y --no-install-recommends cmake nasm && rm -rf /var/lib/apt/lists/*
 ENV ORT_LIB_PATH=/opt/onnxruntime/lib ORT_PREFER_DYNAMIC_LINK=1 \
     RUSTFLAGS="-C link-arg=-Wl,-rpath,/usr/lib/numa"
 WORKDIR /src

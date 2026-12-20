@@ -2,6 +2,9 @@ use super::*;
 
 const MOST: f64 = 8.0;
 
+pub(super) const COMPARE_KEYS: &str =
+    "Back to the grid (Esc or C)\nThe keys act on the photograph under the pointer: 0–5, P, X, U \u{b7} Enter edits it";
+
 pub(super) fn build_compare(state: &App) -> gtk::Revealer {
     let compare = &state.compare;
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -11,20 +14,14 @@ pub(super) fn build_compare(state: &App) -> gtk::Revealer {
     compare.row.set_vexpand(true);
     root.append(&compare.row);
 
-    let keys = gtk::Label::new(Some(
-        "The keys act on the photograph under the pointer: 0–5, P, X, U \u{b7} Enter edits it \u{b7} Escape or C closes",
-    ));
-    keys.add_css_class("loupe-caption");
-    keys.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    root.append(&keys);
-
     let reveal = compare.reveal.clone();
     reveal.set_transition_type(gtk::RevealerTransitionType::Crossfade);
     reveal.set_transition_duration(160);
     reveal.set_child(Some(&root));
     reveal.set_visible(false);
     reveal.connect_child_revealed_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |reveal| {
             if !reveal.reveals_child() {
                 reveal.set_visible(false);
@@ -76,9 +73,15 @@ pub(super) fn compare_these(state: &App, chosen: Vec<(i64, PathBuf, i64)>) {
         let open = compare.open.clone();
 
         let edits = state.catalog.edits_json(id).ok().flatten();
-        thumbnail::load_thumbnail_while(&path, mtime, LOUPE_EDGE, edits, None, move || open.get(), move |texture| {
-            view.set_texture(Some(texture))
-        });
+        thumbnail::load_thumbnail_while(
+            &path,
+            mtime,
+            LOUPE_EDGE,
+            edits,
+            None,
+            move || open.get(),
+            move |texture| view.set_texture(Some(texture)),
+        );
         panes.push(pane);
     }
     *compare.panes.borrow_mut() = panes;
@@ -89,11 +92,16 @@ pub(super) fn compare_these(state: &App, chosen: Vec<(i64, PathBuf, i64)>) {
 
 pub(super) fn clear_of(state: &App, bar: &gtk::ActionBar) {
     let fit = Rc::new(glib::clone!(
-        #[weak] bar,
-        #[weak(rename_to = compare)] state.compare.reveal,
+        #[weak]
+        bar,
+        #[weak(rename_to = compare)]
+        state.compare.reveal,
         move || {
 
-            let tall = bar.first_child().and_then(|revealer| revealer.first_child()).map_or(0, |content| content.measure(gtk::Orientation::Vertical, -1).1);
+            let tall = bar
+                .first_child()
+                .and_then(|revealer| revealer.first_child())
+                .map_or(0, |content| content.measure(gtk::Orientation::Vertical, -1).1);
             let clear = if bar.is_revealed() && tall > 0 { tall + bar.margin_bottom() + 8 } else { 0 };
 
             if let Some(last) = compare.child().and_then(|root| root.last_child()) {
@@ -127,7 +135,8 @@ fn build_pane(state: &App, index: usize, id: i64) -> (Pane, gtk::Box) {
 
     let motion = gtk::EventControllerMotion::new();
     motion.connect_enter(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, _| {
             state.compare.under.set(index);
             refresh_compare(&state);
@@ -139,14 +148,18 @@ fn build_pane(state: &App, index: usize, id: i64) -> (Pane, gtk::Box) {
     let pointer: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.0, 0.0)));
     let follow = gtk::EventControllerMotion::new();
     follow.connect_motion(glib::clone!(
-        #[strong] pointer,
+        #[strong]
+        pointer,
         move |_, x, y| pointer.set((x, y))
     ));
     picture.add_controller(follow);
     wheel.connect_scroll(glib::clone!(
-        #[strong] state,
-        #[weak] picture,
-        #[upgrade_or] glib::Propagation::Proceed,
+        #[strong]
+        state,
+        #[weak]
+        picture,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
         move |_, _, dy| {
             let zoom = (state.compare.zoom.get() * 1.2f64.powf(-dy)).clamp(1.0, MOST);
             zoom_about(&state, &picture, index, zoom, pointer.get());
@@ -158,13 +171,17 @@ fn build_pane(state: &App, index: usize, id: i64) -> (Pane, gtk::Box) {
     let drag = gtk::GestureDrag::new();
     let from: Rc<Cell<(f64, f64)>> = Rc::new(Cell::new((0.5, 0.5)));
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] from,
+        #[strong]
+        state,
+        #[strong]
+        from,
         move |_, _, _| from.set(state.compare.centre.get())
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[weak] picture,
+        #[strong]
+        state,
+        #[weak]
+        picture,
         move |_, dx, dy| {
             let Some(scale) = pixels_per_frame(&state, &picture, index) else { return };
             let (x, y) = from.get();
@@ -175,8 +192,10 @@ fn build_pane(state: &App, index: usize, id: i64) -> (Pane, gtk::Box) {
 
     let double = gtk::GestureClick::new();
     double.connect_pressed(glib::clone!(
-        #[strong] state,
-        #[weak] picture,
+        #[strong]
+        state,
+        #[weak]
+        picture,
         move |_, presses, x, y| {
             if presses != 2 {
                 return;
@@ -203,7 +222,13 @@ pub(super) fn span((tw, th): (f64, f64), (w, h): (f64, f64), zoom: f64) -> (f64,
     (tw * scale, th * scale)
 }
 
-pub(super) fn centre_about(centre: (f64, f64), pane: (f64, f64), before: (f64, f64), after: (f64, f64), at: (f64, f64)) -> (f64, f64) {
+pub(super) fn centre_about(
+    centre: (f64, f64),
+    pane: (f64, f64),
+    before: (f64, f64),
+    after: (f64, f64),
+    at: (f64, f64),
+) -> (f64, f64) {
     let (w, h) = pane;
     let point = (centre.0 + (at.0 - w / 2.0) / before.0, centre.1 + (at.1 - h / 2.0) / before.1);
     (point.0 - (at.0 - w / 2.0) / after.0, point.1 - (at.1 - h / 2.0) / after.1)
@@ -308,6 +333,13 @@ pub(super) struct State {
 
     under: Rc<Cell<usize>>,
     open: Rc<Cell<bool>>,
+}
+
+impl State {
+
+    pub(super) fn count(&self) -> usize {
+        self.panes.borrow().len()
+    }
 }
 
 impl State {

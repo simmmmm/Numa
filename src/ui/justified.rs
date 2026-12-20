@@ -15,13 +15,27 @@ const PAD: f32 = 12.0;
 const SIDE: f32 = 24.0;
 
 const HEAD_LINE: f32 = 16.0;
-const HEAD: f32 = HEAD_LINE + 8.0;
+
+const TITLE_LINE: f32 = 24.0;
+const UNDER: f32 = 8.0;
 const ABOVE: f32 = 24.0;
 
 pub struct Section {
     pub start: usize,
     pub title: String,
     pub caption: String,
+
+    pub menu: Option<gtk::gio::MenuModel>,
+
+    pub chapter: bool,
+}
+
+fn head_line(sections: &[Section]) -> f32 {
+    if sections.iter().any(|section| section.chapter) {
+        TITLE_LINE
+    } else {
+        HEAD_LINE
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -133,7 +147,8 @@ mod imp {
                         old.disconnect(handler);
                     }
                     let handler = adjustment.connect_value_changed(glib::clone!(
-                        #[weak(rename_to = this)] self.obj(),
+                        #[weak(rename_to = this)]
+                        self.obj(),
                         move |_| this.queue_allocate()
                     ));
                     *self.scrolled.borrow_mut() = Some(handler);
@@ -211,21 +226,13 @@ mod imp {
             self.parent_snapshot(snapshot);
             let Some((x0, y0, x1, y1)) = self.band.get() else { return };
             let offset = self.obj().offset();
-            let rect = graphene::Rect::new(
-                x0.min(x1) + SIDE,
-                y0.min(y1) + PAD - offset,
-                (x1 - x0).abs(),
-                (y1 - y0).abs(),
-            );
+            let rect =
+                graphene::Rect::new(x0.min(x1) + SIDE, y0.min(y1) + PAD - offset, (x1 - x0).abs(), (y1 - y0).abs());
             let mut colour = self.obj().color();
             colour.set_alpha(0.12);
             snapshot.append_color(&colour, &rect);
             colour.set_alpha(0.5);
-            snapshot.append_border(
-                &gtk::gsk::RoundedRect::from_rect(rect, 0.0),
-                &[1.0; 4],
-                &[colour; 4],
-            );
+            snapshot.append_border(&gtk::gsk::RoundedRect::from_rect(rect, 0.0), &[1.0; 4], &[colour; 4]);
         }
     }
 }
@@ -326,13 +333,11 @@ impl Justified {
         let imp = self.imp();
 
         let width = self.inner_width(self.width());
-        let anchor = self.view().filter(|_| imp.layout.borrow().width == width).and_then(
-            |(adjustment, top, _)| {
-                let layout = imp.layout.borrow();
-                let first = layout.rects.iter().position(|rect| rect.y + rect.height >= top)?;
-                Some((adjustment, first, layout.rects[first].y))
-            },
-        );
+        let anchor = self.view().filter(|_| imp.layout.borrow().width == width).and_then(|(adjustment, top, _)| {
+            let layout = imp.layout.borrow();
+            let first = layout.rects.iter().position(|rect| rect.y + rect.height >= top)?;
+            Some((adjustment, first, layout.rects[first].y))
+        });
 
         self.forget_layout();
         if let Some((adjustment, first, was)) = anchor {
@@ -466,7 +471,8 @@ impl Justified {
         self.layout_for(self.inner_width(self.width()));
         let layout = self.imp().layout.borrow();
         let top = self.offset() - PAD + 1.0;
-        let at = layout.heads.partition_point(|y| *y <= top).checked_sub(1).or((!layout.heads.is_empty()).then_some(0))?;
+        let at =
+            layout.heads.partition_point(|y| *y <= top).checked_sub(1).or((!layout.heads.is_empty()).then_some(0))?;
         let (from, to) = (layout.heads[at], layout.heads.get(at + 1).copied().unwrap_or(layout.height));
         Some((at, ((top - from) / (to - from).max(1.0)).clamp(0.0, 1.0)))
     }
@@ -484,11 +490,7 @@ impl Justified {
     }
 
     pub fn connect_selection_changed<F: Fn(&Self) + 'static>(&self, f: F) {
-        self.connect_closure(
-            "selection-changed",
-            false,
-            glib::closure_local!(move |this: &Self| f(this)),
-        );
+        self.connect_closure("selection-changed", false, glib::closure_local!(move |this: &Self| f(this)));
     }
 
     pub fn connect_card_activated<F: Fn(&Self, usize) + 'static>(&self, f: F) {
@@ -547,7 +549,14 @@ impl Justified {
         let imp = self.imp();
         let aspects: Vec<f32> = imp.aspects.borrow().iter().map(|aspect| aspect.max(0.1)).collect();
         let starts: Vec<usize> = imp.sections.borrow().iter().map(|section| section.start).collect();
-        justify(&aspects, width as f32, imp.row_height.get(), imp.spacing.get(), &starts)
+        justify(
+            &aspects,
+            width as f32,
+            imp.row_height.get(),
+            imp.spacing.get(),
+            &starts,
+            head_line(&imp.sections.borrow()),
+        )
     }
 
     fn make_card(&self) -> Option<gtk::Widget> {
@@ -626,7 +635,8 @@ impl Justified {
         let imp = self.imp();
         let wanted = {
             let heads = &imp.layout.borrow().heads;
-            heads.partition_point(|y| y + HEAD <= top)..heads.partition_point(|y| *y < bottom)
+            let head = head_line(&imp.sections.borrow()) + UNDER;
+            heads.partition_point(|y| y + head <= top)..heads.partition_point(|y| *y < bottom)
         };
         let (kept, gone): (Vec<_>, Vec<_>) = imp.heads.take().into_iter().partition(|(at, _)| wanted.contains(at));
         for (_, head) in gone {
@@ -642,9 +652,21 @@ impl Justified {
             if let Some(section) = imp.sections.borrow().get(at) {
                 if let Some(title) = head.first_child().and_downcast::<gtk::Label>() {
                     title.set_text(&section.title);
+                    let (on, off) = if section.chapter {
+                        ("album-chapter-name", "section-header")
+                    } else {
+                        ("section-header", "album-chapter-name")
+                    };
+                    title.remove_css_class(off);
+                    title.add_css_class(on);
                 }
-                if let Some(caption) = head.last_child().and_downcast::<gtk::Label>() {
+                let caption = head.first_child().and_then(|title| title.next_sibling());
+                if let Some(caption) = caption.and_downcast_ref::<gtk::Label>() {
                     caption.set_text(&section.caption);
+                }
+                if let Some(more) = head.last_child().and_downcast::<gtk::MenuButton>() {
+                    more.set_menu_model(section.menu.as_ref());
+                    more.set_visible(section.menu.is_some());
                 }
             }
             head.set_child_visible(true);
@@ -653,10 +675,11 @@ impl Justified {
 
         let (layout, offset) = (imp.layout.borrow(), self.offset());
         let width = (self.width() - 2 * SIDE as i32).max(1);
+        let line = head_line(&imp.sections.borrow());
         for (at, head) in imp.heads.borrow().iter() {
             let Some(y) = layout.heads.get(*at) else { continue };
-            let height = head.measure(gtk::Orientation::Vertical, width).1.max(HEAD_LINE as i32);
-            let y = (y + PAD - offset + HEAD_LINE - height as f32).round() as i32;
+            let height = head.measure(gtk::Orientation::Vertical, width).1.max(line as i32);
+            let y = (y + PAD - offset + line - height as f32).round() as i32;
             head.size_allocate(&gtk::Allocation::new(SIDE as i32, y, width, height), -1);
         }
     }
@@ -671,6 +694,15 @@ impl Justified {
             label.set_valign(gtk::Align::BaselineCenter);
             head.append(label);
         }
+
+        let more = gtk::MenuButton::new();
+        more.set_icon_name("view-more-symbolic");
+        more.add_css_class("flat");
+        more.add_css_class("circular");
+        more.set_valign(gtk::Align::Center);
+        more.set_tooltip_text(Some("Chapter"));
+        more.set_visible(false);
+        head.append(&more);
         head.set_parent(self);
         head.upcast()
     }
@@ -678,7 +710,9 @@ impl Justified {
     fn index_at(&self, x: f32, y: f32) -> Option<usize> {
         let layout = self.imp().layout.borrow();
         let row = layout.rows.partition_point(|first| layout.rects[*first].y <= y).checked_sub(1)?;
-        let end = layout.rows.get(row + 1).copied().unwrap_or(layout.rects.len());
+
+        let count = self.len();
+        let end = layout.rows.get(row + 1).copied().unwrap_or(layout.rects.len()).min(count);
         (layout.rows[row]..end).find(|index| {
             let rect = layout.rects[*index];
             (rect.x..=rect.x + rect.width).contains(&x) && (rect.y..=rect.y + rect.height).contains(&y)
@@ -716,11 +750,7 @@ impl Justified {
         if !keep {
             self.let_go_held();
         }
-        let mut selection = if keep {
-            imp.selected.borrow().clone()
-        } else {
-            vec![false; imp.selected.borrow().len()]
-        };
+        let mut selection = if keep { imp.selected.borrow().clone() } else { vec![false; imp.selected.borrow().len()] };
         for on in &mut selection[anchor.min(index)..=anchor.max(index)] {
             *on = true;
         }
@@ -766,7 +796,8 @@ impl Justified {
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);
         click.connect_pressed(glib::clone!(
-            #[weak(rename_to = this)] self,
+            #[weak(rename_to = this)]
+            self,
             move |gesture, presses, x, y| {
                 this.grab_focus();
                 let modifiers = gesture.current_event_state();
@@ -802,22 +833,21 @@ impl Justified {
         let drag = gtk::GestureDrag::new();
         drag.set_button(gdk::BUTTON_PRIMARY);
         drag.connect_drag_begin(glib::clone!(
-            #[weak(rename_to = this)] self,
+            #[weak(rename_to = this)]
+            self,
             move |gesture, _, _| {
                 let keep = gesture.current_event_state().contains(gdk::ModifierType::CONTROL_MASK);
                 if !keep {
                     this.let_go_held();
                 }
                 let imp = this.imp();
-                *imp.band_base.borrow_mut() = if keep {
-                    imp.selected.borrow().clone()
-                } else {
-                    vec![false; imp.selected.borrow().len()]
-                };
+                *imp.band_base.borrow_mut() =
+                    if keep { imp.selected.borrow().clone() } else { vec![false; imp.selected.borrow().len()] };
             }
         ));
         drag.connect_drag_update(glib::clone!(
-            #[weak(rename_to = this)] self,
+            #[weak(rename_to = this)]
+            self,
             move |gesture, dx, dy| {
                 let Some((x, y)) = gesture.start_point() else { return };
                 let imp = this.imp();
@@ -839,12 +869,14 @@ impl Justified {
             }
         ));
         drag.connect_drag_end(glib::clone!(
-            #[weak(rename_to = this)] self,
+            #[weak(rename_to = this)]
+            self,
             move |_, _, _| this.end_band()
         ));
 
         drag.connect_cancel(glib::clone!(
-            #[weak(rename_to = this)] self,
+            #[weak(rename_to = this)]
+            self,
             move |_, _| this.end_band()
         ));
         self.imp().drag.set(Some(&drag));
@@ -852,8 +884,10 @@ impl Justified {
 
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
-            #[weak(rename_to = this)] self,
-            #[upgrade_or] glib::Propagation::Proceed,
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
             move |_, key, _, modifiers| this.key(key, modifiers)
         ));
         self.add_controller(keys);
@@ -906,8 +940,7 @@ impl Justified {
             if !this.button_held() {
                 this.end_band();
             }
-            let (Some((x0, y0, x1, y1)), Some((adjustment, top, bottom))) = (imp.band.get(), this.view())
-            else {
+            let (Some((x0, y0, x1, y1)), Some((adjustment, top, bottom))) = (imp.band.get(), this.view()) else {
                 imp.band_scrolling.set(false);
                 return glib::ControlFlow::Break;
             };
@@ -935,10 +968,8 @@ impl Justified {
         if count == 0 {
             return glib::Propagation::Proceed;
         }
-        let (ctrl, shift) = (
-            modifiers.contains(gdk::ModifierType::CONTROL_MASK),
-            modifiers.contains(gdk::ModifierType::SHIFT_MASK),
-        );
+        let (ctrl, shift) =
+            (modifiers.contains(gdk::ModifierType::CONTROL_MASK), modifiers.contains(gdk::ModifierType::SHIFT_MASK));
 
         if ctrl && matches!(key, gdk::Key::a | gdk::Key::A) {
             if shift {
@@ -1005,7 +1036,7 @@ impl Justified {
     }
 }
 
-fn justify(aspects: &[f32], width: f32, row_height: f32, spacing: f32, starts: &[usize]) -> Layout {
+fn justify(aspects: &[f32], width: f32, row_height: f32, spacing: f32, starts: &[usize], head_line: f32) -> Layout {
     let height_for = |sum: f32, count: usize| (width - spacing * (count as f32 - 1.0)).max(1.0) / sum;
 
     let mut layout = Layout { rects: vec![Rect::default(); aspects.len()], ..Layout::default() };
@@ -1021,7 +1052,7 @@ fn justify(aspects: &[f32], width: f32, row_height: f32, spacing: f32, starts: &
                 y += (ABOVE - spacing).max(0.0);
             }
             layout.heads.push(y);
-            y += HEAD;
+            y += head_line + UNDER;
         }
         while start < stop {
             let mut end = start;
@@ -1068,7 +1099,7 @@ mod tests {
     fn rows_fill_the_width_keep_the_order_and_the_shapes() {
         let aspects = [1.5, 0.667, 1.5, 1.5, 3.0, 1.5, 0.667, 1.0, 1.5];
         let width = 1000.0;
-        let layout = justify(&aspects, width, ROW_HEIGHT, SPACING, &[]);
+        let layout = justify(&aspects, width, ROW_HEIGHT, SPACING, &[], HEAD_LINE);
 
         assert_eq!(layout.rows[0], 0);
         for (row, first) in layout.rows.iter().enumerate() {
@@ -1092,23 +1123,23 @@ mod tests {
     #[test]
     fn a_month_starts_its_own_rows_under_its_header_and_its_last_row_is_not_stretched() {
         let aspects = [1.5; 20];
-        let layout = justify(&aspects, 1000.0, ROW_HEIGHT, SPACING, &[0, 7]);
+        let layout = justify(&aspects, 1000.0, ROW_HEIGHT, SPACING, &[0, 7], HEAD_LINE);
         assert_eq!(layout.heads.len(), 2);
 
         assert!(layout.rows.contains(&7));
         assert_eq!(layout.rects[7].x, 0.0);
-        assert!(layout.rects[7].y >= layout.heads[1] + HEAD);
+        assert!(layout.rects[7].y >= layout.heads[1] + HEAD_LINE + UNDER);
         assert!(layout.heads[1] > layout.rects[6].y + layout.rects[6].height);
 
         assert_eq!(layout.rects[6].height, ROW_HEIGHT);
 
-        let flat = justify(&aspects, 1000.0, ROW_HEIGHT, SPACING, &[]);
+        let flat = justify(&aspects, 1000.0, ROW_HEIGHT, SPACING, &[], HEAD_LINE);
         assert!(flat.heads.is_empty() && flat.rects[0].y == 0.0);
     }
 
     #[test]
     fn a_panorama_never_runs_past_the_window() {
-        let layout = justify(&[1.5, 12.0, 1.5], 800.0, ROW_HEIGHT, SPACING, &[]);
+        let layout = justify(&[1.5, 12.0, 1.5], 800.0, ROW_HEIGHT, SPACING, &[], HEAD_LINE);
         assert!(layout.rects.iter().all(|rect| rect.x + rect.width <= 800.5));
 
         assert!(layout.rects.iter().all(|rect| rect.height < 2.0 * ROW_HEIGHT));
@@ -1117,8 +1148,8 @@ mod tests {
     #[test]
     fn a_bigger_size_puts_fewer_photographs_in_a_taller_row_and_the_space_is_kept() {
         let aspects = [1.5; 30];
-        let small = justify(&aspects, 1200.0, 120.0, 4.0, &[]);
-        let large = justify(&aspects, 1200.0, 360.0, 24.0, &[]);
+        let small = justify(&aspects, 1200.0, 120.0, 4.0, &[], HEAD_LINE);
+        let large = justify(&aspects, 1200.0, 360.0, 24.0, &[], HEAD_LINE);
         assert!(large.rows.len() > small.rows.len());
         assert!(large.rects[0].height > small.rects[0].height);
         let (first, second) = (large.rects[0], large.rects[1]);

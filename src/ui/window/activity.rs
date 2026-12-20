@@ -1,3 +1,4 @@
+use super::home::NUMA_HOME;
 use super::*;
 use numa::io::catalog::Walk;
 use std::sync::atomic::Ordering::Relaxed;
@@ -31,7 +32,7 @@ pub(super) fn walking(label: &str, walk: Arc<Walk>) -> Shown {
     Shown(id)
 }
 
-fn changed() {
+pub(super) fn changed() {
     for watcher in WATCHERS.with_borrow(|watchers| watchers.clone()) {
         watcher();
     }
@@ -43,22 +44,51 @@ fn walk_line(walk: &Walk) -> String {
         1 => "1 photograph read".to_string(),
         n => format!("{} photographs read", places::grouped(n as i64)),
     };
-    if walk.paused.load(Relaxed) { format!("Paused · {read}") } else { read }
+    if walk.paused.load(Relaxed) {
+        format!("Paused · {read}")
+    } else {
+        read
+    }
 }
 
 fn thumbnails_line(progress: Option<(usize, usize, bool)>, paused: bool) -> String {
     let made = progress.map_or("Done".to_string(), |(done, asked, _)| format!("{done} of {asked}"));
-    if paused { format!("Paused · {made}") } else { made }
+    if paused {
+        format!("Paused · {made}")
+    } else {
+        made
+    }
 }
 
 fn thumbnails_shown() -> bool {
     thumbnail::paused() || thumbnail::progress().is_some_and(|(_, _, decoding)| decoding)
 }
 
+fn albums_shown() -> bool {
+    album_round::paused() || album_round::sending().is_some()
+}
+
+fn albums_line(sending: Option<(usize, usize)>, paused: bool) -> String {
+    let sent = sending.map_or("Waits".to_string(), |(sent, of)| format!("{sent} of {of}"));
+    if paused {
+        format!("Paused · {sent}")
+    } else {
+        sent
+    }
+}
+
 fn shape() -> String {
-    let walks: Vec<String> =
-        WALKS.with_borrow(|walks| walks.iter().map(|walking| format!("{}:{}", walking.id, walking.walk.paused.load(Relaxed))).collect());
-    format!("{} {} {}", walks.join(","), thumbnails_shown(), thumbnail::paused())
+    let walks: Vec<String> = WALKS.with_borrow(|walks| {
+        walks.iter().map(|walking| format!("{}:{}", walking.id, walking.walk.paused.load(Relaxed))).collect()
+    });
+    format!(
+        "{} {} {} {} {}",
+        walks.join(","),
+        thumbnails_shown(),
+        thumbnail::paused(),
+        albums_shown(),
+        album_round::paused()
+    )
 }
 
 pub(super) fn button() -> gtk::MenuButton {
@@ -84,18 +114,25 @@ pub(super) fn button() -> gtk::MenuButton {
 
     let made_for: Rc<RefCell<String>> = Rc::default();
     let refresh: Rc<dyn Fn()> = Rc::new(glib::clone!(
-        #[weak] button,
-        #[weak] ring,
-        #[weak] list,
-        #[weak] popover,
-        #[strong] lines,
-        #[strong] made_for,
+        #[weak]
+        button,
+        #[weak]
+        ring,
+        #[weak]
+        list,
+        #[weak]
+        popover,
+        #[strong]
+        lines,
+        #[strong]
+        made_for,
         move || {
             let walks = WALKS.with_borrow(|walks| walks.len());
-            let thumbnails = thumbnails_shown();
-            button.set_visible(walks > 0 || thumbnails);
+            let (thumbnails, albums) = (thumbnails_shown(), albums_shown());
+            button.set_visible(walks > 0 || thumbnails || albums);
             let all_paused = WALKS.with_borrow(|walks| walks.iter().all(|walking| walking.walk.paused.load(Relaxed)))
-                && (!thumbnails || thumbnail::paused());
+                && (!thumbnails || thumbnail::paused())
+                && (!albums || album_round::paused());
             ring.set_visible_child_name(if all_paused { "paused" } else { "working" });
             let now = shape();
             if !popover.is_visible() {
@@ -113,7 +150,8 @@ pub(super) fn button() -> gtk::MenuButton {
     popover.connect_show(move |_| again());
 
     popover.connect_show(glib::clone!(
-        #[strong] lines,
+        #[strong]
+        lines,
         move |popover| {
             let open = popover.downgrade();
             let lines = lines.clone();
@@ -169,6 +207,16 @@ fn fill(list: &gtk::Box, lines: &Rc<RefCell<Vec<(gtk::Label, Box<dyn Fn() -> Str
             lines,
         ));
     }
+    if albums_shown() {
+        list.append(&row(
+            &format!("Sending albums to {NUMA_HOME}"),
+            Box::new(|| albums_line(album_round::sending(), album_round::paused())),
+            album_round::paused(),
+            Rc::new(album_round::set_paused),
+            Rc::new(album_round::stop),
+            lines,
+        ));
+    }
     if list.first_child().is_none() {
         let done = gtk::Label::new(Some("Nothing running"));
         done.add_css_class("dim-label");
@@ -201,7 +249,11 @@ fn row(
     words.append(&line);
     lines.borrow_mut().push((line, say));
     row.append(&words);
-    let toggle = gtk::Button::from_icon_name(if paused { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" });
+    let toggle = gtk::Button::from_icon_name(if paused {
+        "media-playback-start-symbolic"
+    } else {
+        "media-playback-pause-symbolic"
+    });
     toggle.set_tooltip_text(Some(if paused { "Play" } else { "Pause" }));
     toggle.add_css_class("flat");
     toggle.add_css_class("circular");
@@ -232,6 +284,8 @@ mod tests {
         assert_eq!(walk_line(&walk), format!("Paused · {n} photographs read"));
         assert_eq!(thumbnails_line(Some((3, 40, true)), false), "3 of 40");
         assert_eq!(thumbnails_line(Some((3, 40, true)), true), "Paused · 3 of 40");
+        assert_eq!(albums_line(Some((2, 10)), false), "2 of 10");
+        assert_eq!(albums_line(None, true), "Paused · Waits");
     }
 
     #[test]

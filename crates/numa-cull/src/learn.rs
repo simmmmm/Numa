@@ -95,14 +95,12 @@ impl fmt::Display for Outcome {
                 f,
                 "suggestions follow the rule until {MIN_RATED} photos are rated with some spread ({rated} now)"
             ),
-            Outcome::Rule { rated, learned, rule } => write!(
-                f,
-                "suggestions follow the rule — learned from {rated} ratings ρ {learned:.2}, rule ρ {rule:.2}"
-            ),
-            Outcome::Learned { rated, learned, rule } => write!(
-                f,
-                "suggestions learned from {rated} ratings — ρ {learned:.2} against the rule's {rule:.2}"
-            ),
+            Outcome::Rule { rated, learned, rule } => {
+                write!(f, "suggestions follow the rule — learned from {rated} ratings ρ {learned:.2}, rule ρ {rule:.2}")
+            }
+            Outcome::Learned { rated, learned, rule } => {
+                write!(f, "suggestions learned from {rated} ratings — ρ {learned:.2} against the rule's {rule:.2}")
+            }
         }
     }
 }
@@ -110,14 +108,9 @@ impl fmt::Display for Outcome {
 pub fn score(samples: &[Sample]) -> (Vec<f32>, Outcome) {
     let by_rule: Vec<f32> = samples.iter().map(|sample| sample.rule).collect();
     let rated: Vec<&Sample> = samples.iter().filter(|sample| sample.label.is_some()).collect();
-    let (held, fitted): (Vec<&Sample>, Vec<&Sample>) =
-        rated.iter().partition(|sample| sample.burst % HOLD_OUT == 0);
+    let (held, fitted): (Vec<&Sample>, Vec<&Sample>) = rated.iter().partition(|sample| sample.burst % HOLD_OUT == 0);
 
-    if rated.len() < MIN_RATED
-        || distinct(&rated) < MIN_DISTINCT
-        || held.len() < MIN_HELD_OUT
-        || distinct(&held) < 2
-    {
+    if rated.len() < MIN_RATED || distinct(&rated) < MIN_DISTINCT || held.len() < MIN_HELD_OUT || distinct(&held) < 2 {
         return (by_rule, Outcome::TooFew { rated: rated.len() });
     }
 
@@ -136,8 +129,12 @@ pub fn score(samples: &[Sample]) -> (Vec<f32>, Outcome) {
 }
 
 fn best_on_top(samples: &[Sample], scores: &mut [f32]) {
-    let best: HashMap<usize, usize> =
-        samples.iter().enumerate().filter(|(_, sample)| sample.best).map(|(index, sample)| (sample.burst, index)).collect();
+    let best: HashMap<usize, usize> = samples
+        .iter()
+        .enumerate()
+        .filter(|(_, sample)| sample.best)
+        .map(|(index, sample)| (sample.burst, index))
+        .collect();
     let mut top: HashMap<usize, f32> = HashMap::new();
     for (sample, score) in samples.iter().zip(scores.iter()) {
         if let Some(&at) = best.get(&sample.burst).filter(|&&at| sample.rule <= samples[at].rule) {

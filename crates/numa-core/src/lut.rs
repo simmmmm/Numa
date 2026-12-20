@@ -36,7 +36,9 @@ impl Lut {
 
     pub fn from_fn(size: usize, f: impl Fn([f32; 3]) -> [f32; 3]) -> Lut {
         let step = |i: usize| i as f32 / (size - 1) as f32;
-        let table = (0..size * size * size).map(|i| f([step(i % size), step((i / size) % size), step(i / (size * size))])).collect();
+        let table = (0..size * size * size)
+            .map(|i| f([step(i % size), step((i / size) % size), step(i / (size * size))]))
+            .collect();
         Lut { size, cube: true, domain_min: [0.0; 3], domain_max: [1.0; 3], table }
     }
 
@@ -91,9 +93,7 @@ impl Lut {
         } else {
             ([fg, fr, fb], self.at(r, g1, b), self.at(r1, g1, b))
         };
-        std::array::from_fn(|c| {
-            (1.0 - w[0]) * c000[c] + (w[0] - w[1]) * c1[c] + (w[1] - w[2]) * c2[c] + w[2] * c111[c]
-        })
+        std::array::from_fn(|c| (1.0 - w[0]) * c000[c] + (w[0] - w[1]) * c1[c] + (w[1] - w[2]) * c2[c] + w[2] * c111[c])
     }
 }
 
@@ -130,7 +130,9 @@ pub fn parse_cube(text: &str) -> Result<Lut, String> {
             }
 
             "LUT_3D_INPUT_RANGE" | "LUT_1D_INPUT_RANGE" => {
-                let (Some(low), Some(high)) = (value(0), value(1)) else { return Err(format!("{key} needs two numbers")) };
+                let (Some(low), Some(high)) = (value(0), value(1)) else {
+                    return Err(format!("{key} needs two numbers"));
+                };
                 domain_min = [low; 3];
                 domain_max = [high; 3];
             }
@@ -170,7 +172,13 @@ pub fn parse_3dl(text: &str) -> Result<Lut, String> {
     finish(size, true, [0.0; 3], [1.0; 3], table)
 }
 
-fn finish(size: usize, cube: bool, domain_min: [f32; 3], domain_max: [f32; 3], table: Vec<[f32; 3]>) -> Result<Lut, String> {
+fn finish(
+    size: usize,
+    cube: bool,
+    domain_min: [f32; 3],
+    domain_max: [f32; 3],
+    table: Vec<[f32; 3]>,
+) -> Result<Lut, String> {
     if !(2..=if cube { MAX_SIZE } else { 65536 }).contains(&size) {
         return Err(format!("a size of {size}, where 2 to {MAX_SIZE} is readable"));
     }
@@ -186,7 +194,8 @@ mod tests {
     use super::*;
 
     fn identity_cube(size: usize) -> String {
-        let mut text = format!("TITLE \"identity\"\n# a comment\nLUT_3D_SIZE {size}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n");
+        let mut text =
+            format!("TITLE \"identity\"\n# a comment\nLUT_3D_SIZE {size}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n");
         let step = |i: usize| i as f32 / (size - 1) as f32;
         for b in 0..size {
             for g in 0..size {

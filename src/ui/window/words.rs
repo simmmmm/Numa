@@ -68,7 +68,8 @@ pub(super) fn build_search_bar(state: &App) -> gtk::Revealer {
     words.bar.set_reveal_child(false);
 
     entry.connect_stop_search(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |entry| {
             if entry.text().is_empty() {
                 state.libraries.words.bar.set_reveal_child(false);
@@ -80,7 +81,8 @@ pub(super) fn build_search_bar(state: &App) -> gtk::Revealer {
 
     tokens::install(state, entry);
     entry.connect_search_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |entry| {
             let text = entry.text();
             let text = text.trim();
@@ -93,7 +95,8 @@ pub(super) fn build_search_bar(state: &App) -> gtk::Revealer {
         }
     ));
     entry.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             tokens::hide(&state);
             search_now(&state);
@@ -101,7 +104,8 @@ pub(super) fn build_search_bar(state: &App) -> gtk::Revealer {
     ));
 
     words.bar.connect_reveal_child_notify(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |bar| {
             if bar.reveals_child() {
                 state.libraries.words.entry.grab_focus();
@@ -126,7 +130,8 @@ pub(super) fn search_now(state: &App) {
 pub(super) fn install_search_action(state: &App, window: &adw::ApplicationWindow) {
     let action = gio::SimpleAction::new("search-words", None);
     action.connect_activate(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _| {
             if state.stack.visible_child_name().as_deref() != Some("library") || state.grid.welcome.is_visible() {
                 return;
@@ -240,7 +245,7 @@ fn offer(state: &App) {
         seen::MODEL,
         "Search by Words?",
         "Numa looks at your photographs on this computer to find what is in them, in English or Dutch. \
-         Nothing is sent anywhere. It needs a download once, then reads each library in the background.",
+         Nothing is sent anywhere. It needs a download once, then reads each folder in the background.",
         |state| {
 
             state.catalog.remember(WANTED, &true);
@@ -251,12 +256,16 @@ fn offer(state: &App) {
     );
 }
 
-pub(super) fn empty_text(state: &App) -> Option<&'static str> {
+pub(super) fn still_reading(state: &App) -> bool {
     let words = &state.libraries.words;
 
-    let model = words.query.borrow().as_ref().is_some_and(|(_, numbers)| numbers.as_ref().is_none_or(|numbers| !numbers.is_empty()));
+    let model = words
+        .query
+        .borrow()
+        .as_ref()
+        .is_some_and(|(_, numbers)| numbers.as_ref().is_none_or(|numbers| !numbers.is_empty()));
     let narrowing = model || words.thing.get().is_some();
-    (narrowing && words.reading.borrow().is_some()).then_some("Numa is still reading these photographs for words.")
+    narrowing && words.reading.borrow().is_some()
 }
 
 fn shown(state: &App) -> Vec<Library> {
@@ -267,15 +276,21 @@ fn shown(state: &App) -> Vec<Library> {
 }
 
 fn index_of<'a>(state: &App, indexes: &'a mut HashMap<i64, Index>, library: i64) -> Option<&'a mut Index> {
-    if !indexes.contains_key(&library) {
+    if let std::collections::hash_map::Entry::Vacant(e) = indexes.entry(library) {
         let root = state.libraries.all.borrow().iter().find(|known| known.id == library)?.path.clone();
-        indexes.insert(library, Index::open(&root));
+        e.insert(Index::open(&root));
     }
     indexes.get_mut(&library)
 }
 
 pub(super) fn ranked(state: &App) -> bool {
-    state.libraries.words.query.borrow().as_ref().is_some_and(|(_, numbers)| numbers.as_ref().is_some_and(|numbers| !numbers.is_empty()))
+    state
+        .libraries
+        .words
+        .query
+        .borrow()
+        .as_ref()
+        .is_some_and(|(_, numbers)| numbers.as_ref().is_some_and(|numbers| !numbers.is_empty()))
 }
 
 pub(super) fn narrow(state: &App, photos: &mut Vec<Photo>) {
@@ -287,14 +302,16 @@ pub(super) fn narrow(state: &App, photos: &mut Vec<Photo>) {
         return;
     }
     let mut indexes = words.indexes.borrow_mut();
-    let libraries: std::collections::HashSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    let libraries: std::collections::HashSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
     for library in libraries {
         let Some(index) = index_of(state, &mut indexes, library) else { continue };
         if let (Some(_), Some(things)) = (thing, &things) {
             index.see(things);
         }
     }
-    let numbers_of = |photo: &Photo| indexes.get(&numa::io::catalog::library_of(photo.id))?.get(&photo.path, photo.mtime);
+    let numbers_of =
+        |photo: &Photo| indexes.get(&numa::io::catalog::library_of(photo.id))?.get(&photo.path, photo.mtime);
     if let Some(thing) = thing {
         let has = |photo: &Photo| {
             let index = indexes.get(&numa::io::catalog::library_of(photo.id));
@@ -323,7 +340,11 @@ fn people_in(state: &App, text: &str) -> (Option<std::collections::HashSet<i64>>
 
 pub(super) fn keep_reading(state: &App) {
     let words = &state.libraries.words;
-    if words.stopped.get() || !seen::installed() || numa::core::power::frugal() || !state.catalog.recall::<bool>(WANTED).unwrap_or(false) {
+    if words.stopped.get()
+        || !seen::installed()
+        || numa::core::power::frugal()
+        || !state.catalog.recall::<bool>(WANTED).unwrap_or(false)
+    {
         return;
     }
 
@@ -331,14 +352,21 @@ pub(super) fn keep_reading(state: &App) {
         return;
     }
     let checked = words.checked.borrow().clone();
-    let Some(library) = shown(state).into_iter().find(|library| !checked.contains(&library.id) && !state.catalog.is_offline(library.id)) else {
+    let Some(library) = shown(state)
+        .into_iter()
+        .find(|library| !checked.contains(&library.id) && !state.catalog.is_offline(library.id))
+    else {
         return;
     };
     let Ok(photos) = state.catalog.photos(library.id, &Filter::default()) else { return };
     let pending: Vec<(PathBuf, i64)> = {
         let mut indexes = words.indexes.borrow_mut();
         let Some(index) = index_of(state, &mut indexes, library.id) else { return };
-        photos.into_iter().filter(|photo| index.get(&photo.path, photo.mtime).is_none()).map(|photo| (photo.path, photo.mtime)).collect()
+        photos
+            .into_iter()
+            .filter(|photo| index.get(&photo.path, photo.mtime).is_none())
+            .map(|photo| (photo.path, photo.mtime))
+            .collect()
     };
     if pending.is_empty() {
         words.checked.borrow_mut().insert(library.id);
@@ -380,10 +408,7 @@ async fn read_library(state: App, library: Library, pending: Vec<(PathBuf, i64)>
             break;
         }
         let work = chunk.to_vec();
-        let read = gio::spawn_blocking(move || {
-            numa::core::power::quietly(|| seen::read_photos(work))
-        })
-        .await;
+        let read = gio::spawn_blocking(move || numa::core::power::quietly(|| seen::read_photos(work))).await;
         match read {
             Ok(Ok(read)) => {
                 let mut indexes = state.libraries.words.indexes.borrow_mut();
@@ -443,7 +468,8 @@ pub(super) fn seen_in(state: &App, photos: &[Photo], ready: impl Fn() + 'static)
         return None;
     };
     let mut indexes = words.indexes.borrow_mut();
-    let libraries: std::collections::HashSet<i64> = photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
+    let libraries: std::collections::HashSet<i64> =
+        photos.iter().map(|photo| numa::io::catalog::library_of(photo.id)).collect();
     for library in libraries {
         if let Some(index) = index_of(state, &mut indexes, library) {
             index.see(&things);
@@ -451,7 +477,12 @@ pub(super) fn seen_in(state: &App, photos: &[Photo], ready: impl Fn() + 'static)
     }
     let saw: HashMap<i64, Vec<usize>> = photos
         .iter()
-        .filter_map(|photo| Some((photo.id, indexes.get(&numa::io::catalog::library_of(photo.id))?.saw(&photo.path, photo.mtime)?.to_vec())))
+        .filter_map(|photo| {
+            Some((
+                photo.id,
+                indexes.get(&numa::io::catalog::library_of(photo.id))?.saw(&photo.path, photo.mtime)?.to_vec(),
+            ))
+        })
         .collect();
     (!saw.is_empty()).then_some(saw)
 }

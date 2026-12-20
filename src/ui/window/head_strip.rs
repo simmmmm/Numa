@@ -67,7 +67,8 @@ pub(super) fn build(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
         strip.unusable.add_css_class("numeric");
         strip.unusable.set_tooltip_text(Some("The frames Numa found unusable, to keep or move to the trash"));
         strip.unusable.connect_activate_link(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 if let Some(library) = STRIP.with(|strip| strip.library.get()) {
                     tidy::show_kind(&state, library, "unusable");
@@ -83,16 +84,22 @@ pub(super) fn build(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
 
         strip.analyse.set_tooltip_text(Some("Analyse sharpness, blown highlights, bursts and faces"));
         strip.analyse.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |button| analyse_library(&state, button)
         ));
 
         state.libraries.analyse_button.replace(Some(strip.analyse.clone()));
         strip.go.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
 
-                if STRIP.with(|strip| strip.aim.is_visible()) && STRIP.with(|strip| strip.library.get()).is_some_and(|library| state.catalog.cull_target(library).is_none()) {
+                if STRIP.with(|strip| strip.aim.is_visible())
+                    && STRIP
+                        .with(|strip| strip.library.get())
+                        .is_some_and(|library| state.catalog.cull_target(library).is_none())
+                {
                     save_aim(&state);
                 }
                 choosing::start(&state)
@@ -108,7 +115,8 @@ pub(super) fn build(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
         close.set_valign(gtk::Align::Center);
         close.set_tooltip_text(Some("Hide until new photographs come in"));
         close.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| put_away(&state)
         ));
         bar.append(&close);
@@ -122,7 +130,8 @@ pub(super) fn build(state: &App, window: &adw::ApplicationWindow) -> gtk::Box {
         build_stacks(state, strip);
         install(state, window, strip);
         state.grid.welcome.connect_visible_notify(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| follow(&state)
         ));
         cullbar::keep_focus(bar.upcast_ref());
@@ -143,7 +152,8 @@ fn build_aim(state: &App, strip: &Strip) {
     strip.aim.append(field);
     strip.aim.append(&gtk::Label::new(Some("picks")));
     field.connect_changed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             if STRIP.with(|strip| !strip.filling.get()) {
                 save_aim(&state);
@@ -153,7 +163,11 @@ fn build_aim(state: &App, strip: &Strip) {
 }
 
 fn save_aim(state: &App) {
-    let Some((library, typed)) = STRIP.with(|strip| strip.library.get().map(|library| (library, strip.aim_field.text()))) else { return };
+    let Some((library, typed)) =
+        STRIP.with(|strip| strip.library.get().map(|library| (library, strip.aim_field.text())))
+    else {
+        return;
+    };
     let target = typed.trim().parse::<u32>().unwrap_or(0);
     if let Err(err) = state.catalog.set_cull_target(library, (target > 0).then_some(target)) {
         state.toast(&format!("Could not save: {err}"));
@@ -172,7 +186,8 @@ fn build_stacks(state: &App, strip: &Strip) {
     stacks.set_tooltip_text(Some("A burst as one stack, Numa\u{2019}s pick on top"));
     stacks.set_visible(false);
     stacks.connect_toggled(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |stacks| {
             if state.applying.get() || state.libraries.filter.borrow().moments == stacks.is_active() {
                 return;
@@ -210,7 +225,8 @@ fn install(state: &App, window: &adw::ApplicationWindow, strip: &Strip) {
         let action = gio::SimpleAction::new(name, None);
         action.set_enabled(false);
         action.connect_activate(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_, _| match name {
                 "choose-moments" => choosing::start(&state),
                 "choose-moments-again" => choosing::start_over(&state),
@@ -269,7 +285,10 @@ pub(super) fn show(state: &App, library: Option<&Library>) {
 fn say(strip: &Strip, summary: &moments::Summary, step: Step) {
     let n = |count: usize| places::grouped(count as i64);
     let (words, unusable) = match step {
-        Step::Analyse => (format!("{} {}, not analysed yet", n(summary.photos), if summary.photos == 1 { "photo" } else { "photos" }), None),
+        Step::Analyse => (
+            format!("{} {}, not analysed yet", n(summary.photos), if summary.photos == 1 { "photo" } else { "photos" }),
+            None,
+        ),
         Step::Choose => {
             let moments = format!("{} {}", n(summary.moments), if summary.moments == 1 { "moment" } else { "moments" });
             match summary.unusable {
@@ -310,7 +329,12 @@ fn say(strip: &Strip, summary: &moments::Summary, step: Step) {
 
 fn enable(strip: &Strip, measured: bool, started: bool, moments: usize) {
     let library = strip.library.get().is_some();
-    let on = [library && !measured, library && measured, library && measured && moments > 0 && !started, library && measured && moments > 0 && started];
+    let on = [
+        library && !measured,
+        library && measured,
+        library && measured && moments > 0 && !started,
+        library && measured && moments > 0 && started,
+    ];
     for (action, on) in strip.actions.borrow().iter().zip(on) {
         action.set_enabled(on);
     }
@@ -329,7 +353,11 @@ fn whiten(strip: &Strip) {
 }
 
 pub(super) fn follow(state: &App) {
-    let shown = STRIP.with(|strip| strip.wanted.get()) && !state.loupe.reveal.reveals_child() && !state.grid.welcome.is_visible();
+    let shown = STRIP.with(|strip| strip.wanted.get())
+        && !state.loupe.reveal.reveals_child()
+        && !state.compare.reveal.reveals_child()
+        && !live_showing()
+        && !state.grid.welcome.is_visible();
     STRIP.with(|strip| strip.bar.set_visible(shown));
 }
 

@@ -83,7 +83,11 @@ fn high(m: &[f32], i: usize, s: usize) -> f32 {
 fn refined(dir: &[f32], i: usize, s: usize) -> f32 {
     let central = dir[i];
     let around = 0.25 * (dir[i - s - 1] + dir[i - s + 1] + dir[i + s - 1] + dir[i + s + 1]);
-    if (0.5 - central).abs() < (0.5 - around).abs() { around } else { central }
+    if (0.5 - central).abs() < (0.5 - around).abs() {
+        around
+    } else {
+        central
+    }
 }
 
 fn ratio(value: f32, here: f32, there: f32) -> f32 {
@@ -101,7 +105,9 @@ impl Tile {
 
     fn sites(&self) -> impl Iterator<Item = (usize, usize, usize, usize)> + use<> {
         let (bx, by, bw, bh) = (self.bx, self.by, self.bw, self.bh);
-        (0..bh).flat_map(move |ly| (0..bw).map(move |lx| (ly * bw + lx, bx + lx, by + ly, lx.min(ly).min(bw - 1 - lx).min(bh - 1 - ly))))
+        (0..bh).flat_map(move |ly| {
+            (0..bw).map(move |lx| (ly * bw + lx, bx + lx, by + ly, lx.min(ly).min(bw - 1 - lx).min(bh - 1 - ly)))
+        })
     }
 
     fn border(&self, i: usize, c: u8) -> f32 {
@@ -115,7 +121,11 @@ impl Tile {
                 }
             }
         }
-        if count == 0 { 0.0 } else { sum / count as f32 }
+        if count == 0 {
+            0.0
+        } else {
+            sum / count as f32
+        }
     }
 
     fn load(&mut self, f: &Frame, x0: usize, y0: usize, x1: usize, y1: usize) {
@@ -124,7 +134,17 @@ impl Tile {
         self.bw = (x1 + MARGIN).min(f.w) - self.bx;
         self.bh = (y1 + MARGIN).min(f.h) - self.by;
         let n = self.bw * self.bh;
-        for plane in [&mut self.m, &mut self.hv, &mut self.hh, &mut self.vh, &mut self.lpf, &mut self.green, &mut self.hp, &mut self.hq, &mut self.other] {
+        for plane in [
+            &mut self.m,
+            &mut self.hv,
+            &mut self.hh,
+            &mut self.vh,
+            &mut self.lpf,
+            &mut self.green,
+            &mut self.hp,
+            &mut self.hq,
+            &mut self.other,
+        ] {
             plane.clear();
             plane.resize(n, 0.0);
         }
@@ -158,7 +178,8 @@ impl Tile {
         }
         for (i, _, _, local) in self.sites() {
             if local >= 1 && self.colour[i] != 1 {
-                self.lpf[i] = m[i] + 0.5 * (m[i - bw] + m[i + bw] + m[i - 1] + m[i + 1])
+                self.lpf[i] = m[i]
+                    + 0.5 * (m[i - bw] + m[i + bw] + m[i - 1] + m[i + 1])
                     + 0.25 * (m[i - bw - 1] + m[i - bw + 1] + m[i + bw - 1] + m[i + bw + 1]);
             }
         }
@@ -174,10 +195,26 @@ impl Tile {
                 (false, true, false) => 0.0,
                 (false, true, true) => {
                     let disc = refined(&self.vh, i, s);
-                    let n_grad = EPS + (m[i - s] - m[i + s]).abs() + (m[i] - m[i - 2 * s]).abs() + (m[i - s] - m[i - 3 * s]).abs() + (m[i - 2 * s] - m[i - 4 * s]).abs();
-                    let s_grad = EPS + (m[i + s] - m[i - s]).abs() + (m[i] - m[i + 2 * s]).abs() + (m[i + s] - m[i + 3 * s]).abs() + (m[i + 2 * s] - m[i + 4 * s]).abs();
-                    let w_grad = EPS + (m[i - 1] - m[i + 1]).abs() + (m[i] - m[i - 2]).abs() + (m[i - 1] - m[i - 3]).abs() + (m[i - 2] - m[i - 4]).abs();
-                    let e_grad = EPS + (m[i + 1] - m[i - 1]).abs() + (m[i] - m[i + 2]).abs() + (m[i + 1] - m[i + 3]).abs() + (m[i + 2] - m[i + 4]).abs();
+                    let n_grad = EPS
+                        + (m[i - s] - m[i + s]).abs()
+                        + (m[i] - m[i - 2 * s]).abs()
+                        + (m[i - s] - m[i - 3 * s]).abs()
+                        + (m[i - 2 * s] - m[i - 4 * s]).abs();
+                    let s_grad = EPS
+                        + (m[i + s] - m[i - s]).abs()
+                        + (m[i] - m[i + 2 * s]).abs()
+                        + (m[i + s] - m[i + 3 * s]).abs()
+                        + (m[i + 2 * s] - m[i + 4 * s]).abs();
+                    let w_grad = EPS
+                        + (m[i - 1] - m[i + 1]).abs()
+                        + (m[i] - m[i - 2]).abs()
+                        + (m[i - 1] - m[i - 3]).abs()
+                        + (m[i - 2] - m[i - 4]).abs();
+                    let e_grad = EPS
+                        + (m[i + 1] - m[i - 1]).abs()
+                        + (m[i] - m[i + 2]).abs()
+                        + (m[i + 1] - m[i + 3]).abs()
+                        + (m[i + 2] - m[i + 4]).abs();
                     let n_est = ratio(m[i - s], lpf[i], lpf[i - 2 * s]);
                     let s_est = ratio(m[i + s], lpf[i], lpf[i + 2 * s]);
                     let w_est = ratio(m[i - 1], lpf[i], lpf[i - 2]);
@@ -220,12 +257,28 @@ impl Tile {
                 (true, false) => 0.0,
                 (true, true) => {
                     let central = pq(i, x, y);
-                    let around = 0.25 * (pq(i - s - 1, x - 1, y - 1) + pq(i - s + 1, x + 1, y - 1) + pq(i + s - 1, x - 1, y + 1) + pq(i + s + 1, x + 1, y + 1));
+                    let around = 0.25
+                        * (pq(i - s - 1, x - 1, y - 1)
+                            + pq(i - s + 1, x + 1, y - 1)
+                            + pq(i + s - 1, x - 1, y + 1)
+                            + pq(i + s + 1, x + 1, y + 1));
                     let disc = if (0.5 - central).abs() < (0.5 - around).abs() { around } else { central };
-                    let nw_grad = EPS + (m[i - s - 1] - m[i + s + 1]).abs() + (m[i - s - 1] - m[i - 3 * s - 3]).abs() + (g[i] - g[i - 2 * s - 2]).abs();
-                    let ne_grad = EPS + (m[i - s + 1] - m[i + s - 1]).abs() + (m[i - s + 1] - m[i - 3 * s + 3]).abs() + (g[i] - g[i - 2 * s + 2]).abs();
-                    let sw_grad = EPS + (m[i + s - 1] - m[i - s + 1]).abs() + (m[i + s - 1] - m[i + 3 * s - 3]).abs() + (g[i] - g[i + 2 * s - 2]).abs();
-                    let se_grad = EPS + (m[i + s + 1] - m[i - s - 1]).abs() + (m[i + s + 1] - m[i + 3 * s + 3]).abs() + (g[i] - g[i + 2 * s + 2]).abs();
+                    let nw_grad = EPS
+                        + (m[i - s - 1] - m[i + s + 1]).abs()
+                        + (m[i - s - 1] - m[i - 3 * s - 3]).abs()
+                        + (g[i] - g[i - 2 * s - 2]).abs();
+                    let ne_grad = EPS
+                        + (m[i - s + 1] - m[i + s - 1]).abs()
+                        + (m[i - s + 1] - m[i - 3 * s + 3]).abs()
+                        + (g[i] - g[i - 2 * s + 2]).abs();
+                    let sw_grad = EPS
+                        + (m[i + s - 1] - m[i - s + 1]).abs()
+                        + (m[i + s - 1] - m[i + 3 * s - 3]).abs()
+                        + (g[i] - g[i + 2 * s - 2]).abs();
+                    let se_grad = EPS
+                        + (m[i + s + 1] - m[i - s - 1]).abs()
+                        + (m[i + s + 1] - m[i + 3 * s + 3]).abs()
+                        + (g[i] - g[i + 2 * s + 2]).abs();
                     let nw = m[i - s - 1] - g[i - s - 1];
                     let ne = m[i - s + 1] - g[i - s + 1];
                     let sw = m[i + s - 1] - g[i + s - 1];
@@ -258,10 +311,22 @@ impl Tile {
                         false => self.border(i, c),
                         true => {
                             let disc = refined(&self.vh, i, s);
-                            let n_grad = EPS + (g[i] - g[i - 2 * s]).abs() + (known(i - s, c) - known(i + s, c)).abs() + (known(i - s, c) - known(i - 3 * s, c)).abs();
-                            let s_grad = EPS + (g[i] - g[i + 2 * s]).abs() + (known(i + s, c) - known(i - s, c)).abs() + (known(i + s, c) - known(i + 3 * s, c)).abs();
-                            let w_grad = EPS + (g[i] - g[i - 2]).abs() + (known(i - 1, c) - known(i + 1, c)).abs() + (known(i - 1, c) - known(i - 3, c)).abs();
-                            let e_grad = EPS + (g[i] - g[i + 2]).abs() + (known(i + 1, c) - known(i - 1, c)).abs() + (known(i + 1, c) - known(i + 3, c)).abs();
+                            let n_grad = EPS
+                                + (g[i] - g[i - 2 * s]).abs()
+                                + (known(i - s, c) - known(i + s, c)).abs()
+                                + (known(i - s, c) - known(i - 3 * s, c)).abs();
+                            let s_grad = EPS
+                                + (g[i] - g[i + 2 * s]).abs()
+                                + (known(i + s, c) - known(i - s, c)).abs()
+                                + (known(i + s, c) - known(i + 3 * s, c)).abs();
+                            let w_grad = EPS
+                                + (g[i] - g[i - 2]).abs()
+                                + (known(i - 1, c) - known(i + 1, c)).abs()
+                                + (known(i - 1, c) - known(i - 3, c)).abs();
+                            let e_grad = EPS
+                                + (g[i] - g[i + 2]).abs()
+                                + (known(i + 1, c) - known(i - 1, c)).abs()
+                                + (known(i + 1, c) - known(i + 3, c)).abs();
                             let n = known(i - s, c) - g[i - s];
                             let so = known(i + s, c) - g[i + s];
                             let we = known(i - 1, c) - g[i - 1];
@@ -303,7 +368,8 @@ mod tests {
         let tiled = develop(&floats, width, &cfa, roi, [2.0, 1.0, 1.4286]);
 
         let pattern = [0, 1].map(|y| [0, 1].map(|x| cfa.color_at(roi.p.y + y, roi.p.x + x) as u8));
-        let frame = Frame { floats: &floats, width, x0: 4, y0: 2, w: 1090, h: 290, pattern, balance: [2.0, 1.0, 1.4286] };
+        let frame =
+            Frame { floats: &floats, width, x0: 4, y0: 2, w: 1090, h: 290, pattern, balance: [2.0, 1.0, 1.4286] };
         let mut whole = vec![[0f32; 3]; 1090 * 290];
         Tile::default().develop(&frame, 0, 0, 1090, 290, &mut whole);
         assert!(tiled.data == whole, "the tiled frame differs from the whole one");
@@ -312,7 +378,8 @@ mod tests {
     #[test]
     fn a_flat_grey_stays_flat() {
         let (width, height) = (300, 200);
-        let floats: Vec<f32> = (0..width * height).map(|i| [[0.25, 0.5], [0.5, 0.35]][(i / width) % 2][i % 2]).collect();
+        let floats: Vec<f32> =
+            (0..width * height).map(|i| [[0.25, 0.5], [0.5, 0.35]][(i / width) % 2][i % 2]).collect();
         let roi = Rect::new(Point::new(0, 0), Dim2::new(width, height));
         let out = develop(&floats, width, &CFA::new("RGGB"), roi, [2.0, 1.0, 0.5 / 0.35]);
         for (i, rgb) in out.data.iter().enumerate() {

@@ -1,6 +1,6 @@
+use numa_core::beautify::Beautify;
 use numa_core::color::WhiteBalance;
 use numa_core::curve::Curve;
-use numa_core::beautify::Beautify;
 use numa_core::document::{AutoRecord, Basic, Document, Perspective};
 use numa_core::grading::Grading;
 use numa_core::mask::Mask;
@@ -134,7 +134,12 @@ impl History {
         let mut history = match saved {
             Some((states, position)) if !states.is_empty() => {
                 let position = position.min(states.len() - 1);
-                Self { names: vec![None; states.len()], kept: Some((states.clone(), position)).into(), states, position }
+                Self {
+                    names: vec![None; states.len()],
+                    kept: Some((states.clone(), position)).into(),
+                    states,
+                    position,
+                }
             }
             _ if now != EditState::untouched() => Self::new(EditState::untouched()),
             _ => Self::new(now.clone()),
@@ -144,7 +149,10 @@ impl History {
     }
 
     pub fn is_kept(&self) -> bool {
-        self.kept.borrow().as_ref().is_some_and(|(states, position)| *position == self.position && *states == self.states)
+        self.kept
+            .borrow()
+            .as_ref()
+            .is_some_and(|(states, position)| *position == self.position && *states == self.states)
     }
 
     pub fn mark_kept(&self) {
@@ -341,7 +349,12 @@ pub const SLIDERS: [Slider; 38] = [
     Slider { name: "Dehaze", tab: "Effects", fmt: Fmt::Signed(0), at: |b| &mut b.effects.dehaze },
     Slider { name: "Vignette", tab: "Effects", fmt: Fmt::Signed(0), at: |b| &mut b.effects.vignette },
     Slider { name: "Vignette midpoint", tab: "Effects", fmt: Fmt::Middle, at: |b| &mut b.effects.vignette_midpoint },
-    Slider { name: "Vignette roundness", tab: "Effects", fmt: Fmt::Signed(0), at: |b| &mut b.effects.vignette_roundness },
+    Slider {
+        name: "Vignette roundness",
+        tab: "Effects",
+        fmt: Fmt::Signed(0),
+        at: |b| &mut b.effects.vignette_roundness,
+    },
     Slider { name: "Vignette feather", tab: "Effects", fmt: Fmt::Middle, at: |b| &mut b.effects.vignette_feather },
     Slider { name: "Grain", tab: "Effects", fmt: Fmt::Positive, at: |b| &mut b.effects.grain },
     Slider { name: "Grain size", tab: "Effects", fmt: Fmt::Positive, at: |b| &mut b.effects.grain_size },
@@ -351,7 +364,12 @@ pub const SLIDERS: [Slider; 38] = [
     Slider { name: "Red hue", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.red_hue },
     Slider { name: "Red saturation", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.red_saturation },
     Slider { name: "Green hue", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.green_hue },
-    Slider { name: "Green saturation", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.green_saturation },
+    Slider {
+        name: "Green saturation",
+        tab: "Colour",
+        fmt: Fmt::Signed(0),
+        at: |b| &mut b.calibration.green_saturation,
+    },
     Slider { name: "Blue hue", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.blue_hue },
     Slider { name: "Blue saturation", tab: "Colour", fmt: Fmt::Signed(0), at: |b| &mut b.calibration.blue_saturation },
     Slider { name: "Lens distortion", tab: "Detail", fmt: Fmt::Signed(0), at: |b| &mut b.optics.lens_distortion },
@@ -431,7 +449,9 @@ impl EditState {
             changed.push(Change::Word("LUT"));
         }
 
-        if self.camera_look.as_ref().map(|look| look.strength) != previous.camera_look.as_ref().map(|look| look.strength) {
+        if self.camera_look.as_ref().map(|look| look.strength)
+            != previous.camera_look.as_ref().map(|look| look.strength)
+        {
             changed.push(Change::Word("As Shot"));
         }
         if let Some(mask) = mask_change(&self.masks, &previous.masks) {
@@ -445,10 +465,6 @@ impl EditState {
     }
 }
 
-pub fn masks_changed(now: &[Mask], before: &[Mask]) -> Option<String> {
-    mask_change(now, before).map(|change| change.to_string())
-}
-
 pub fn mask_change(now: &[Mask], before: &[Mask]) -> Option<Change> {
     if now.len() > before.len() {
         return Some(Change::Mask(MaskDone::Added, mask_label_parts(now, now.len() - 1)));
@@ -457,11 +473,8 @@ pub fn mask_change(now: &[Mask], before: &[Mask]) -> Option<Change> {
         return Some(Change::Word("Removed a mask"));
     }
 
-    let (index, mask) = now
-        .iter()
-        .zip(before)
-        .position(|(now, before)| now != before)
-        .map(|index| (index, &now[index]))?;
+    let (index, mask) =
+        now.iter().zip(before).position(|(now, before)| now != before).map(|index| (index, &now[index]))?;
 
     let was = &before[index];
     let done = if mask.basic != was.basic {
@@ -470,7 +483,11 @@ pub fn mask_change(now: &[Mask], before: &[Mask]) -> Option<Change> {
         MaskDone::Inverted
 
     } else if mask.visible != was.visible {
-        if mask.visible { MaskDone::Showed } else { MaskDone::Hid }
+        if mask.visible {
+            MaskDone::Showed
+        } else {
+            MaskDone::Hid
+        }
     } else if mask.name != was.name {
         MaskDone::Renamed
     } else if mask.opacity != was.opacity {
@@ -551,7 +568,10 @@ mod tests {
         assert!(history.is_kept());
         history.states[1].crop = None;
         assert!(!history.is_kept(), "a step changed in place");
-        assert!(!History::resumed(Some((saved, 1)), EditState::untouched()).is_kept(), "an edit from outside is a new step");
+        assert!(
+            !History::resumed(Some((saved, 1)), EditState::untouched()).is_kept(),
+            "an edit from outside is a new step"
+        );
         assert!(!History::resumed(None, crop).is_kept(), "nothing saved yet");
     }
 

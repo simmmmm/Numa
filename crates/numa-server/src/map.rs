@@ -60,7 +60,8 @@ fn keep(server: &Server, read: Vec<(i64, i64, Option<(f64, f64)>)>) {
         log::warn!("places: {err}");
     }
     let mut named = HashMap::new();
-    let spots: Vec<(i64, (i64, Option<Spot>))> = read.into_iter().map(|(id, mtime, at)| (id, (mtime, at.map(|at| spot(at, &mut named))))).collect();
+    let spots: Vec<(i64, (i64, Option<Spot>))> =
+        read.into_iter().map(|(id, mtime, at)| (id, (mtime, at.map(|at| spot(at, &mut named))))).collect();
     found(server).extend(spots);
 }
 
@@ -144,7 +145,11 @@ pub fn taken_in(server: &Arc<Server>, photos: &[Photo], name: &str, region: bool
         true => area.eq_ignore_ascii_case(name),
         false => town.eq_ignore_ascii_case(name) || country.eq_ignore_ascii_case(name),
     };
-    spots.into_iter().filter(|(_, spot)| spot.and_then(|spot| spot.place).is_some_and(named)).map(|(id, _)| id).collect()
+    spots
+        .into_iter()
+        .filter(|(_, spot)| spot.and_then(|spot| spot.place).is_some_and(named))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -152,10 +157,18 @@ pub struct Count {
     count: Option<String>,
 }
 
-pub async fn places(State(server): State<Arc<Server>>, Signed(me): Signed, Query(wanted): Query<Wanted>, Query(count): Query<Count>) -> Result<Json<Value>, Fail> {
+pub async fn places(
+    State(server): State<Arc<Server>>,
+    Signed(me): Signed,
+    Query(wanted): Query<Wanted>,
+    Query(count): Query<Count>,
+) -> Result<Json<Value>, Fail> {
     let photos = crate::timeline::chosen(&server, &me, &wanted).await?;
     let (spots, looking) = spots(&server, &photos);
-    let liked: Vec<(i64, bool)> = photos.iter().map(|photo| (photo.id, photo.rating >= 3 || crate::photos::flag_name(photo.flag) == "pick")).collect();
+    let liked: Vec<(i64, bool)> = photos
+        .iter()
+        .map(|photo| (photo.id, photo.rating >= 3 || crate::photos::flag_name(photo.flag) == "pick"))
+        .collect();
     let (towns, points, none) = answer(&liked, &spots);
     if count.count.is_some() {
         return Ok(Json(json!({ "count": towns.len(), "looking": looking })));
@@ -189,12 +202,20 @@ fn answer(photos: &[(i64, bool)], spots: &HashMap<i64, Option<Spot>>) -> (Vec<Na
     (towns, points, none)
 }
 
-pub async fn tile(State(server): State<Arc<Server>>, Signed(_): Signed, Route((z, x, y)): Route<(u8, u32, u32)>) -> Result<Response, Fail> {
+pub async fn tile(
+    State(server): State<Arc<Server>>,
+    Signed(_): Signed,
+    Route((z, x, y)): Route<(u8, u32, u32)>,
+) -> Result<Response, Fail> {
     let file = server.data.join(FILE);
     let data = tokio::task::spawn_blocking(move || numa_io::map::tile(&file, z, x, y)).await.map_err(Fail::internal)?;
     Ok(match data {
         Some(data) if !data.is_empty() => (
-            [(header::CONTENT_TYPE, "application/vnd.mapbox-vector-tile"), (header::CONTENT_ENCODING, "gzip"), (header::CACHE_CONTROL, "private, max-age=86400")],
+            [
+                (header::CONTENT_TYPE, "application/vnd.mapbox-vector-tile"),
+                (header::CONTENT_ENCODING, "gzip"),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
             data,
         )
             .into_response(),
@@ -217,7 +238,10 @@ pub fn night(server: &Server, report: &mut crate::night::Report) {
             crate::night::plural(tiles, "tile", "tiles"),
             crate::night::megabytes(bytes)
         )),
-        Err(err) => report.needs.push(crate::night::Need { text: format!("The map could not be fetched ({err}); is the NAS on the internet?"), link: "#/activity".into() }),
+        Err(err) => report.needs.push(crate::night::Need {
+            text: format!("The map could not be fetched ({err}); is the NAS on the internet?"),
+            link: "#/activity".into(),
+        }),
     }
 }
 
@@ -251,7 +275,12 @@ fn begin(server: &Server) -> bool {
 fn shown(server: &Server, total: u64, part: Option<&Path>, state: &'static str) {
     let mut downloads = server.activity.downloads();
     downloads.retain(|row| row.name != NAME);
-    downloads.push(Download { name: NAME.into(), total, parts: part.map(Path::to_path_buf).into_iter().collect(), state });
+    downloads.push(Download {
+        name: NAME.into(),
+        total,
+        parts: part.map(Path::to_path_buf).into_iter().collect(),
+        state,
+    });
 }
 
 fn brought(server: &Server) -> Result<(usize, u64), String> {
@@ -267,7 +296,8 @@ fn brought(server: &Server) -> Result<(usize, u64), String> {
         if tiles > 0 {
             started(0, &dir.join("tiles.part"));
         }
-        let positions: Vec<(f32, f32)> = found(server).values().filter_map(|(_, spot)| spot.map(|spot| spot.at)).collect();
+        let positions: Vec<(f32, f32)> =
+            found(server).values().filter_map(|(_, spot)| spot.map(|spot| spot.at)).collect();
         numa_io::map::bring(&dir, &positions, &mut started).map(|(more, more_bytes)| (tiles + more, bytes + more_bytes))
     });
     *why(server) = brought.as_ref().err().map(|err| numa_io::map::plainly(err));
@@ -279,7 +309,9 @@ fn brought(server: &Server) -> Result<(usize, u64), String> {
     }
     match &brought {
         Ok((0, _)) => {}
-        Ok((tiles, bytes)) => log::info!("map: {tiles} tiles, {} MB in {:.0} s", bytes / 1_000_000, began.elapsed().as_secs_f32()),
+        Ok((tiles, bytes)) => {
+            log::info!("map: {tiles} tiles, {} MB in {:.0} s", bytes / 1_000_000, began.elapsed().as_secs_f32())
+        }
         Err(err) => log::warn!("map: {err}; tried again tonight"),
     }
     brought
@@ -292,9 +324,16 @@ mod tests {
     #[test]
     fn places_and_points_the_liked_first() {
         let spot = |town: &'static str, lat| Some(Spot { at: (lat, 1.0), place: Some((town, "Region", "Country")) });
-        let spots = HashMap::from([(1, spot("A", 1.0)), (2, spot("B", 2.0)), (3, spot("A", 3.0)), (4, None), (5, Some(Spot { at: (0.0, -30.0), place: None }))]);
+        let spots = HashMap::from([
+            (1, spot("A", 1.0)),
+            (2, spot("B", 2.0)),
+            (3, spot("A", 3.0)),
+            (4, None),
+            (5, Some(Spot { at: (0.0, -30.0), place: None })),
+        ]);
 
-        let (towns, points, none) = answer(&[(1, false), (2, false), (3, true), (4, false), (5, false), (6, false)], &spots);
+        let (towns, points, none) =
+            answer(&[(1, false), (2, false), (3, true), (4, false), (5, false), (6, false)], &spots);
         assert_eq!(towns, [("A", "Region", "Country"), ("B", "Region", "Country")]);
         assert_eq!(points, [json!([3, 3.0, 1.0, 0]), json!([1, 1.0, 1.0, 0]), json!([2, 2.0, 1.0, 1])]);
         assert_eq!(none, 2);

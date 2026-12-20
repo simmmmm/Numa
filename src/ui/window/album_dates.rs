@@ -4,7 +4,7 @@ use numa::io::catalog::{AlbumChapter, AlbumKind, AlbumPage};
 
 const DAY: i64 = 86_400;
 
-fn undo_toast(state: &App, words: &str, undo: impl Fn(&App) -> Result<(), String> + 'static) {
+pub(super) fn undo_toast(state: &App, words: &str, undo: impl Fn(&App) -> Result<(), String> + 'static) {
     let toast = adw::Toast::new(&glib::markup_escape_text(words));
     toast.set_button_label(Some("Undo"));
     let state_ = state.clone();
@@ -19,7 +19,13 @@ fn undo_toast(state: &App, words: &str, undo: impl Fn(&App) -> Result<(), String
 
 pub(super) fn move_to(state: &App, key: &str, to: usize) {
     let Some(chapter) = state.catalog.chapter(key).ok().flatten() else { return };
-    let from = state.catalog.chapters(&chapter.album).unwrap_or_default().iter().position(|have| have.key == key).unwrap_or_default();
+    let from = state
+        .catalog
+        .chapters(&chapter.album)
+        .unwrap_or_default()
+        .iter()
+        .position(|have| have.key == key)
+        .unwrap_or_default();
     if from == to {
         return;
     }
@@ -66,7 +72,10 @@ pub(super) fn drop_chapter(state: &App, at: usize, on: &impl IsA<gtk::Widget>) {
         if let Some(widget) = shown.upgrade() {
             widget.remove_css_class("album-drop");
         }
-        let Some(key) = value.get::<String>().ok().and_then(|said| said.strip_prefix(DRAGGED).map(str::to_string)) else { return false };
+        let Some(key) = value.get::<String>().ok().and_then(|said| said.strip_prefix(DRAGGED).map(str::to_string))
+        else {
+            return false;
+        };
 
         let state = state.clone();
         glib::idle_add_local_once(move || move_to(&state, &key, at));
@@ -88,14 +97,14 @@ pub(super) fn range_button(state: &App, page: &AlbumPage, chapter: &AlbumChapter
     Some(button)
 }
 
-struct When {
-    calendar: gtk::Calendar,
-    hour: gtk::SpinButton,
-    minute: gtk::SpinButton,
+pub(super) struct When {
+    pub(super) calendar: gtk::Calendar,
+    pub(super) hour: gtk::SpinButton,
+    pub(super) minute: gtk::SpinButton,
     clock: gtk::Box,
 }
 
-fn when(heading: &str, at: i64) -> (gtk::Box, When) {
+pub(super) fn when(heading: &str, at: i64) -> (gtk::Box, When) {
     let column = gtk::Box::new(gtk::Orientation::Vertical, 8);
     column.append(&kit::section_header(heading));
     let calendar = gtk::Calendar::new();
@@ -131,18 +140,23 @@ impl When {
         day_of(&self.calendar.date())
     }
 
-    fn at(&self, end: bool) -> i64 {
+    pub(super) fn at(&self, end: bool) -> i64 {
         self.day() * DAY + self.hour.value() as i64 * 3_600 + self.minute.value() as i64 * 60 + if end { 59 } else { 0 }
     }
 }
 
 pub(super) fn ask_range(state: &App, key: &str, wedding: bool) {
     let Some(chapter) = state.catalog.chapter(key).ok().flatten() else { return };
-    let today = glib::DateTime::now_local().map_or(0, |now| now.to_unix() + now.utc_offset().as_seconds());
+
+    let near = || state.catalog.picker_day(&chapter.album, key).ok().flatten().map(|day| day * DAY + 11 * 3_600);
+    let today = || glib::DateTime::now_local().map_or(0, |now| now.to_unix() + now.utc_offset().as_seconds());
     let (from_at, to_at) = match (chapter.times, chapter.days) {
         (Some((starts, ends)), _) => (starts, ends),
         (None, Some((first, last))) => (first * DAY + 11 * 3_600, last * DAY + 14 * 3_600),
-        (None, None) => (today, today),
+        (None, None) => {
+            let at = near().unwrap_or_else(today);
+            (at, at + 3 * 3_600)
+        }
     };
     let chips = kit::chip_row();
     chips.set_halign(gtk::Align::Center);
@@ -158,10 +172,21 @@ pub(super) fn ask_range(state: &App, key: &str, wedding: bool) {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
     body.append(&chips);
     body.append(&columns);
+
+    let to_calendar = to.calendar.clone();
+    from.calendar.connect_day_selected(move |from| {
+        if day_of(&to_calendar.date()) < day_of(&from.date()) {
+            to_calendar.select_day(&from.date());
+        }
+    });
     let clocks = [from.clock.clone(), to.clock.clone()];
     timed.connect_toggled(move |timed| clocks.iter().for_each(|clock| clock.set_visible(timed.is_active())));
     timed.set_active(true);
-    if chapter.times.is_some() || wedding { timed.set_active(true) } else { dates.set_active(true) }
+    if chapter.times.is_some() || wedding {
+        timed.set_active(true)
+    } else {
+        dates.set_active(true)
+    }
     let ask = adw::AlertDialog::new(Some("Set Dates"), Some(&chapter.name));
     ask.set_extra_child(Some(&body));
     ask.add_response("cancel", "Cancel");
@@ -177,9 +202,14 @@ pub(super) fn ask_range(state: &App, key: &str, wedding: bool) {
         let (words, done) = match response {
             "clear" => (format!("Dates cleared for {name}"), state.catalog.set_chapter_days(&key, None)),
             "set" if timed.is_active() && to.at(true) < from.at(false) => return state.toast("To comes before From."),
-            "set" if timed.is_active() => (format!("Times set for {name}"), state.catalog.set_chapter_times(&key, Some((from.at(false), to.at(true))))),
+            "set" if timed.is_active() => (
+                format!("Times set for {name}"),
+                state.catalog.set_chapter_times(&key, Some((from.at(false), to.at(true)))),
+            ),
             "set" if to.day() < from.day() => return state.toast("To comes before From."),
-            "set" => (format!("Dates set for {name}"), state.catalog.set_chapter_days(&key, Some((from.day(), to.day())))),
+            "set" => {
+                (format!("Dates set for {name}"), state.catalog.set_chapter_days(&key, Some((from.day(), to.day()))))
+            }
             _ => return,
         };
         if let Err(err) = done {
@@ -199,7 +229,11 @@ pub(super) fn times_offer(state: &App, page: &AlbumPage) -> Option<gtk::Box> {
     let n = page.layout.times.len();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("album-offer");
-    let said = gtk::Label::new(Some(&if n == 1 { "Times for 1 chapter".to_string() } else { format!("Times for {n} chapters") }));
+    let said = gtk::Label::new(Some(&if n == 1 {
+        "Times for 1 chapter".to_string()
+    } else {
+        format!("Times for {n} chapters")
+    }));
     said.add_css_class("heading");
     said.add_css_class("numeric");
     said.set_xalign(0.0);
@@ -218,13 +252,21 @@ pub(super) fn times_offer(state: &App, page: &AlbumPage) -> Option<gtk::Box> {
     let set = gtk::Button::with_label("Set Times");
     let (state, times) = (state.clone(), page.layout.times.clone());
     set.connect_clicked(move |_| {
-        if let Err(err) = times.iter().try_for_each(|(key, first, last)| state.catalog.set_chapter_times(key, Some((*first, *last)))) {
+        if let Err(err) =
+            times.iter().try_for_each(|(key, first, last)| state.catalog.set_chapter_times(key, Some((*first, *last))))
+        {
             return state.toast(&err);
         }
         album_chapter::changed(&state, &[]);
         let keys: Vec<String> = times.iter().map(|(key, _, _)| key.clone()).collect();
-        let words = if keys.len() == 1 { "Times set for 1 chapter".to_string() } else { format!("Times set for {} chapters", keys.len()) };
-        undo_toast(&state, &words, move |state| keys.iter().try_for_each(|key| state.catalog.set_chapter_days(key, None)));
+        let words = if keys.len() == 1 {
+            "Times set for 1 chapter".to_string()
+        } else {
+            format!("Times set for {} chapters", keys.len())
+        };
+        undo_toast(&state, &words, move |state| {
+            keys.iter().try_for_each(|key| state.catalog.set_chapter_days(key, None))
+        });
     });
     chips.append(&set);
     row.append(&chips);
@@ -248,10 +290,17 @@ pub(super) fn day_name(state: &App, album: &str, chapter: Option<&str>, day: &Da
     button.upcast()
 }
 
-pub(super) fn day_menu(album: &str, chapter: Option<&str>, day: &DayLayout) -> Option<gtk::MenuButton> {
+pub(super) fn day_menu(album: &str, chapter: Option<&str>, day: &DayLayout, trip: bool) -> Option<gtk::MenuButton> {
     let target = format!("{album}|{}|{}", chapter.unwrap_or_default(), day.day);
     let menu = gio::Menu::new();
-    let items = [("Change Date…", "album.change-day-date", day.count == 0), ("Remove Day", "album.remove-day", day.removable)];
+    let items = [
+
+        ("Share as Card…", "album.share-day-card", trip && day.count > 0),
+        ("Change Date…", "album.change-day-date", day.count == 0),
+        ("Remove Day", "album.remove-day", day.removable),
+
+        ("Reset to Time Order", "album.reset-day-order", day.ordered),
+    ];
     for (label, action, _) in items.iter().filter(|(_, _, shown)| *shown) {
         let item = gio::MenuItem::new(Some(label), None);
         item.set_action_and_target_value(Some(action), Some(&target.to_variant()));
@@ -278,11 +327,15 @@ fn named(target: &str) -> Option<(String, Option<String>, i64)> {
 }
 
 pub(super) fn actions(state: &App, group: &gio::SimpleActionGroup) {
+
+    album_cover::actions(state, group);
     let day_action = |name: &str, run: fn(&App, &str, Option<&str>, i64)| {
         let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         let state = state.clone();
         action.connect_activate(move |_, target| {
-            if let Some((album, chapter, day)) = target.and_then(|target| target.get::<String>()).as_deref().and_then(named) {
+            if let Some((album, chapter, day)) =
+                target.and_then(|target| target.get::<String>()).as_deref().and_then(named)
+            {
                 run(&state, &album, chapter.as_deref(), day);
             }
         });
@@ -290,6 +343,8 @@ pub(super) fn actions(state: &App, group: &gio::SimpleActionGroup) {
     };
     day_action("change-day-date", ask_date);
     day_action("remove-day", remove_day);
+    day_action("reset-day-order", day_order::reset);
+    day_action("add-day", |state, album, chapter, _| add_day(state, album, chapter));
 }
 
 pub(super) fn add_day(state: &App, album: &str, chapter: Option<&str>) {
@@ -301,7 +356,9 @@ pub(super) fn add_day(state: &App, album: &str, chapter: Option<&str>) {
     state.libraries.album.focus_day.replace(Some((key.clone(), day)));
     album_chapter::changed(state, &[]);
     let album = album.to_string();
-    undo_toast(state, &format!("{} added", numa::io::album_export::day_name(day)), move |state| state.catalog.take_day(&album, key.as_deref(), day).map(|_| ()));
+    undo_toast(state, &format!("{} added", numa::io::album_export::day_name(day)), move |state| {
+        state.catalog.take_day(&album, key.as_deref(), day).map(|_| ())
+    });
 }
 
 fn remove_day(state: &App, album: &str, chapter: Option<&str>, day: i64) {
@@ -354,5 +411,6 @@ fn ask_date(state: &App, album: &str, chapter: Option<&str>, day: i64) {
 }
 
 pub(super) fn day_of(date: &glib::DateTime) -> i64 {
-    glib::DateTime::from_utc(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0).map_or(0, |utc| utc.to_unix().div_euclid(DAY))
+    glib::DateTime::from_utc(date.year(), date.month(), date.day_of_month(), 0, 0, 0.0)
+        .map_or(0, |utc| utc.to_unix().div_euclid(DAY))
 }

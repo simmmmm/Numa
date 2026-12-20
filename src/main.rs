@@ -1,4 +1,11 @@
 mod crash;
+
+pub(crate) fn version() -> String {
+    match option_env!("NUMA_DEV_BUILD") {
+        Some(build) => format!("{}-{build}", env!("CARGO_PKG_VERSION")),
+        None => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
 mod hang;
 mod ui;
 
@@ -9,11 +16,9 @@ const APP_ID: &str = "com.tijmen.Numa";
 
 fn main() -> glib::ExitCode {
 
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("numa=warn"),
-    )
-    .format_timestamp(None)
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("numa=warn"))
+        .format_timestamp(None)
+        .init();
 
     numa::io::adopt_former_name();
 
@@ -21,10 +26,14 @@ fn main() -> glib::ExitCode {
         log::warn!("the looks could not be put in the presets folder: {err}");
     }
 
+    serif_font();
+
     #[cfg(debug_assertions)]
     glib::log_set_default_handler(|domain, level, message| {
 
-        if matches!(level, glib::LogLevel::Debug | glib::LogLevel::Info) && std::env::var_os("G_MESSAGES_DEBUG").is_none() {
+        if matches!(level, glib::LogLevel::Debug | glib::LogLevel::Info)
+            && std::env::var_os("G_MESSAGES_DEBUG").is_none()
+        {
             return;
         }
         eprintln!("{}: {message}", domain.unwrap_or("glib"));
@@ -49,7 +58,8 @@ fn main() -> glib::ExitCode {
         }
         ui::window::request_self_test(args[2].clone().into(), args[3..].iter().map(Into::into).collect());
     }
-    let beside = self_test || ["NUMA_OPEN", "NUMA_COMPARE", "NUMA_IMPORT"].iter().any(|name| std::env::var_os(name).is_some());
+    let beside =
+        self_test || ["NUMA_OPEN", "NUMA_COMPARE", "NUMA_IMPORT"].iter().any(|name| std::env::var_os(name).is_some());
     let flags = match beside {
         true => gio::ApplicationFlags::NON_UNIQUE | gio::ApplicationFlags::HANDLES_OPEN,
         false => gio::ApplicationFlags::HANDLES_OPEN,
@@ -67,6 +77,15 @@ fn main() -> glib::ExitCode {
         }
 
         crash::install();
+
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_icon_theme_name(Some("Adwaita"));
+            settings.connect_gtk_icon_theme_name_notify(|settings| {
+                if settings.gtk_icon_theme_name().as_deref() != Some("Adwaita") {
+                    settings.set_gtk_icon_theme_name(Some("Adwaita"));
+                }
+            });
+        }
     });
     app.connect_shutdown(|_| crash::clean_exit());
 
@@ -86,7 +105,11 @@ fn main() -> glib::ExitCode {
         if uri.starts_with("numa:") {
             gio::prelude::ActionGroupExt::activate_action(&window, "open-link", Some(&uri.to_variant()));
         } else if let Some(path) = file.path() {
-            gio::prelude::ActionGroupExt::activate_action(&window, "open-path", Some(&path.to_string_lossy().to_variant()));
+            gio::prelude::ActionGroupExt::activate_action(
+                &window,
+                "open-path",
+                Some(&path.to_string_lossy().to_variant()),
+            );
         }
     });
 
@@ -94,7 +117,11 @@ fn main() -> glib::ExitCode {
         return app.run();
     }
     let code = app.run_with_args(&args[..1].iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>());
-    if ui::window::self_test_failed() { glib::ExitCode::FAILURE } else { code }
+    if ui::window::self_test_failed() {
+        glib::ExitCode::FAILURE
+    } else {
+        code
+    }
 }
 
 fn setup_actions(app: &adw::Application) {
@@ -149,14 +176,54 @@ fn fit_profile(args: &[std::ffi::OsString]) -> glib::ExitCode {
     }
     println!("{}: wrote {}", fitted.body, fitted.file.display());
     println!("Fitted on {} frame(s), tested on {} ({}).", fitted.fitted_on, fitted.held_out, fitted.scene);
-    println!("Colour error against the camera's JPEG, lower is nearer: matrix {:.4}, this profile {:.4}{}.", fitted.matrix, fitted.fitted, match &fitted.reference {
-        Some((name, error)) => format!(", {name} {error:.4}"),
-        None => String::new(),
-    });
+    println!(
+        "Colour error against the camera's JPEG, lower is nearer: matrix {:.4}, this profile {:.4}{}.",
+        fitted.matrix,
+        fitted.fitted,
+        match &fitted.reference {
+            Some((name, error)) => format!(", {name} {error:.4}"),
+            None => String::new(),
+        }
+    );
     if fitted.scene != "own scene" {
         println!("The test shows a scene the fit also saw. For a test on a new scene, add a raw taken more than half an hour apart.");
     }
-    let (reference, reference_name) = fitted.reference.as_ref().map_or(("-".to_string(), "-"), |(name, error)| (format!("{error:.4}"), name.as_str()));
-    println!("RESULT\t{}\t{}\t{}\t{:.4}\t{:.4}\t{reference}\t{reference_name}\t{}\t{}", fitted.body, fitted.fitted_on, fitted.held_out, fitted.matrix, fitted.fitted, fitted.scene, fitted.file.display());
+    let (reference, reference_name) = fitted
+        .reference
+        .as_ref()
+        .map_or(("-".to_string(), "-"), |(name, error)| (format!("{error:.4}"), name.as_str()));
+    println!(
+        "RESULT\t{}\t{}\t{}\t{:.4}\t{:.4}\t{reference}\t{reference_name}\t{}\t{}",
+        fitted.body,
+        fitted.fitted_on,
+        fitted.held_out,
+        fitted.matrix,
+        fitted.fitted,
+        fitted.scene,
+        fitted.file.display()
+    );
     glib::ExitCode::SUCCESS
+}
+
+fn serif_font() {
+    use std::os::unix::ffi::OsStrExt;
+    #[link(name = "fontconfig")]
+    extern "C" {
+        fn FcConfigAppFontAddFile(config: *mut std::ffi::c_void, file: *const std::ffi::c_char) -> i32;
+    }
+    let dir = glib::user_cache_dir().join("numa").join("fonts");
+    for (name, bytes) in [
+        ("SourceSerif4.ttf", &include_bytes!("../data/fonts/SourceSerif4.ttf")[..]),
+        ("SourceSerif4-Italic.ttf", &include_bytes!("../data/fonts/SourceSerif4-Italic.ttf")[..]),
+    ] {
+        let path = dir.join(name);
+        let held = std::fs::metadata(&path).is_ok_and(|have| have.len() == bytes.len() as u64);
+        if !held && std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, bytes)).is_err() {
+            continue;
+        }
+        if let Ok(file) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+
+            unsafe { FcConfigAppFontAddFile(std::ptr::null_mut(), file.as_ptr()) };
+        }
+    }
 }

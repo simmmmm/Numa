@@ -888,14 +888,53 @@ where
   })
 }
 
+/// Numa (DEV-020): the most bytes `image_bytes` and `alloc_image_ok!` pass. A
+/// header can claim any size, and the buffer for it is allocated before a
+/// byte is decoded: a forged DNG thumbnail asked for 21 GB, which aborts
+/// rather than errs. 8 GiB still holds a 400 MP pixel-shift DNG (three samples
+/// a pixel) at 32 bits a sample. Under the fuzzer, 512 MiB, so its runs stay
+/// inside their memory limit.
+pub(crate) const MAX_IMAGE_BYTES: usize = match (cfg!(fuzzing), usize::BITS >= 64) {
+  (true, _) => 512 << 20,
+  (false, true) => (8u64 << 30) as usize,
+  (false, false) => usize::MAX,
+};
+
+/// Numa (DEV-020): a frame over `MAX_IMAGE_BYTES`, as the allocating macros
+/// return it: their callers' errors are a `RawlerError` or a `String`.
+pub(crate) struct TooLarge(String);
+
+impl From<TooLarge> for RawlerError {
+  fn from(err: TooLarge) -> Self {
+    RawlerError::decoder_failed(err.0)
+  }
+}
+
+impl From<TooLarge> for String {
+  fn from(err: TooLarge) -> Self {
+    err.0
+  }
+}
+
+/// Numa (DEV-020): `TooLarge` for a frame of `width` × `height` samples of
+/// `bytes` bytes over `MAX_IMAGE_BYTES`.
+pub(crate) fn within_ceiling(width: usize, height: usize, bytes: usize) -> std::result::Result<(), TooLarge> {
+  match width.checked_mul(height).and_then(|samples| samples.checked_mul(bytes)) {
+    Some(total) if total <= MAX_IMAGE_BYTES => Ok(()),
+    _ => Err(TooLarge(format!("Image of {}x{} is too large", width, height))),
+  }
+}
+
 /// Bytes of `width` × `height` pixels of `bits` bits, an error of `format`
-/// for an image without pixels or a size that overflows
+/// for an image without pixels, a size that overflows or one over
+/// `MAX_IMAGE_BYTES`
 pub(crate) fn image_bytes(format: &str, width: usize, height: usize, bits: usize) -> Result<usize> {
   width
     .checked_mul(height)
     .and_then(|pixels| pixels.checked_mul(bits))
     .filter(|_| width > 0 && height > 0)
     .map(|bits| bits.div_ceil(8))
+    .filter(|bytes| *bytes <= MAX_IMAGE_BYTES)
     .ok_or_else(|| decoder_error!("{}: invalid image size {}x{}", format, width, height))
 }
 

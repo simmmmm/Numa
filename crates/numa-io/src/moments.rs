@@ -63,7 +63,8 @@ pub fn summary(photos: &[Photo], kept: &HashSet<i64>) -> Summary {
 
     let count = frames.len();
     let picks = frames.iter().filter(|photo| photo.flag == Flag::Picked).count();
-    let (unusable, usable): (Vec<&Photo>, Vec<&Photo>) = frames.into_iter().partition(|photo| unusable(photo, &scale, kept));
+    let (unusable, usable): (Vec<&Photo>, Vec<&Photo>) =
+        frames.into_iter().partition(|photo| unusable(photo, &scale, kept));
 
     let mut moments = 0;
     let mut last = None;
@@ -123,10 +124,30 @@ mod tests {
 
     fn shot(id: i64, name: &str, burst: Option<i64>, best: bool) -> Photo {
         Photo {
-            id, path: PathBuf::from(format!("/lib/{name}")), mtime: 0, taken: Some(id), rating: 0, flag: Flag::None, label: Label::None,
-            sharpness: Some(0.5), blown: None, best_of_burst: best, burst, echo: None, exposure: None, focal35: None,
-            raw_clipped: None, raw_dark: None, eyes_closed: None, faces: None, face_sharpness: None, brightness: None, contrast: None,
-            suggested: None, edited: false, aspect: None,
+            id,
+            path: PathBuf::from(format!("/lib/{name}")),
+            mtime: 0,
+            taken: Some(id),
+            rating: 0,
+            flag: Flag::None,
+            label: Label::None,
+            sharpness: Some(0.5),
+            blown: None,
+            best_of_burst: best,
+            burst,
+            echo: None,
+            exposure: None,
+            focal35: None,
+            raw_clipped: None,
+            raw_dark: None,
+            eyes_closed: None,
+            faces: None,
+            face_sharpness: None,
+            brightness: None,
+            contrast: None,
+            suggested: None,
+            edited: false,
+            aspect: None,
         }
     }
 
@@ -142,7 +163,10 @@ mod tests {
         let kept: Vec<i64> = only_moments(photos.clone()).iter().map(|photo| photo.id).collect();
 
         assert_eq!(kept, vec![1, 3, 5]);
-        assert_eq!(summary(&photos, &HashSet::new()), Summary { photos: 5, moments: 3, unusable: 0, first_undecided: Some(0), picks: 0 });
+        assert_eq!(
+            summary(&photos, &HashSet::new()),
+            Summary { photos: 5, moments: 3, unusable: 0, first_undecided: Some(0), picks: 0 }
+        );
     }
 
     #[test]
@@ -170,8 +194,14 @@ mod tests {
         let none = HashSet::new();
         let scale = crate::tidy::scale(&photos);
         assert!(unusable(&photos[1], &scale, &none), "the test frame must be unusable");
-        assert_eq!(summary(&photos, &none), Summary { photos: 2, moments: 1, unusable: 1, first_undecided: Some(0), picks: 0 });
-        assert_eq!(summary(&photos, &HashSet::from([2])), Summary { photos: 2, moments: 2, unusable: 0, first_undecided: Some(0), picks: 0 });
+        assert_eq!(
+            summary(&photos, &none),
+            Summary { photos: 2, moments: 1, unusable: 1, first_undecided: Some(0), picks: 0 }
+        );
+        assert_eq!(
+            summary(&photos, &HashSet::from([2])),
+            Summary { photos: 2, moments: 2, unusable: 0, first_undecided: Some(0), picks: 0 }
+        );
     }
 
     #[test]

@@ -44,8 +44,7 @@ fn off(balance: Option<WhiteBalance>, as_shot: Option<WhiteBalance>) -> bool {
 }
 
 fn presence_colour(basic: &Basic, rest: &Basic) -> bool {
-    basic.presence.vibrance != rest.presence.vibrance
-        || basic.presence.saturation != rest.presence.saturation
+    basic.presence.vibrance != rest.presence.vibrance || basic.presence.saturation != rest.presence.saturation
 }
 
 fn presence_effects(basic: &Basic, rest: &Basic) -> bool {
@@ -184,8 +183,7 @@ mod tests {
         assert_eq!(light_source(2850.0, 0.0, shot, false), LightSource::Custom);
     }
 
-    const TABS: [&str; 9] =
-        ["presets", "light", "colour", "effects", "grade", "detail", "masks", "retouch", "crop"];
+    const TABS: [&str; 9] = ["presets", "light", "colour", "effects", "grade", "detail", "masks", "retouch", "crop"];
 
     fn lit(document: &Document) -> Vec<&'static str> {
         TABS.into_iter().filter(|tab| document.tab_touched(tab, None)).collect()

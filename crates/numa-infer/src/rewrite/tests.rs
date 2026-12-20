@@ -141,8 +141,13 @@ fn attention_by_head_is_the_same_attention() {
         put_bytes(&mut graph, 1, node);
     }
     put_bytes(&mut graph, 2, b"attention");
-    let inputs: [(&str, &[i64]); 5] =
-        [("q", &[12, 4, 3]), ("k", &[12, 3, 4]), ("rows", &[12, 2, 2, 2, 1]), ("columns", &[12, 2, 2, 1, 2]), ("v", &[12, 4, 3])];
+    let inputs: [(&str, &[i64]); 5] = [
+        ("q", &[12, 4, 3]),
+        ("k", &[12, 3, 4]),
+        ("rows", &[12, 2, 2, 2, 1]),
+        ("columns", &[12, 2, 2, 1, 2]),
+        ("v", &[12, 4, 3]),
+    ];
     for (name, dims) in inputs {
         put_bytes(&mut graph, 11, &value_info(name, dims));
     }
@@ -196,7 +201,13 @@ fn a_deformable_convolution_by_row_is_the_same_convolution() {
     ];
     for corner in 0..4 {
         let at = |what: &str| format!("{what}{corner}");
-        nodes.push(new_node("GatherND", &at("g"), &["image", &at("i")], &[&at("g")], &[int_attribute("batch_dims", 2)]));
+        nodes.push(new_node(
+            "GatherND",
+            &at("g"),
+            &["image", &at("i")],
+            &[&at("g")],
+            &[int_attribute("batch_dims", 2)],
+        ));
         nodes.push(new_node("Transpose", &at("t"), &[&at("g")], &[&at("t")], &[ints_attribute("perm", &[0, 1, 3, 2])]));
         nodes.push(new_node("Reshape", &at("r"), &[&at("t"), "by_tap"], &[&at("r")], &[]));
         nodes.push(new_node("Mul", &at("m"), &[&at("w"), &at("r")], &[&at("m")], &[]));
@@ -207,7 +218,13 @@ fn a_deformable_convolution_by_row_is_the_same_convolution() {
         new_node("Reshape", "cells", &["modulated", "grid"], &["cells"], &[]),
         new_node("Transpose", "spread", &["cells"], &["spread"], &[ints_attribute("perm", &[0, 1, 4, 2, 5, 3])]),
         new_node("Reshape", "flat", &["spread", "wide"], &["flat"], &[]),
-        new_node("Conv", "conv", &["flat", "weight"], &["y"], &[ints_attribute("kernel_shape", &[k, k]), ints_attribute("strides", &[k, k])]),
+        new_node(
+            "Conv",
+            "conv",
+            &["flat", "weight"],
+            &["y"],
+            &[ints_attribute("kernel_shape", &[k, k]), ints_attribute("strides", &[k, k])],
+        ),
     ]);
     let mut graph = Vec::new();
     for node in &nodes {
@@ -240,14 +257,16 @@ fn a_deformable_convolution_by_row_is_the_same_convolution() {
     let (before, after) = (dir.join("before.onnx"), dir.join("after.onnx"));
     std::fs::write(&before, &model).unwrap();
     std::fs::write(&after, &rewritten).unwrap();
-    let noise = |n: i64, seed: i64| (0..n).map(|i| ((i * 7919 + seed * 104729) % 97) as f32 / 97.0 - 0.5).collect::<Vec<_>>();
+    let noise =
+        |n: i64, seed: i64| (0..n).map(|i| ((i * 7919 + seed * 104729) % 97) as f32 / 97.0 - 0.5).collect::<Vec<_>>();
     let inputs = || {
         let mut inputs: Vec<crate::Input> =
             vec![Array::from_shape_vec(vec![1, 1, 6, 6, 2], noise((h + 2) * (w + 2) * c, 1)).unwrap().into()];
         for corner in 0..4 {
             let indices: Vec<i64> = (0..taps * 2).map(|i| (i * 31 + corner * 17 + 7) % (h + 2)).collect();
             inputs.push(Array::from_shape_vec(vec![1, 1, taps as usize, 2], indices).unwrap().into());
-            inputs.push(Array::from_shape_vec(vec![1, 1, 1, 9, 4, 4], noise(k * k * h * w, corner + 2)).unwrap().into());
+            inputs
+                .push(Array::from_shape_vec(vec![1, 1, 1, 9, 4, 4], noise(k * k * h * w, corner + 2)).unwrap().into());
         }
         inputs.push(Array::from_shape_vec(vec![1, 1, 1, 9, 4, 4], noise(k * k * h * w, 9)).unwrap().into());
         inputs

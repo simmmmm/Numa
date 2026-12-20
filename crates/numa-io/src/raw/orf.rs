@@ -15,7 +15,10 @@ pub(super) fn maker_note_jpeg(path: &Path) -> Option<Vec<u8>> {
     let u32_at = |at: usize| Some(u32::from_le_bytes(head.get(at..at + 4)?.try_into().ok()?));
 
     let find = |at: usize, tag: u16| {
-        (0..u16_at(at)? as usize).map(|k| at + 2 + k * 12).find(|&entry| u16_at(entry) == Some(tag)).and_then(|entry| u32_at(entry + 8))
+        (0..u16_at(at)? as usize)
+            .map(|k| at + 2 + k * 12)
+            .find(|&entry| u16_at(entry) == Some(tag))
+            .and_then(|entry| u32_at(entry + 8))
     };
     let exif = find(u32_at(4)? as usize, 0x8769)? as usize;
     let maker = find(exif, 0x927c)? as usize;

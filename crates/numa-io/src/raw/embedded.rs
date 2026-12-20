@@ -4,17 +4,21 @@ use rawler::formats::tiff::{GenericTiffReader, IFD};
 use rawler::rawsource::RawSource;
 use std::path::Path;
 
-pub(super) fn at_least(path: &Path, edge: u32) -> Option<DynamicImage> {
+pub(super) fn at_least(path: &Path, edge: u32, thumbnail: bool) -> Option<DynamicImage> {
     std::panic::catch_unwind(|| {
         let source = RawSource::new(path).ok()?;
         let jpeg = smallest(&source, edge)?;
-        let image = super::decode_bounded(jpeg).ok()?;
+        let image = match thumbnail {
+            true => super::decode_for_edge(jpeg, edge).ok()?,
+            false => super::decode_bounded(jpeg).ok()?,
+        };
         let decoder = rawler::get_decoder(&source).ok()?;
         let orientation = decoder
             .raw_metadata(&source, &Default::default())
             .ok()
             .and_then(|meta| meta.exif.orientation)
-            .and_then(rawler::Orientation::from_u16).unwrap_or(rawler::Orientation::Normal);
+            .and_then(rawler::Orientation::from_u16)
+            .unwrap_or(rawler::Orientation::Normal);
         Some(super::orient_image(image, orientation))
     })
     .ok()
@@ -23,6 +27,14 @@ pub(super) fn at_least(path: &Path, edge: u32) -> Option<DynamicImage> {
 
 fn smallest(source: &RawSource, edge: u32) -> Option<&[u8]> {
     let buf = source.buf();
+
+    if buf.starts_with(b"FUJIFILMCCD-RAW") {
+        let at = |offset: usize| Some(u32::from_be_bytes(buf.get(offset..offset + 4)?.try_into().ok()?) as usize);
+        let (start, length) = (at(84)?, at(88)?);
+        return buf
+            .get(start..start.checked_add(length)?)
+            .filter(|jpeg| baseline_size(jpeg).is_some_and(|(width, height)| width.max(height) >= edge));
+    }
     if buf.get(4..12) == Some(b"ftypcrx ") {
         return prvw(buf).filter(|jpeg| baseline_size(jpeg).is_some_and(|(width, height)| width.max(height) >= edge));
     }
@@ -71,7 +83,8 @@ fn baseline_size(jpeg: &[u8]) -> Option<(u32, u32)> {
     }
     let mut at = 2;
     loop {
-        let (marker, length) = (*jpeg.get(at + 1)?, u16::from_be_bytes(jpeg.get(at + 2..at + 4)?.try_into().ok()?) as usize);
+        let (marker, length) =
+            (*jpeg.get(at + 1)?, u16::from_be_bytes(jpeg.get(at + 2..at + 4)?.try_into().ok()?) as usize);
         if jpeg[at] != 0xFF {
             return None;
         }

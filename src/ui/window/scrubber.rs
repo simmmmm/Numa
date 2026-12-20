@@ -118,7 +118,11 @@ impl Scrubber {
         let months = self.months.borrow();
         let Some(month) = months.get(at) else { return };
         let Some((top, bottom)) = self.spans.borrow().get(at).copied() else { return };
-        self.count.set_text(&format!("{} {}", places::grouped(month.count as i64), if month.count == 1 { "PHOTO" } else { "PHOTOS" }));
+        self.count.set_text(&format!(
+            "{} {}",
+            places::grouped(month.count as i64),
+            if month.count == 1 { "photo" } else { "photos" }
+        ));
         self.name.set_text(&month.name);
         let mut into = (fraction - top) / (bottom - top).max(1e-9) * month.count as f64;
         let under = month.libraries.iter().find(|(_, n)| {
@@ -128,11 +132,19 @@ impl Scrubber {
         let tinted = under.and_then(|(library, _)| Some((*library, *self.tints.borrow().get(library)?)));
         match tinted {
             Some((library, tint)) => {
-                let named = state.libraries.all.borrow().iter().find(|one| one.id == library).map(Library::label).unwrap_or_default();
+                let named = state
+                    .libraries
+                    .all
+                    .borrow()
+                    .iter()
+                    .find(|one| one.id == library)
+                    .map(Library::label)
+                    .unwrap_or_default();
                 let tint = colour(&self.area, &format!("numa_library_tint_{tint}"));
                 let hex = |part: f32| (part * 255.0).round() as u8;
                 let dot = format!("#{:02x}{:02x}{:02x}", hex(tint.red()), hex(tint.green()), hex(tint.blue()));
-                self.library.set_markup(&format!("<span foreground=\"{dot}\">●</span> {}", glib::markup_escape_text(&named)));
+                self.library
+                    .set_markup(&format!("<span foreground=\"{dot}\">●</span> {}", glib::markup_escape_text(&named)));
                 self.library.set_visible(true);
             }
             None => self.library.set_visible(false),
@@ -154,7 +166,8 @@ impl Scrubber {
             cr.set_source_rgba(rgba.red() as f64, rgba.green() as f64, rgba.blue() as f64, rgba.alpha() as f64 * alpha)
         };
         let grey = colour(area, "numa_label");
-        let palette: Vec<gtk::gdk::RGBA> = (0..TINTS).map(|tint| colour(area, &format!("numa_library_tint_{tint}"))).collect();
+        let palette: Vec<gtk::gdk::RGBA> =
+            (0..TINTS).map(|tint| colour(area, &format!("numa_library_tint_{tint}"))).collect();
         let tints = self.tints.borrow();
 
         let x = width - TRACK_END - TRACK;
@@ -198,7 +211,9 @@ impl Scrubber {
         }
         let here = match (self.dragging.get(), pointer) {
             (true, Some(at)) => Some(at),
-            _ => wall.section_view().and_then(|(at, into)| spans.get(at).map(|(top, bottom)| top + into as f64 * (bottom - top))),
+            _ => wall
+                .section_view()
+                .and_then(|(at, into)| spans.get(at).map(|(top, bottom)| top + into as f64 * (bottom - top))),
         };
         if let Some(at) = here {
             let y = EDGE + at * tall - 2.0;
@@ -213,19 +228,22 @@ impl Scrubber {
 }
 
 #[allow(deprecated)]
-fn colour(area: &gtk::DrawingArea, name: &str) -> gtk::gdk::RGBA {
-    area.style_context().lookup_color(name).unwrap_or_else(|| area.color())
+pub(super) fn colour(widget: &impl IsA<gtk::Widget>, name: &str) -> gtk::gdk::RGBA {
+    let widget = widget.as_ref();
+    widget.style_context().lookup_color(name).unwrap_or_else(|| widget.color())
 }
 
 pub(super) fn install(state: &App) {
     let scrub = state.grid.scrubber.clone();
     scrub.area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, cr, width, height| state.grid.scrubber.draw(&state.grid.wall, cr, width as f64, height as f64)
     ));
 
     let redraw = glib::clone!(
-        #[weak(rename_to = area)] scrub.area,
+        #[weak(rename_to = area)]
+        scrub.area,
         move |_: &gtk::Adjustment| {
             if area.is_visible() {
                 area.queue_draw();
@@ -238,7 +256,8 @@ pub(super) fn install(state: &App) {
 
     let drag = gtk::GestureDrag::new();
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, y| {
             let scrub = &state.grid.scrubber;
 
@@ -247,7 +266,8 @@ pub(super) fn install(state: &App) {
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |drag, _, dy| {
             if let Some((_, y)) = drag.start_point() {
                 follow(&state, y + dy, true);
@@ -255,7 +275,8 @@ pub(super) fn install(state: &App) {
         }
     ));
     let done = glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move || {
             let scrub = &state.grid.scrubber;
             scrub.dragging.set(false);
@@ -270,11 +291,13 @@ pub(super) fn install(state: &App) {
 
     let motion = gtk::EventControllerMotion::new();
     motion.connect_motion(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, _, y| follow(&state, y, false)
     ));
     motion.connect_leave(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             let scrub = &state.grid.scrubber;
             if !scrub.dragging.get() {
@@ -288,7 +311,8 @@ pub(super) fn install(state: &App) {
 
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, key, _, _| {
             use gtk::gdk::Key;
             let by: isize = match key {

@@ -134,7 +134,8 @@ impl Look {
             Some(preset) => at_strength(neutral, preset, self.strength / 100.0),
             None => {
                 let mut document = neutral.clone();
-                document.lut = (self.strength > 0.0).then(|| LutChoice { name: self.name.clone(), amount: self.strength });
+                document.lut =
+                    (self.strength > 0.0).then(|| LutChoice { name: self.name.clone(), amount: self.strength });
                 document
             }
         }
@@ -163,7 +164,12 @@ impl Look {
         if let Some(lut) = own_or(document.lut.clone(), neutral.lut.clone(), looked.lut.clone(), on) {
             document.lut = lut;
         }
-        if let Some(simulation) = own_or(document.film_simulation.clone(), neutral.film_simulation.clone(), looked.film_simulation.clone(), on) {
+        if let Some(simulation) = own_or(
+            document.film_simulation.clone(),
+            neutral.film_simulation.clone(),
+            looked.film_simulation.clone(),
+            on,
+        ) {
             document.film_simulation = simulation;
         }
     }
@@ -182,7 +188,10 @@ fn own_or<T: Serialize>(now: T, rest: T, looked: T, on: bool) -> Option<T> {
 }
 
 fn shifted<T: Serialize + DeserializeOwned + Clone>(base: &T, from: &T, to: &T, sign: f64) -> T {
-    let (Ok(b), Ok(f), Ok(t)) = (serde_json::to_value(base), serde_json::to_value(from), serde_json::to_value(to)) else { return base.clone() };
+    let (Ok(b), Ok(f), Ok(t)) = (serde_json::to_value(base), serde_json::to_value(from), serde_json::to_value(to))
+    else {
+        return base.clone();
+    };
     serde_json::from_value(shift(&b, &f, &t, sign)).unwrap_or_else(|_| base.clone())
 }
 
@@ -219,7 +228,15 @@ fn shift(base: &Value, from: &Value, to: &Value, sign: f64) -> Value {
 fn clamp(basic: &mut Basic) {
     let tone = &mut basic.tone;
     tone.exposure = tone.exposure.clamp(-5.0, 5.0);
-    for value in [&mut tone.contrast, &mut tone.highlights, &mut tone.shadows, &mut tone.whites, &mut tone.blacks, &mut basic.presence.vibrance, &mut basic.presence.saturation] {
+    for value in [
+        &mut tone.contrast,
+        &mut tone.highlights,
+        &mut tone.shadows,
+        &mut tone.whites,
+        &mut tone.blacks,
+        &mut basic.presence.vibrance,
+        &mut basic.presence.saturation,
+    ] {
         *value = value.clamp(-100.0, 100.0);
     }
     basic.detail.denoise_luma = basic.detail.denoise_luma.clamp(0.0, 100.0);
@@ -268,12 +285,18 @@ impl Layers {
     pub(crate) fn decompose_onto(&self, id: i64, document: &Document, stored: Option<&Document>) -> Document {
         let mut own = self.decompose(id, document);
         let Some(stored) = stored else { return own };
-        let (Ok(serde_json::Value::Object(shown)), Ok(serde_json::Value::Object(now)), Ok(serde_json::Value::Object(kept)), Ok(serde_json::Value::Object(mut back))) = (
+        let (
+            Ok(serde_json::Value::Object(shown)),
+            Ok(serde_json::Value::Object(now)),
+            Ok(serde_json::Value::Object(kept)),
+            Ok(serde_json::Value::Object(mut back)),
+        ) = (
             serde_json::to_value(self.compose(id, stored).basic()),
             serde_json::to_value(document.basic()),
             serde_json::to_value(stored.basic()),
             serde_json::to_value(own.basic()),
-        ) else {
+        )
+        else {
             return own;
         };
         for (key, value) in &now {
@@ -340,7 +363,8 @@ impl Layers {
     }
 
     pub(crate) fn ramp(&self, at: i64) -> Option<(f32, (f32, f32))> {
-        let mut keys: Vec<(i64, &Key)> = self.keys.iter().filter_map(|key| Some((self.frames.get(&key.id)?.at, key))).collect();
+        let mut keys: Vec<(i64, &Key)> =
+            self.keys.iter().filter_map(|key| Some((self.frames.get(&key.id)?.at, key))).collect();
         keys.sort_by_key(|(at, _)| *at);
         let (first, last) = (keys.first()?, keys.last()?);
         let (a, b) = match keys.windows(2).find(|pair| at >= pair[0].0 && at <= pair[1].0) {
@@ -354,7 +378,6 @@ impl Layers {
         let temperature = 1e6 / (mired(ka.balance.0) + (mired(kb.balance.0) - mired(ka.balance.0)) * t);
         Some((ka.stops + (kb.stops - ka.stops) * t, (temperature, ka.balance.1 + (kb.balance.1 - ka.balance.1) * t)))
     }
-
 }
 
 fn snap(basic: &mut Basic) {
@@ -400,7 +423,8 @@ mod tests {
         grading.global.hue = 40.0;
         grading.global.saturation = 28.0;
         document.set_grading(grading);
-        let parts = EditParts { white_balance: false, tone: true, colour: true, curve: false, detail: false, geometry: false };
+        let parts =
+            EditParts { white_balance: false, tone: true, colour: true, curve: false, detail: false, geometry: false };
         Look { name: "Numa/Warm".to_string(), preset: Some(Preset { parts, document }), strength }
     }
 
@@ -421,7 +445,12 @@ mod tests {
         basic.tone.contrast = 10.0;
         shown.set_basic(basic);
         let back = layers.decompose_onto(1, &shown, Some(&own)).basic();
-        assert!(close(back.tone.exposure, 4.0) && close(back.presence.vibrance, 80.0), "own became {} and {}", back.tone.exposure, back.presence.vibrance);
+        assert!(
+            close(back.tone.exposure, 4.0) && close(back.presence.vibrance, 80.0),
+            "own became {} and {}",
+            back.tone.exposure,
+            back.presence.vibrance
+        );
         assert!(close(back.tone.contrast, 10.0), "and what was changed is changed");
 
         let mut basic = shown.basic();
@@ -432,7 +461,12 @@ mod tests {
 
     #[test]
     fn a_frame_is_its_own_edits_between_even_and_look() {
-        let mut layers = Layers { tone: [0.3, 0.0, -20.0, 0.0, 0.0, 0.0], balance: Some((5200.0, 4.0)), look: Some(warm_look(100.0)), ..Layers::default() };
+        let mut layers = Layers {
+            tone: [0.3, 0.0, -20.0, 0.0, 0.0, 0.0],
+            balance: Some((5200.0, 4.0)),
+            look: Some(warm_look(100.0)),
+            ..Layers::default()
+        };
         layers.frames.insert(1, Frame { at: 0, stops: 0.5, balance: None });
 
         let own = with(0.2, 12.0);
@@ -462,7 +496,8 @@ mod tests {
         let mut layers = Layers::default();
         let frames = [with(0.0, 0.0), with(0.4, 0.0)];
         layers.tone[0] = 0.5;
-        let lit: Vec<f32> = frames.iter().enumerate().map(|(id, own)| layers.compose(id as i64, own).basic().tone.exposure).collect();
+        let lit: Vec<f32> =
+            frames.iter().enumerate().map(|(id, own)| layers.compose(id as i64, own).basic().tone.exposure).collect();
         assert!(close(lit[0], 0.5) && close(lit[1], 0.9));
         layers.look = Some(warm_look(50.0));
         let half = layers.compose(1, &frames[1]).basic();
@@ -489,7 +524,11 @@ mod tests {
 
     #[test]
     fn a_frame_apart_and_a_lut_look() {
-        let mut layers = Layers { tone: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], look: Some(Look { name: "Kodachrome".to_string(), preset: None, strength: 60.0 }), ..Layers::default() };
+        let mut layers = Layers {
+            tone: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            look: Some(Look { name: "Kodachrome".to_string(), preset: None, strength: 60.0 }),
+            ..Layers::default()
+        };
         let own = with(0.0, 0.0);
         assert_eq!(layers.compose(3, &own).lut, Some(LutChoice { name: "Kodachrome".to_string(), amount: 60.0 }));
         layers.apart.push(3);
@@ -503,7 +542,8 @@ mod tests {
         for (id, at) in [(1, 0), (2, 50), (3, 100), (4, 200)] {
             layers.frames.entry(id).or_default().at = at;
         }
-        layers.keys = vec![Key { id: 3, stops: 1.0, balance: (3000.0, 10.0) }, Key { id: 1, stops: 0.0, balance: (6000.0, 0.0) }];
+        layers.keys =
+            vec![Key { id: 3, stops: 1.0, balance: (3000.0, 10.0) }, Key { id: 1, stops: 0.0, balance: (6000.0, 0.0) }];
         let (stops, (kelvin, tint)) = layers.ramp(50).unwrap();
         assert!(close(stops, 0.5) && close(tint, 5.0));
 

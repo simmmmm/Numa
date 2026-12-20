@@ -58,15 +58,25 @@ impl Read {
             roots: self.roots.iter().map(|root| path(root)).collect(),
             folders: self.folders.iter().map(|(folder, count)| (path(folder), *count)).collect(),
             photos: self.photos.iter().map(|photo| Marked { path: path(&photo.path), ..photo.clone() }).collect(),
-            albums: self.albums.iter().map(|(name, paths)| (name.clone(), paths.iter().map(|inside| path(inside)).collect())).collect(),
+            albums: self
+                .albums
+                .iter()
+                .map(|(name, paths)| (name.clone(), paths.iter().map(|inside| path(inside)).collect()))
+                .collect(),
         }
     }
 }
 
 fn open(path: &Path) -> Result<Connection, String> {
-    let uri = format!("file:{}?mode=ro&immutable=1", path.to_string_lossy().replace('%', "%25").replace('?', "%3f").replace('#', "%23"));
-    Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|error| format!("{}: {error}", path.display()))
+    let uri = format!(
+        "file:{}?mode=ro&immutable=1",
+        path.to_string_lossy().replace('%', "%25").replace('?', "%3f").replace('#', "%23")
+    );
+    Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn text(error: rusqlite::Error) -> String {
@@ -77,7 +87,12 @@ pub fn lightroom(path: &Path) -> Result<Read, String> {
     let db = open(path)?;
     let mut keyword_names: HashMap<i64, (Option<String>, Option<i64>)> = HashMap::new();
     let mut statement = db.prepare("SELECT id_local, name, parent FROM AgLibraryKeyword").map_err(text)?;
-    for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<i64>>(2)?))).map_err(text)? {
+    for row in statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<i64>>(2)?))
+        })
+        .map_err(text)?
+    {
         let (id, name, parent) = row.map_err(text)?;
         keyword_names.insert(id, (name, parent));
     }
@@ -155,20 +170,29 @@ pub fn lightroom(path: &Path) -> Result<Read, String> {
              ORDER BY c.id_local, ci.positionInCollection",
         )
         .map_err(text)?;
-    for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))).map_err(text)? {
+    for row in statement
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))
+        .map_err(text)?
+    {
         let (collection, name, image) = row.map_err(text)?;
         if let Some(path) = ids.get(&image) {
             albums.entry(collection).or_insert_with(|| (name, Vec::new())).1.push(path.clone());
         }
     }
 
-    let mut statement = db.prepare("SELECT absolutePath FROM AgLibraryRootFolder ORDER BY absolutePath").map_err(text)?;
+    let mut statement =
+        db.prepare("SELECT absolutePath FROM AgLibraryRootFolder ORDER BY absolutePath").map_err(text)?;
 
-    let roots: Vec<PathBuf> =
-        statement.query_map([], |row| row.get::<_, String>(0)).map_err(text)?.filter_map(Result::ok).map(|root| Path::new(&root).components().collect()).collect();
+    let roots: Vec<PathBuf> = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(text)?
+        .filter_map(Result::ok)
+        .map(|root| Path::new(&root).components().collect())
+        .collect();
     let folders = folders_of(&photos);
 
-    let roots = highest(roots).into_iter().filter(|root| folders.iter().any(|(folder, _)| folder.starts_with(root))).collect();
+    let roots =
+        highest(roots).into_iter().filter(|root| folders.iter().any(|(folder, _)| folder.starts_with(root))).collect();
     Ok(Read { kind: Kind::Lightroom, folders, roots, photos, albums: albums.into_values().collect() })
 }
 
@@ -226,7 +250,12 @@ pub fn darktable(library: &Path) -> Result<Read, String> {
         .prepare("SELECT i.id, f.folder, i.filename, i.flags FROM images i JOIN film_rolls f ON f.id = i.film_id WHERE i.version = 0 OR i.version IS NULL")
         .map_err(text)?;
     let mut photos = Vec::new();
-    for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?))).map_err(text)? {
+    for row in statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?))
+        })
+        .map_err(text)?
+    {
         let (id, folder, name, flags) = row.map_err(text)?;
 
         let rejected = flags & 8 != 0 || flags & 7 == 6;
@@ -239,7 +268,13 @@ pub fn darktable(library: &Path) -> Result<Read, String> {
         });
     }
     let folders = folders_of(&photos);
-    Ok(Read { kind: Kind::Darktable, roots: common_roots(folders.iter().map(|(folder, _)| folder.as_path())), folders, photos, albums: Vec::new() })
+    Ok(Read {
+        kind: Kind::Darktable,
+        roots: common_roots(folders.iter().map(|(folder, _)| folder.as_path())),
+        folders,
+        photos,
+        albums: Vec::new(),
+    })
 }
 
 fn folders_of(photos: &[Marked]) -> Vec<(PathBuf, usize)> {
@@ -309,7 +344,12 @@ fn lrcats(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            if depth > 0 && !name.starts_with('.') && name != "Backups" && !name.ends_with(".lrdata") && !name.ends_with(".lrcat-data") {
+            if depth > 0
+                && !name.starts_with('.')
+                && name != "Backups"
+                && !name.ends_with(".lrdata")
+                && !name.ends_with(".lrcat-data")
+            {
                 lrcats(&path, depth - 1, found);
             }
         } else if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("lrcat")) {
@@ -328,13 +368,22 @@ mod tests {
             kind: Kind::Lightroom,
             roots: vec!["/Volumes/Disk/Trips".into(), "/Users/a/Card".into()],
             folders: vec![("/Volumes/Disk/Trips/Japan".into(), 1)],
-            photos: vec![Marked { path: "/Volumes/Disk/Trips/Japan/A.RAF".into(), rating: Some(3), flag: Flag::None, label: Label::None, keywords: Vec::new() }],
+            photos: vec![Marked {
+                path: "/Volumes/Disk/Trips/Japan/A.RAF".into(),
+                rating: Some(3),
+                flag: Flag::None,
+                label: Label::None,
+                keywords: Vec::new(),
+            }],
             albums: vec![("Best".into(), vec!["/Volumes/Disk/Trips/Japan/A.RAF".into()])],
         };
         let moved = read.moved(Path::new("/Volumes/Disk/Trips"), Path::new("/private/var/Trips"));
         assert_eq!(moved.roots, vec![PathBuf::from("/private/var/Trips"), PathBuf::from("/Users/a/Card")]);
         assert_eq!(moved.folders[0].0, PathBuf::from("/private/var/Trips/Japan"));
-        assert_eq!((moved.photos[0].path.as_path(), moved.photos[0].rating), (Path::new("/private/var/Trips/Japan/A.RAF"), Some(3)));
+        assert_eq!(
+            (moved.photos[0].path.as_path(), moved.photos[0].rating),
+            (Path::new("/private/var/Trips/Japan/A.RAF"), Some(3))
+        );
         assert_eq!(moved.albums[0].1, vec![PathBuf::from("/private/var/Trips/Japan/A.RAF")]);
     }
 
@@ -380,15 +429,28 @@ mod tests {
         assert_eq!(read.photo_count(), 4, "the virtual copy is one file");
         assert_eq!(
             read.folders,
-            vec![(PathBuf::from("/p/Trips/2024/Japan"), 2), (PathBuf::from("/p/Trips/2025/Wales"), 1), (PathBuf::from("/q/Card"), 1)]
+            vec![
+                (PathBuf::from("/p/Trips/2024/Japan"), 2),
+                (PathBuf::from("/p/Trips/2025/Wales"), 1),
+                (PathBuf::from("/q/Card"), 1)
+            ]
         );
         let a = &read.photos[0];
-        assert_eq!((a.path.as_path(), a.rating, a.flag, a.label), (Path::new("/p/Trips/2024/Japan/a.RAF"), Some(5), Flag::Picked, Label::Red));
+        assert_eq!(
+            (a.path.as_path(), a.rating, a.flag, a.label),
+            (Path::new("/p/Trips/2024/Japan/a.RAF"), Some(5), Flag::Picked, Label::Red)
+        );
         assert_eq!(a.keywords, vec!["Places|Japan".to_string(), "Birds".to_string()]);
         assert_eq!((read.photos[1].rating, read.photos[1].flag), (None, Flag::Rejected));
         assert_eq!((read.photos[2].rating, read.photos[2].label), (Some(3), Label::None), "purple has no place");
         assert_eq!(read.photos[3].label, Label::Blue);
-        assert_eq!(read.albums, vec![("Best".to_string(), vec![PathBuf::from("/p/Trips/2025/Wales/c.ARW"), PathBuf::from("/p/Trips/2024/Japan/a.RAF")])]);
+        assert_eq!(
+            read.albums,
+            vec![(
+                "Best".to_string(),
+                vec![PathBuf::from("/p/Trips/2025/Wales/c.ARW"), PathBuf::from("/p/Trips/2024/Japan/a.RAF")]
+            )]
+        );
         assert!(std::fs::read_dir(&dir).unwrap().count() == 1, "nothing is left beside the catalogue");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -417,9 +479,15 @@ mod tests {
         let read = darktable(&library).unwrap();
         assert_eq!(read.photo_count(), 3, "the duplicate is one file");
         assert_eq!(read.on_this_computer().photo_count(), 0, "none of its folders is here");
-        assert_eq!(read.roots, vec![PathBuf::from("/home/sam/Pictures/Rome"), PathBuf::from("/run/media/sam/Disk/Photos")]);
+        assert_eq!(
+            read.roots,
+            vec![PathBuf::from("/home/sam/Pictures/Rome"), PathBuf::from("/run/media/sam/Disk/Photos")]
+        );
         let a = &read.photos[0];
-        assert_eq!((a.rating, a.flag, a.label, a.keywords.clone()), (Some(4), Flag::None, Label::Green, vec!["Places|Wales".to_string()]));
+        assert_eq!(
+            (a.rating, a.flag, a.label, a.keywords.clone()),
+            (Some(4), Flag::None, Label::Green, vec!["Places|Wales".to_string()])
+        );
         assert_eq!((read.photos[1].rating, read.photos[1].flag), (None, Flag::Rejected));
         assert_eq!((read.photos[2].rating, read.photos[2].flag), (None, Flag::Rejected), "6 is the old reject");
         let _ = std::fs::remove_dir_all(&dir);
@@ -431,15 +499,27 @@ mod tests {
         let config = home.join(".config");
         std::fs::create_dir_all(config.join("darktable")).unwrap();
         std::fs::write(config.join("darktable/library.db"), b"").unwrap();
-        for folder in ["Pictures/Lightroom", "Pictures/Lightroom/Backups/2026", "Pictures/a/b/c/d", "Pictures/Lightroom/Lightroom Catalog.lrcat-data"] {
+        for folder in [
+            "Pictures/Lightroom",
+            "Pictures/Lightroom/Backups/2026",
+            "Pictures/a/b/c/d",
+            "Pictures/Lightroom/Lightroom Catalog.lrcat-data",
+        ] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
         }
-        for file in ["Pictures/Lightroom/Lightroom Catalog.lrcat", "Pictures/Lightroom/Backups/2026/old.lrcat", "Pictures/a/b/c/d/deep.lrcat"] {
+        for file in [
+            "Pictures/Lightroom/Lightroom Catalog.lrcat",
+            "Pictures/Lightroom/Backups/2026/old.lrcat",
+            "Pictures/a/b/c/d/deep.lrcat",
+        ] {
             std::fs::write(home.join(file), b"").unwrap();
         }
         assert_eq!(
             find(&home, &config),
-            vec![(Kind::Darktable, config.join("darktable/library.db")), (Kind::Lightroom, home.join("Pictures/Lightroom/Lightroom Catalog.lrcat"))]
+            vec![
+                (Kind::Darktable, config.join("darktable/library.db")),
+                (Kind::Lightroom, home.join("Pictures/Lightroom/Lightroom Catalog.lrcat"))
+            ]
         );
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -448,10 +528,17 @@ mod tests {
     #[ignore]
     fn a_real_catalogue() {
         let path = PathBuf::from(std::env::var("NUMA_CATALOGUE").unwrap());
-        let read = if path.extension().is_some_and(|e| e == "lrcat") { lightroom(&path) } else { darktable(&path) }.unwrap();
+        let read =
+            if path.extension().is_some_and(|e| e == "lrcat") { lightroom(&path) } else { darktable(&path) }.unwrap();
         let marked = |test: fn(&Marked) -> bool| read.photos.iter().filter(|p| test(p)).count();
         println!("roots {:?}", read.roots);
         println!("{} photos in {} folders, {} albums", read.photo_count(), read.folders.len(), read.albums.len());
-        println!("stars {} rejected {} labels {} keywords {}", marked(|p| p.rating.is_some()), marked(|p| p.flag == Flag::Rejected), marked(|p| p.label != Label::None), marked(|p| !p.keywords.is_empty()));
+        println!(
+            "stars {} rejected {} labels {} keywords {}",
+            marked(|p| p.rating.is_some()),
+            marked(|p| p.flag == Flag::Rejected),
+            marked(|p| p.label != Label::None),
+            marked(|p| !p.keywords.is_empty())
+        );
     }
 }

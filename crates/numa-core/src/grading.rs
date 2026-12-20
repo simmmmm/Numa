@@ -113,11 +113,7 @@ impl Grading {
         }
 
         let lift = stops.exp2();
-        [
-            (rgb[0] * gain[0] * lift).max(0.0),
-            (rgb[1] * gain[1] * lift).max(0.0),
-            (rgb[2] * gain[2] * lift).max(0.0),
-        ]
+        [(rgb[0] * gain[0] * lift).max(0.0), (rgb[1] * gain[1] * lift).max(0.0), (rgb[2] * gain[2] * lift).max(0.0)]
     }
 }
 
@@ -200,10 +196,7 @@ mod tests {
 
     #[test]
     fn a_tint_holds_the_brightness_it_was_given() {
-        let grading = Grading {
-            global: Range { hue: 240.0, saturation: 100.0, luminance: 0.0 },
-            ..Default::default()
-        };
+        let grading = Grading { global: Range { hue: 240.0, saturation: 100.0, luminance: 0.0 }, ..Default::default() };
         let pixel = [0.2, 0.2, 0.2];
         let graded = grading.apply(pixel);
         assert!(graded[2] > graded[0], "240 degrees should be blue");
@@ -220,10 +213,7 @@ mod tests {
 
     #[test]
     fn a_hundred_of_luminance_is_a_stop() {
-        let grading = Grading {
-            global: Range { hue: 0.0, saturation: 0.0, luminance: 100.0 },
-            ..Default::default()
-        };
+        let grading = Grading { global: Range { hue: 0.0, saturation: 0.0, luminance: 100.0 }, ..Default::default() };
         let graded = grading.apply([0.2, 0.2, 0.2]);
         assert!((graded[0] / 0.2 - 2.0).abs() < 1e-4, "{graded:?}");
     }

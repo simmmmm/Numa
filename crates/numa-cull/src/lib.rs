@@ -1,8 +1,8 @@
 pub mod eyes;
 pub mod faces;
 pub mod learn;
-pub mod people;
 pub mod measure;
+pub mod people;
 
 pub const VERSION: i64 = 4;
 
@@ -69,7 +69,7 @@ impl Frame {
     }
 
     pub fn blank_note(&self) -> Option<&'static str> {
-        self.is_blank().then(|| match self.brightness {
+        self.is_blank().then_some(match self.brightness {
             brightness if brightness < 0.15 => "nearly black",
             brightness if brightness > 0.85 => "nearly white",
             _ => "nearly blank",
@@ -162,8 +162,7 @@ pub const BURST_TOLERANCE: u32 = 8;
 pub fn best_of_each(frames: &[Frame], faces: &[Option<f32>], groups: &[usize]) -> Vec<usize> {
     let mut best: Vec<Option<usize>> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
-    let sharpness =
-        |index: usize| faces.get(index).copied().flatten().unwrap_or(frames[index].sharpness);
+    let sharpness = |index: usize| faces.get(index).copied().flatten().unwrap_or(frames[index].sharpness);
 
     for (index, group) in groups.iter().enumerate() {
         if best.len() <= *group {
@@ -184,10 +183,7 @@ pub fn best_of_each(frames: &[Frame], faces: &[Option<f32>], groups: &[usize]) -
         }
     }
 
-    best.into_iter()
-        .zip(counts)
-        .filter_map(|(index, count)| index.filter(|_| count > 1))
-        .collect()
+    best.into_iter().zip(counts).filter_map(|(index, count)| index.filter(|_| count > 1)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -324,12 +320,7 @@ mod tests {
 
     #[test]
     fn the_best_of_a_run_is_the_sharpest() {
-        let frames = [
-            frame(0.4, 0.0, 0),
-            frame(0.9, 0.0, 0),
-            frame(0.6, 0.0, 0),
-            frame(0.5, 0.0, 1),
-        ];
+        let frames = [frame(0.4, 0.0, 0), frame(0.9, 0.0, 0), frame(0.6, 0.0, 0), frame(0.5, 0.0, 1)];
         let groups = vec![0, 0, 0, 1];
         assert_eq!(best_of_each(&frames, &[], &groups), vec![1], "the run of one has no best");
 
@@ -360,10 +351,7 @@ mod tests {
         let scale = Scale::of(measured.iter().copied());
 
         let flagged = measured.iter().filter(|value| scale.is_soft(&frame(**value, 0.0, 0))).count();
-        assert!(
-            (12..=22).contains(&flagged),
-            "meant to be about one in twelve of 200, got {flagged}"
-        );
+        assert!((12..=22).contains(&flagged), "meant to be about one in twelve of 200, got {flagged}");
 
         assert_eq!(measured.iter().filter(|value| **value < SOFT).count(), 0);
     }
@@ -423,7 +411,7 @@ mod tests {
         assert!(scale.suggestion(&best, None, false) > scale.suggestion(&frame(0.11, 0.0, 0), None, false));
 
         assert_eq!(Scale::of(measured.iter().copied().take(20)), Scale::default());
-        assert_eq!(Scale::of(std::iter::repeat(0.4).take(200)), Scale::default());
+        assert_eq!(Scale::of(std::iter::repeat_n(0.4, 200)), Scale::default());
     }
 
     #[test]
@@ -450,7 +438,10 @@ mod tests {
         let at = |exposure: f32, focal35: f32| Frame { exposure, focal35, ..frame(0.5, 0.0, 0) };
         assert!(!at(1.0 / 30.0, 450.0).is_slow(), "four stops past, which stabilisation held");
         assert!(at(0.25, 450.0).is_slow(), "a quarter second at 450 mm");
-        assert!(!at(0.25, 0.0).is_slow() && at(0.25, 0.0).stops_past_handheld().is_none(), "no focal length, no opinion");
+        assert!(
+            !at(0.25, 0.0).is_slow() && at(0.25, 0.0).stops_past_handheld().is_none(),
+            "no focal length, no opinion"
+        );
         let stops = at(0.25, 450.0).stops_past_handheld().unwrap();
         assert!((stops - 6.81).abs() < 0.01, "{stops}");
     }

@@ -22,7 +22,8 @@ pub(super) fn build_mask_overlay(state: &App) -> gtk::DrawingArea {
 
     let motion = gtk::EventControllerMotion::new();
     motion.connect_motion(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, x, y| {
             if state.masks.brush.get() == MaskTool::Off {
                 return;
@@ -32,7 +33,8 @@ pub(super) fn build_mask_overlay(state: &App) -> gtk::DrawingArea {
         }
     ));
     motion.connect_leave(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| {
             state.masks.brush_at.set(None);
             state.mask_overlay.area.queue_draw();
@@ -46,25 +48,29 @@ pub(super) fn build_mask_overlay(state: &App) -> gtk::DrawingArea {
     area
 }
 
-fn connect_overlay_draw(
-    state: &App,
-    area: &gtk::DrawingArea,
-    painting: &Rc<RefCell<Option<Stroke>>>,
-) {
+fn connect_overlay_draw(state: &App, area: &gtk::DrawingArea, painting: &Rc<RefCell<Option<Stroke>>>) {
 
     area.connect_map(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_| start_ants(&state)
     ));
     area.set_draw_func(glib::clone!(
-        #[strong] state,
-        #[strong] painting,
+        #[strong]
+        state,
+        #[strong]
+        painting,
         move |_, context, width, height| {
             let content = content_rect(&state, width as f64, height as f64);
             let Some(mask) = selected_mask(&state) else {
 
                 if state.mask_overlay.previewing.get() && state.mask_overlay.show_ants.get() {
-                    draw_ants(context, content, &state.mask_overlay.outline.borrow(), state.mask_overlay.ants_phase.get());
+                    draw_ants(
+                        context,
+                        content,
+                        &state.mask_overlay.outline.borrow(),
+                        state.mask_overlay.ants_phase.get(),
+                    );
                 }
                 return;
             };
@@ -72,12 +78,7 @@ fn connect_overlay_draw(
             masks::draw_coverage(&state, context, content, mask.visible, mask.opacity);
 
             if state.mask_overlay.show_ants.get() {
-                draw_ants(
-                    context,
-                    content,
-                    &state.mask_overlay.outline.borrow(),
-                    state.mask_overlay.ants_phase.get(),
-                );
+                draw_ants(context, content, &state.mask_overlay.outline.borrow(), state.mask_overlay.ants_phase.get());
             }
 
             draw_mask(context, content, &mask.shape);
@@ -112,10 +113,14 @@ fn connect_overlay_drag_begin(
     painting: &Rc<RefCell<Option<Stroke>>>,
 ) {
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] moved,
-        #[strong] grabbed,
-        #[strong] painting,
+        #[strong]
+        state,
+        #[strong]
+        moved,
+        #[strong]
+        grabbed,
+        #[strong]
+        painting,
         move |gesture, x, y| {
             moved.set(false);
             let Some(mask) = selected_mask(&state) else { return };
@@ -147,11 +152,9 @@ fn connect_overlay_drag_begin(
 
             let mut stroke = match tool {
 
-                MaskTool::Lasso => Stroke::soft_lasso(
-                    state.masks.brush_radius.get(),
-                    state.masks.toolbar.softness.get(),
-                    away,
-                ),
+                MaskTool::Lasso => {
+                    Stroke::soft_lasso(state.masks.brush_radius.get(), state.masks.toolbar.softness.get(), away)
+                }
 
                 _ => Stroke::new(state.masks.brush_radius.get(), state.masks.toolbar.softness.get(), away),
             };
@@ -172,10 +175,14 @@ fn connect_overlay_drag_update(
     painting: &Rc<RefCell<Option<Stroke>>>,
 ) {
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] moved,
-        #[strong] grabbed,
-        #[strong] painting,
+        #[strong]
+        state,
+        #[strong]
+        moved,
+        #[strong]
+        grabbed,
+        #[strong]
+        painting,
         move |gesture, dx, dy| {
             moved.set(true);
             let Some((start_x, start_y)) = gesture.start_point() else { return };
@@ -208,9 +215,12 @@ fn connect_overlay_drag_end(
     painting: &Rc<RefCell<Option<Stroke>>>,
 ) {
     drag.connect_drag_end(glib::clone!(
-        #[strong] grabbed,
-        #[strong] state,
-        #[strong] painting,
+        #[strong]
+        grabbed,
+        #[strong]
+        state,
+        #[strong]
+        painting,
         move |_, _, _| {
             let dragged = grabbed.borrow_mut().take().is_some();
 
@@ -248,8 +258,10 @@ fn connect_overlay_drag_end(
 fn overlay_point_click(state: &App, moved: &Rc<Cell<bool>>) -> gtk::GestureClick {
     let click = gtk::GestureClick::new();
     click.connect_released(glib::clone!(
-        #[strong] state,
-        #[strong] moved,
+        #[strong]
+        state,
+        #[strong]
+        moved,
         move |gesture, _, x, y| {
 
             if state.masks.brush.get() != MaskTool::Off || moved.get() {
@@ -297,7 +309,8 @@ pub(super) fn overlay_dot_remove(state: &App) -> gtk::GestureClick {
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_SECONDARY);
     click.connect_released(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |gesture, _, x, y| {
             let Some(mask) = selected_mask(&state) else { return };
             let Some(part) = dot_under(&state, &mask, x, y) else { return };
@@ -376,25 +389,19 @@ pub(super) fn move_mask_handle(shape: Shape, handle: Handle, shift: [f32; 2], at
             to: clamp([to[0] + shift[0], to[1] + shift[1]]),
         },
 
-        (Shape::Radial { radius, feather, .. }, Handle::Centre) => {
-            Shape::Radial { centre: clamp(at), radius, feather }
-        }
+        (Shape::Radial { radius, feather, .. }, Handle::Centre) => Shape::Radial { centre: clamp(at), radius, feather },
         (Shape::Radial { centre, radius, feather }, Handle::EdgeX) => Shape::Radial {
             centre,
 
             radius: [(at[0] - centre[0]).abs().max(0.01), radius[1]],
             feather,
         },
-        (Shape::Radial { centre, radius, feather }, Handle::EdgeY) => Shape::Radial {
-            centre,
-            radius: [radius[0], (at[1] - centre[1]).abs().max(0.01)],
-            feather,
-        },
-        (Shape::Radial { centre, radius, feather }, _) => Shape::Radial {
-            centre: clamp([centre[0] + shift[0], centre[1] + shift[1]]),
-            radius,
-            feather,
-        },
+        (Shape::Radial { centre, radius, feather }, Handle::EdgeY) => {
+            Shape::Radial { centre, radius: [radius[0], (at[1] - centre[1]).abs().max(0.01)], feather }
+        }
+        (Shape::Radial { centre, radius, feather }, _) => {
+            Shape::Radial { centre: clamp([centre[0] + shift[0], centre[1] + shift[1]]), radius, feather }
+        }
 
         (shape @ (Shape::Segment { .. } | Shape::Subject | Shape::Painted), _) => shape,
     }
@@ -417,20 +424,14 @@ pub(super) fn selected_mask(state: &App) -> Option<Mask> {
 }
 
 pub(super) fn canvas_point(state: &App, x: f64, y: f64) -> Option<(f32, f32)> {
-    let (left, top, width, height) =
-        content_rect(state, state.canvas.width() as f64, state.canvas.height() as f64);
-    (width > 0.0 && height > 0.0)
-        .then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
+    let (left, top, width, height) = content_rect(state, state.canvas.width() as f64, state.canvas.height() as f64);
+    (width > 0.0 && height > 0.0).then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
 }
 
 pub(super) fn mask_point(state: &App, x: f64, y: f64) -> Option<(f32, f32)> {
-    let (left, top, width, height) = content_rect(
-        state,
-        state.mask_overlay.area.width() as f64,
-        state.mask_overlay.area.height() as f64,
-    );
-    (width > 0.0 && height > 0.0)
-        .then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
+    let (left, top, width, height) =
+        content_rect(state, state.mask_overlay.area.width() as f64, state.mask_overlay.area.height() as f64);
+    (width > 0.0 && height > 0.0).then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
 }
 
 pub(super) fn update_mask_shape(state: &App, shape: Shape) {
@@ -569,7 +570,14 @@ fn cut_alpha(state: &App, mask: &Mask) -> Option<std::sync::Arc<numa::core::mask
     shown.visible = true;
     shown.opacity = 1.0;
     let (width, height) = mask_raster_size(state);
-    let field = numa::core::mask::field_among(&masks, index, width, height, [0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let field = numa::core::mask::field_among(
+        &masks,
+        index,
+        width,
+        height,
+        [0.0, 0.0, 1.0, 1.0],
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    );
     Some(std::sync::Arc::new(numa::core::mask::Stored::new(&Alpha::new(width, height, field))))
 }
 
@@ -716,8 +724,7 @@ pub(super) fn paint_wash(
 ) {
     let stride = surface.stride() as usize;
     let Ok(mut pixels) = surface.data() else { return };
-    let (left, top, right, bottom) =
-        (bounds.0, bounds.1, bounds.2.min(alpha.width), bounds.3.min(alpha.height));
+    let (left, top, right, bottom) = (bounds.0, bounds.1, bounds.2.min(alpha.width), bounds.3.min(alpha.height));
     if top >= bottom {
         return;
     }

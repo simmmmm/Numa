@@ -36,11 +36,8 @@ pub struct SecondCalibration {
     pub kelvin: [f32; 2],
 }
 
-const SRGB_TO_XYZ_D65: [[f32; 3]; 3] = [
-    [0.4124564, 0.3575761, 0.1804375],
-    [0.2126729, 0.7151522, 0.0721750],
-    [0.0193339, 0.1191920, 0.9503041],
-];
+const SRGB_TO_XYZ_D65: [[f32; 3]; 3] =
+    [[0.4124564, 0.3575761, 0.1804375], [0.2126729, 0.7151522, 0.0721750], [0.0193339, 0.1191920, 0.9503041]];
 
 pub const MIN_KELVIN: f32 = 2000.0;
 pub const MAX_KELVIN: f32 = 25000.0;
@@ -58,7 +55,11 @@ impl CameraProfile {
 
         let green = camera[1];
         let safe = |value: f32| {
-            if value.abs() < 1e-6 { 1.0 } else { green / value }
+            if value.abs() < 1e-6 {
+                1.0
+            } else {
+                green / value
+            }
         };
         normalise_green([safe(camera[0]), 1.0, safe(camera[2])])
     }
@@ -103,10 +104,8 @@ impl CameraProfile {
             for i in 0..=STEPS {
                 let temperature = kelvin.0 + (kelvin.1 - kelvin.0) * i as f32 / STEPS as f32;
                 for j in 0..=STEPS {
-                    let candidate = WhiteBalance {
-                        temperature,
-                        tint: tint.0 + (tint.1 - tint.0) * j as f32 / STEPS as f32,
-                    };
+                    let candidate =
+                        WhiteBalance { temperature, tint: tint.0 + (tint.1 - tint.0) * j as f32 / STEPS as f32 };
                     let score = error(candidate);
                     if score < best.0 {
                         best = (score, candidate);
@@ -120,10 +119,7 @@ impl CameraProfile {
                 (best.1.temperature - kelvin_window).max(MIN_KELVIN),
                 (best.1.temperature + kelvin_window).min(MAX_KELVIN),
             );
-            tint = (
-                (best.1.tint - tint_window).max(-MAX_TINT),
-                (best.1.tint + tint_window).min(MAX_TINT),
-            );
+            tint = ((best.1.tint - tint_window).max(-MAX_TINT), (best.1.tint + tint_window).min(MAX_TINT));
         }
 
         best.1
@@ -163,7 +159,8 @@ impl CameraProfile {
         let weight = self.second_weight(kelvin);
         let matrix = match self.second {
             Some(second) if weight > 0.0 => {
-                crate::profile::mix_matrix(Some(self.xyz_to_cam), Some(second.xyz_to_cam), weight).unwrap_or(self.xyz_to_cam)
+                crate::profile::mix_matrix(Some(self.xyz_to_cam), Some(second.xyz_to_cam), weight)
+                    .unwrap_or(self.xyz_to_cam)
             }
             _ => self.xyz_to_cam,
         };
@@ -321,17 +318,12 @@ mod tests {
 
         let below = white_point_xy(WhiteBalance { temperature: MAX_KELVIN - 100.0, tint: 0.0 });
         let below_tinted = white_point_xy(WhiteBalance { temperature: MAX_KELVIN - 100.0, tint: 50.0 });
-        let dot = (tinted.0 - plain.0) * (below_tinted.0 - below.0)
-            + (tinted.1 - plain.1) * (below_tinted.1 - below.1);
+        let dot = (tinted.0 - plain.0) * (below_tinted.0 - below.0) + (tinted.1 - plain.1) * (below_tinted.1 - below.1);
         assert!(dot > 0.0, "tint flipped direction at the ceiling");
     }
 
     fn profile() -> CameraProfile {
-        let xyz_to_cam = [
-            [0.6058, -0.1889, -0.0645],
-            [-0.4797, 1.2681, 0.2447],
-            [-0.0665, 0.0873, 0.6779],
-        ];
+        let xyz_to_cam = [[0.6058, -0.1889, -0.0645], [-0.4797, 1.2681, 0.2447], [-0.0665, 0.0873, 0.6779]];
         CameraProfile {
             as_shot: [1.85, 1.0, 1.52],
             xyz_to_cam,
@@ -344,16 +336,17 @@ mod tests {
     #[test]
     fn a_neutral_under_known_light_gives_that_light_back() {
         let profile = profile();
-        for light in [
-            WhiteBalance { temperature: 3200.0, tint: 0.0 },
-            WhiteBalance { temperature: 7500.0, tint: 20.0 },
-        ] {
+        for light in [WhiteBalance { temperature: 3200.0, tint: 0.0 }, WhiteBalance { temperature: 7500.0, tint: 20.0 }]
+        {
 
             let gains = profile.multipliers(light);
             let raw = gains.map(|gain| 0.2 / gain);
             let shown = multiply_vector(&profile.transform(None), raw);
             let found = profile.neutral_balance(shown).expect("a measurable grey");
-            assert!((found.temperature - light.temperature).abs() < light.temperature * 0.02, "{found:?} for {light:?}");
+            assert!(
+                (found.temperature - light.temperature).abs() < light.temperature * 0.02,
+                "{found:?} for {light:?}"
+            );
             assert!((found.tint - light.tint).abs() < 3.0, "{found:?} for {light:?}");
         }
         assert!(profile.neutral_balance([0.0, 0.0, 0.0]).is_none(), "black measures nothing");
@@ -384,7 +377,9 @@ mod tests {
             let panel = [after[0] / before[0], 1.0, after[2] / before[2]];
             let mask = relative_gains(from, to, matrix);
             match kelvin != 0.0 {
-                true => assert_eq!(panel[0] > panel[2], mask[0] > mask[2], "{kelvin} K: panel {panel:?}, mask {mask:?}"),
+                true => {
+                    assert_eq!(panel[0] > panel[2], mask[0] > mask[2], "{kelvin} K: panel {panel:?}, mask {mask:?}")
+                }
                 false => assert_eq!(
                     panel[0] + panel[2] > 2.0,
                     mask[0] + mask[2] > 2.0,
@@ -439,10 +434,7 @@ mod tests {
         for row in 0..3 {
             for column in 0..3 {
                 let (a, b) = (as_shot[row][column], explicit[row][column]);
-                assert!(
-                    (a - b).abs() <= 0.02 * a.abs().max(1.0),
-                    "as shot {as_shot:?} vs recovered {explicit:?}"
-                );
+                assert!((a - b).abs() <= 0.02 * a.abs().max(1.0), "as shot {as_shot:?} vs recovered {explicit:?}");
             }
         }
     }
@@ -461,12 +453,31 @@ mod tests {
     }
 
     fn dual() -> CameraProfile {
-        let a = [[0.8950195, -0.3205566, 0.0493164], [-0.5830078, 1.6098633, -0.0021973], [-0.0837402, 0.2768555, 0.7937012]];
-        let d65 = [[0.8059082, -0.2783203, -0.0605469], [-0.5290527, 1.4416504, 0.0551758], [-0.0935059, 0.3002930, 0.6367188]];
-        let single = CameraProfile { as_shot: [1.0; 3], xyz_to_cam: d65, cam_to_srgb: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], second: None, calibration: None };
-        let mut profile = CameraProfile { second: Some(SecondCalibration { xyz_to_cam: a, kelvin: [6504.0, 2856.0] }), ..single };
+        let a = [
+            [0.8950195, -0.3205566, 0.0493164],
+            [-0.5830078, 1.6098633, -0.0021973],
+            [-0.0837402, 0.2768555, 0.7937012],
+        ];
+        let d65 = [
+            [0.8059082, -0.2783203, -0.0605469],
+            [-0.5290527, 1.4416504, 0.0551758],
+            [-0.0935059, 0.3002930, 0.6367188],
+        ];
+        let single = CameraProfile {
+            as_shot: [1.0; 3],
+            xyz_to_cam: d65,
+            cam_to_srgb: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            second: None,
+            calibration: None,
+        };
+        let mut profile =
+            CameraProfile { second: Some(SecondCalibration { xyz_to_cam: a, kelvin: [6504.0, 2856.0] }), ..single };
 
-        profile.cam_to_srgb = { let mut p = profile; p.second = Some(SecondCalibration { xyz_to_cam: d65, kelvin: [6504.0, 2856.0] }); p.cam_to_srgb_at(2856.0) };
+        profile.cam_to_srgb = {
+            let mut p = profile;
+            p.second = Some(SecondCalibration { xyz_to_cam: d65, kelvin: [6504.0, 2856.0] });
+            p.cam_to_srgb_at(2856.0)
+        };
         profile
     }
 
@@ -498,7 +509,10 @@ mod tests {
         let shot = CameraProfile { as_shot: dual.multipliers(light), ..dual };
         let found = shot.as_shot_white_balance();
         let alone = CameraProfile { second: None, ..shot }.as_shot_white_balance();
-        println!("as shot under A: {:.0} K with both matrices, {:.0} K with D65 alone", found.temperature, alone.temperature);
+        println!(
+            "as shot under A: {:.0} K with both matrices, {:.0} K with D65 alone",
+            found.temperature, alone.temperature
+        );
         assert!((found.temperature - 2856.0).abs() < 40.0, "{found:?}");
     }
 
@@ -529,7 +543,8 @@ mod tests {
         let weight = crate::profile::mired_mix(6504.0, 2856.0, kelvin);
         let blend = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| crate::profile::mix_matrix(Some(a), Some(b), weight).unwrap();
         let want = crate::profile::multiply_matrix(&blend(cc_d65, cc_a), &blend(cm_d65, cm_a));
-        let folded = blend(crate::profile::multiply_matrix(&cc_d65, &cm_d65), crate::profile::multiply_matrix(&cc_a, &cm_a));
+        let folded =
+            blend(crate::profile::multiply_matrix(&cc_d65, &cm_d65), crate::profile::multiply_matrix(&cc_a, &cm_a));
         let got = profile.xyz_to_cam_at(kelvin);
         for row in 0..3 {
             for column in 0..3 {
@@ -552,10 +567,19 @@ mod tests {
             second: None,
             calibration: None,
         };
-        let balanced = CameraProfile { calibration: Some(Calibration { camera: [[[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; 2], forward: None }), ..plain };
+        let balanced = CameraProfile {
+            calibration: Some(Calibration {
+                camera: [[[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]; 2],
+                forward: None,
+            }),
+            ..plain
+        };
         let light = WhiteBalance { temperature: 5000.0, tint: 0.0 };
         let (before, after) = (plain.multipliers(light), balanced.multipliers(light));
-        assert!((after[0] * 2.0 - before[0]).abs() < 1e-5 && (after[2] - before[2]).abs() < 1e-6, "{before:?} {after:?}");
+        assert!(
+            (after[0] * 2.0 - before[0]).abs() < 1e-5 && (after[2] - before[2]).abs() < 1e-6,
+            "{before:?} {after:?}"
+        );
     }
 
     #[test]
@@ -579,7 +603,10 @@ mod tests {
         }
 
         let mixing = [[0.9, 0.08, 0.02], [0.05, 1.0, -0.05], [0.0, 0.1, 0.8]];
-        let mixed = CameraProfile { calibration: Some(Calibration { camera: [mixing; 2], forward: Some([forward; 2]) }), ..plain };
+        let mixed = CameraProfile {
+            calibration: Some(Calibration { camera: [mixing; 2], forward: Some([forward; 2]) }),
+            ..plain
+        };
         let matrix = mixed.transform(None);
         let neutral = [1.0 / 1.8, 1.0, 1.0 / 1.4];
         let white = multiply_vector(&matrix, neutral);
@@ -588,7 +615,10 @@ mod tests {
         let reference = multiply_vector(&invert(&mixing).unwrap(), neutral);
         let red = multiply_vector(&mixing, [reference[0] * 2.0, reference[1], reference[2]]);
         let shown = multiply_vector(&matrix, red);
-        assert!((shown[0] - 2.0).abs() < 2e-3 && (shown[1] - 1.0).abs() < 2e-3 && (shown[2] - 1.0).abs() < 2e-3, "{shown:?}");
+        assert!(
+            (shown[0] - 2.0).abs() < 2e-3 && (shown[1] - 1.0).abs() < 2e-3 && (shown[2] - 1.0).abs() < 2e-3,
+            "{shown:?}"
+        );
 
         let found = mixed.neutral_balance(white).unwrap();
         assert!((found.temperature - mixed.as_shot_white_balance().temperature).abs() < 30.0, "{found:?}");

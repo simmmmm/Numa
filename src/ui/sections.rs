@@ -72,13 +72,14 @@ impl Sections {
         sections.iter().find(|(_, start)| *start == position).map(|(title, _)| title.clone()).unwrap_or_default()
     }
 
-    pub fn section_count(&self) -> usize {
-        self.imp().sections.borrow().len()
-    }
-
     pub fn is<S: AsRef<str>>(&self, sections: &[(S, Vec<String>)]) -> bool {
         let other = Self::new(sections);
         *self.imp().sections.borrow() == *other.imp().sections.borrow()
-            && self.imp().items.borrow().iter().map(|item| item.string()).eq(other.imp().items.borrow().iter().map(|item| item.string()))
+            && self.imp().items.borrow().iter().map(|item| item.string()).eq(other
+                .imp()
+                .items
+                .borrow()
+                .iter()
+                .map(|item| item.string()))
     }
 }

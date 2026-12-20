@@ -149,15 +149,17 @@ mod tests {
             4 => [up, 0.0, 1.0],
             _ => [1.0, 0.0, down],
         };
-        encoded.map(|v: f32| {
-            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        })
+        encoded.map(|v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
     }
 
     fn saturation(rgb: [f32; 3]) -> f32 {
         let high = rgb[0].max(rgb[1]).max(rgb[2]);
         let low = rgb[0].min(rgb[1]).min(rgb[2]);
-        if high <= 0.0 { 0.0 } else { (high - low) / high }
+        if high <= 0.0 {
+            0.0
+        } else {
+            (high - low) / high
+        }
     }
 
     #[test]
@@ -198,10 +200,7 @@ mod tests {
 
         for (name, hue) in [("red", 0.0), ("blue", 240.0), ("magenta", 300.0)] {
             let other = look.apply(colour(hue));
-            assert!(
-                saturation(other) > 0.7,
-                "{name} lost saturation to the green band: {other:?}"
-            );
+            assert!(saturation(other) > 0.7, "{name} lost saturation to the green band: {other:?}");
         }
     }
 
@@ -210,10 +209,7 @@ mod tests {
 
         let look = look_of(&with(0, [0.0, -100.0, 0.0]));
         let nearly_red = look.apply(colour(350.0));
-        assert!(
-            saturation(nearly_red) < 0.6,
-            "the wrap-around wedge was left untouched: {nearly_red:?}"
-        );
+        assert!(saturation(nearly_red) < 0.6, "the wrap-around wedge was left untouched: {nearly_red:?}");
     }
 
     #[test]

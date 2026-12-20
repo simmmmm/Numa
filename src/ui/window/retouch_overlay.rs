@@ -5,8 +5,7 @@ fn draw_spots(state: &App, context: &gtk::cairo::Context, width: i32, height: i3
         Some(photo) => photo.document.retouch().spots,
         None => return,
     };
-    let (left, top, shown_width, shown_height) =
-        content_rect(&state, width as f64, height as f64);
+    let (left, top, shown_width, shown_height) = content_rect(state, width as f64, height as f64);
     if shown_width <= 0.0 {
         return;
     }
@@ -15,14 +14,8 @@ fn draw_spots(state: &App, context: &gtk::cairo::Context, width: i32, height: i3
 
     for (index, spot) in spots.iter().enumerate() {
         let radius = spot.radius as f64 * long_edge;
-        let to = (
-            left + spot.at[0] as f64 * shown_width,
-            top + spot.at[1] as f64 * shown_height,
-        );
-        let from = (
-            left + spot.from[0] as f64 * shown_width,
-            top + spot.from[1] as f64 * shown_height,
-        );
+        let to = (left + spot.at[0] as f64 * shown_width, top + spot.at[1] as f64 * shown_height);
+        let from = (left + spot.from[0] as f64 * shown_width, top + spot.from[1] as f64 * shown_height);
         let current = Some(index) == selected;
         let alpha = if current { 1.0 } else { 0.55 };
 
@@ -75,14 +68,17 @@ pub(super) fn build_retouch_overlay(state: &App) -> gtk::DrawingArea {
     let grabbed: Rc<RefCell<Option<(usize, bool, Spot, f32, f32)>>> = Rc::new(RefCell::new(None));
 
     area.set_draw_func(glib::clone!(
-        #[strong] state,
+        #[strong]
+        state,
         move |_, context, width, height| draw_spots(&state, context, width, height)
     ));
 
     let drag = gtk::GestureDrag::new();
     drag.connect_drag_begin(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
         move |gesture, x, y| {
             let Some((u, v)) = retouch_point(&state, x, y) else { return };
 
@@ -108,8 +104,10 @@ pub(super) fn build_retouch_overlay(state: &App) -> gtk::DrawingArea {
         }
     ));
     drag.connect_drag_update(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
         move |_, dx, dy| {
             let held = *grabbed.borrow();
             let Some((index, source, original, _, _)) = held else { return };
@@ -119,26 +117,23 @@ pub(super) fn build_retouch_overlay(state: &App) -> gtk::DrawingArea {
             let mut spots = current_spots(&state);
             let Some(spot) = spots.get_mut(index) else { return };
             let anchor = if source { original.from } else { original.at };
-            let moved_to = [
-                (anchor[0] + moved[0]).clamp(0.0, 1.0),
-                (anchor[1] + moved[1]).clamp(0.0, 1.0),
-            ];
+            let moved_to = [(anchor[0] + moved[0]).clamp(0.0, 1.0), (anchor[1] + moved[1]).clamp(0.0, 1.0)];
             if source {
                 spot.from = moved_to;
             } else {
 
                 spot.at = moved_to;
-                spot.from = [
-                    (original.from[0] + moved[0]).clamp(0.0, 1.0),
-                    (original.from[1] + moved[1]).clamp(0.0, 1.0),
-                ];
+                spot.from =
+                    [(original.from[0] + moved[0]).clamp(0.0, 1.0), (original.from[1] + moved[1]).clamp(0.0, 1.0)];
             }
             write_spots(&state, spots, false);
         }
     ));
     drag.connect_drag_end(glib::clone!(
-        #[strong] state,
-        #[strong] grabbed,
+        #[strong]
+        state,
+        #[strong]
+        grabbed,
         move |_, _, _| {
 
             let released = grabbed.borrow_mut().take();
@@ -155,31 +150,19 @@ pub(super) fn build_retouch_overlay(state: &App) -> gtk::DrawingArea {
 }
 
 pub(super) fn retouch_point(state: &App, x: f64, y: f64) -> Option<(f32, f32)> {
-    let (left, top, width, height) = content_rect(
-        state,
-        state.retouch.area.width() as f64,
-        state.retouch.area.height() as f64,
-    );
-    (width > 0.0 && height > 0.0)
-        .then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
+    let (left, top, width, height) =
+        content_rect(state, state.retouch.area.width() as f64, state.retouch.area.height() as f64);
+    (width > 0.0 && height > 0.0).then(|| (((x - left) / width) as f32, ((y - top) / height) as f32))
 }
 
 pub(super) fn frame_size(state: &App) -> Option<(f64, f64)> {
-    let (_, _, width, height) = content_rect(
-        state,
-        state.retouch.area.width() as f64,
-        state.retouch.area.height() as f64,
-    );
+    let (_, _, width, height) =
+        content_rect(state, state.retouch.area.width() as f64, state.retouch.area.height() as f64);
     (width > 0.0 && height > 0.0).then_some((width, height))
 }
 
 pub(super) fn current_spots(state: &App) -> Vec<Spot> {
-    state
-        .open
-        .borrow()
-        .as_ref()
-        .map(|photo| photo.document.retouch().spots)
-        .unwrap_or_default()
+    state.open.borrow().as_ref().map(|photo| photo.document.retouch().spots).unwrap_or_default()
 }
 
 pub(super) fn spot_at(state: &App, u: f32, v: f32) -> Option<(usize, bool, Spot)> {
@@ -266,18 +249,11 @@ pub(super) fn remove_spot(state: &App, index: usize) {
 }
 
 pub(super) fn write_face(state: &App) {
-    let beautify = state
-        .open
-        .borrow()
-        .as_ref()
-        .map(|photo| photo.document.beautify())
-        .unwrap_or_default();
+    let beautify = state.open.borrow().as_ref().map(|photo| photo.document.beautify()).unwrap_or_default();
 
     state.applying.set(true);
     for (index, value) in
-        [beautify.spots, beautify.skin, beautify.evenness, beautify.red_eye, beautify.teeth]
-            .into_iter()
-            .enumerate()
+        [beautify.spots, beautify.skin, beautify.evenness, beautify.red_eye, beautify.teeth].into_iter().enumerate()
     {
         state.retouch.face_sliders[index].set_value(value as f64);
     }
@@ -313,7 +289,7 @@ pub(super) fn refresh_face(state: &App) {
     state.retouch.face_rows.set_visible(found > 0);
     let note = &state.retouch.face_note;
     note.set_text(&match (installed, pending, found) {
-        (false, ..) => "Finding faces needs a model. Preferences says which and where.".to_string(),
+        (false, ..) => "Finding faces needs a model.".to_string(),
         (_, true, _) => "Looking for faces…".to_string(),
         (_, _, 0) => "No Face Found".to_string(),
         (_, _, 1) => "One face found.".to_string(),
@@ -374,13 +350,8 @@ pub(super) fn ensure_faces(state: &App) {
                     .iter()
                     .filter_map(|face| {
                         Some(SeenFace {
-                            at: [
-                                face.x / width,
-                                face.y / height,
-                                face.width / width,
-                                face.height / height,
-                            ],
-                            embedding: cull::people::embed(&frame, face)?,
+                            at: [face.x / width, face.y / height, face.width / width, face.height / height],
+                            embedding: cull::people::embed(&frame, face, 1.0)?,
                             portrait: cull::people::align(&frame, face)?,
                         })
                     })
@@ -450,12 +421,13 @@ pub(super) fn refresh_retouch(state: &App) {
             row.add_css_class("current-mask");
         }
         row.connect_activated(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| {
                 state.retouch.selected_spot.set(Some(index));
                 refresh_retouch(&state);
-        refresh_face(&state);
-        refresh_found(&state);
+                refresh_face(&state);
+                refresh_found(&state);
                 state.retouch.area.queue_draw();
             }
         ));
@@ -465,7 +437,8 @@ pub(super) fn refresh_retouch(state: &App) {
         remove.add_css_class("flat");
         remove.set_tooltip_text(Some("Put this back the way it was"));
         remove.connect_clicked(glib::clone!(
-            #[strong] state,
+            #[strong]
+            state,
             move |_| remove_spot(&state, index)
         ));
         row.add_suffix(&remove);

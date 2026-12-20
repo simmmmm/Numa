@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::foreign;
 use numa_core::curve::Curve;
 use numa_core::document::{Document, EditParts};
-use crate::foreign;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preset {
@@ -72,7 +72,9 @@ fn read(path: &Path) -> Result<Preset, String> {
 }
 
 pub fn notes(folder: &Path, name: &str) -> Notes {
-    let own = std::fs::read_to_string(folder.join(format!("{name}.json"))).ok().and_then(|text| serde_json::from_str::<Notes>(&text).ok());
+    let own = std::fs::read_to_string(folder.join(format!("{name}.json")))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Notes>(&text).ok());
     let shipped = || {
         let (group, look) = name.split_once('/')?;
         let (_, json) = LOOKS.iter().find(|(shipped, _)| group == LOOKS_GROUP && *shipped == look)?;
@@ -280,7 +282,10 @@ pub fn import(folder: &Path, dropped: &[PathBuf]) -> Imported {
                 Ok(preset) => {
                     let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
 
-                    let notes = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+                    let notes = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|text| serde_json::from_str(&text).ok())
+                        .unwrap_or_default();
                     record(&mut imported, save_in(folder, None, &clean(&stem), &preset, &notes));
                 }
                 Err(err) => imported.refused.push(err),
@@ -298,9 +303,9 @@ pub fn import(folder: &Path, dropped: &[PathBuf]) -> Imported {
 
 fn import_pack(folder: &Path, path: &Path, imported: &mut Imported) {
     let group = path.file_stem().map(|stem| clean(&stem.to_string_lossy()));
-    let archive = std::fs::File::open(path).map_err(|err| err.to_string()).and_then(|file| {
-        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|err| err.to_string())
-    });
+    let archive = std::fs::File::open(path)
+        .map_err(|err| err.to_string())
+        .and_then(|file| zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|err| err.to_string()));
     let mut archive = match archive {
         Ok(archive) => archive,
         Err(err) => {
@@ -383,12 +388,12 @@ mod tests {
         .unwrap();
         std::fs::write(elsewhere.join("Film Pack").join("._Portra.lrtemplate"), [0u8, 5, 22]).unwrap();
 
-        let result = import(&folder, &[elsewhere.clone()]);
+        let result = import(&folder, std::slice::from_ref(&elsewhere));
         assert_eq!((result.presets, result.existing, result.refused.len()), (2, 0, 1), "{result:?}");
         assert_eq!(list(&folder), ["Shared", "Warm evening", "Film Pack/Portra 1-2"]);
         assert_eq!(load(&folder, "Film Pack/Portra 1-2").unwrap().document.basic().effects.grain, 20.0);
 
-        let again = import(&folder, &[elsewhere.clone()]);
+        let again = import(&folder, std::slice::from_ref(&elsewhere));
         assert_eq!((again.presets, again.existing), (0, 2), "already there");
 
         std::fs::remove_dir_all(&root).unwrap();
@@ -401,7 +406,8 @@ mod tests {
         let (folder, elsewhere) = (root.join("presets"), root.join("elsewhere"));
         std::fs::create_dir_all(&elsewhere).unwrap();
 
-        let preset = Preset { parts: EditParts { tone: true, ..EditParts::nothing() }, document: Document::new(String::new()) };
+        let preset =
+            Preset { parts: EditParts { tone: true, ..EditParts::nothing() }, document: Document::new(String::new()) };
         save(&folder, "Plain", &preset).unwrap();
         assert_eq!(notes(&folder, "Plain"), Notes::default(), "an old file has none");
 
@@ -496,7 +502,8 @@ mod tests {
         document.set_grading(grade);
         document.set_curve(Curve::new([[0.0, 0.1], [0.5, 0.4], [1.0, 1.0]]));
         document.colour_profile = Some("Film".into());
-        let preset = Preset { parts: EditParts { tone: true, colour: true, curve: true, ..EditParts::nothing() }, document };
+        let preset =
+            Preset { parts: EditParts { tone: true, colour: true, curve: true, ..EditParts::nothing() }, document };
 
         let json = |d: &Document| serde_json::to_string(d).unwrap();
         assert_eq!(json(&at_strength(&base, &preset, 0.0)), json(&base));

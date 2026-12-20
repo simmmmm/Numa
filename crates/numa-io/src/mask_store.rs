@@ -96,7 +96,7 @@ pub fn load(key: &str) -> Option<(Pixels, bool)> {
     if raw.len() != width * height * 2 {
         return None;
     }
-    let cells = raw.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let cells = raw.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
     Some((Pixels(Some(std::sync::Arc::new(Stored::of_cells(width, height, cells)))), matted))
 }
 
